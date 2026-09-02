@@ -1,0 +1,681 @@
+use ncurses::*;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+
+use crate::config::Config;
+use crate::player::{Player, PlayerEvent};
+use crate::playlist::{self, Track};
+use crate::state;
+use crate::tui::Tui;
+
+pub struct App {
+    pub tracks: Vec<Track>,
+    pub current_index: Option<usize>,
+    pub cursor: usize,
+    pub scroll_offset: usize,
+    pub time_pos: f64,
+    pub duration: f64,
+    pub paused: bool,
+    pub selected: HashSet<usize>,
+    pub config: Config,
+    pub search_mode: bool,
+    pub search_query: String,
+    pub genre_filter: String,
+    pub command_mode: bool,
+    pub command_prompt: String,
+    pub command_buffer: String,
+    pub command_action: CommandAction,
+    pub status_message: String,
+    pub playlist_path: Option<PathBuf>,
+    pub player: Player,
+    pub tui: Tui,
+}
+
+#[derive(Debug, Clone, PartialEq)]
+pub enum CommandAction {
+    None,
+    LoadPlaylist,
+    SavePlaylist,
+    InsertFile,
+    Search,
+    GenreFilter,
+}
+
+impl App {
+    pub fn new(config: Config, initial_path: Option<PathBuf>) -> Self {
+        let mut player = Player::new();
+        player.spawn();
+
+        let tui = Tui::new(&config);
+
+        let mut app = App {
+            tracks: Vec::new(),
+            current_index: None,
+            cursor: 0,
+            scroll_offset: 0,
+            time_pos: 0.0,
+            duration: 0.0,
+            paused: false,
+            selected: HashSet::new(),
+            config,
+            search_mode: false,
+            search_query: String::new(),
+            genre_filter: String::new(),
+            command_mode: false,
+            command_prompt: String::new(),
+            command_buffer: String::new(),
+            command_action: CommandAction::None,
+            status_message: String::new(),
+            playlist_path: None,
+            player,
+            tui,
+        };
+
+        // Load initial path or restore state
+        if let Some(path) = initial_path {
+            app.load_playlist_from(&path);
+        } else {
+            let saved = state::load_state();
+            if let Some(pp) = saved.playlist_path {
+                let pb = PathBuf::from(pp);
+                if pb.exists() {
+                    app.load_playlist_from(&pb);
+                    app.current_index = saved.current_index;
+                    if let Some(idx) = app.current_index {
+                        app.cursor = idx;
+                    }
+                    app.selected = saved.selected_indices.into_iter().collect();
+                }
+            }
+        }
+
+        // mpv has been booting while the playlist was being scanned; only now
+        // do we need the IPC channel.
+        app.player.wait_ready();
+
+        app
+    }
+
+    pub fn load_playlist_from(&mut self, path: &Path) {
+        self.tracks = playlist::load_playlist(path);
+        self.playlist_path = Some(path.to_path_buf());
+        self.cursor = 0;
+        self.scroll_offset = 0;
+        self.selected.clear();
+        self.current_index = None;
+    }
+
+    fn play_track(&mut self, index: usize) {
+        if index < self.tracks.len() {
+            let path = self.tracks[index].path.to_string_lossy().to_string();
+            self.player.load_file(&path);
+            self.current_index = Some(index);
+            self.time_pos = 0.0;
+            self.paused = false;
+        }
+    }
+
+    fn next_track_index(&self) -> Option<usize> {
+        let current = self.current_index?;
+        let has_selection = !self.selected.is_empty();
+        let start = current + 1;
+        if has_selection {
+            // Find next selected track after current
+            for i in start..self.tracks.len() {
+                if self.selected.contains(&i) {
+                    return Some(i);
+                }
+            }
+            None
+        } else {
+            if start < self.tracks.len() {
+                Some(start)
+            } else {
+                None
+            }
+        }
+    }
+
+    fn prev_track_index(&self) -> Option<usize> {
+        let current = self.current_index?;
+        if current == 0 {
+            return None;
+        }
+        let has_selection = !self.selected.is_empty();
+        if has_selection {
+            for i in (0..current).rev() {
+                if self.selected.contains(&i) {
+                    return Some(i);
+                }
+            }
+            None
+        } else {
+            Some(current - 1)
+        }
+    }
+
+    fn advance_track(&mut self) {
+        if let Some(next) = self.next_track_index() {
+            self.play_track(next);
+        } else {
+            self.current_index = None;
+            self.time_pos = 0.0;
+            self.duration = 0.0;
+        }
+    }
+
+    fn playlist_height(&self) -> usize {
+        let rows = self.tui.rows;
+        // top border(1) + blank(1) + now playing(1) + blank(1) + separator(1) + bottom border(1) + command(1) = 7
+        (rows - 7).max(0) as usize
+    }
+
+    fn visible_track_count(&self) -> usize {
+        self.filtered_indices().len()
+    }
+
+    fn clamp_scroll(&mut self) {
+        let h = self.playlist_height();
+        let visible = self.visible_track_count();
+        if visible == 0 {
+            self.scroll_offset = 0;
+            return;
+        }
+        let cursor_pos = self.cursor_filtered_pos();
+        if cursor_pos < self.scroll_offset {
+            self.scroll_offset = cursor_pos;
+        } else if cursor_pos >= self.scroll_offset + h {
+            self.scroll_offset = cursor_pos + 1 - h;
+        }
+        if self.scroll_offset + h > visible {
+            self.scroll_offset = visible.saturating_sub(h);
+        }
+    }
+
+    fn cursor_filtered_pos(&self) -> usize {
+        self.filtered_indices()
+            .iter()
+            .position(|&i| i == self.cursor)
+            .unwrap_or(0)
+    }
+
+    /// Indices of the tracks currently shown: the search query and the genre
+    /// filter combine, and this is the only place either is applied.
+    fn filtered_indices(&self) -> Vec<usize> {
+        let query = if self.search_mode && !self.search_query.is_empty() {
+            Some(self.search_query.to_lowercase())
+        } else {
+            None
+        };
+        let genre = if self.genre_filter.is_empty() {
+            None
+        } else {
+            Some(self.genre_filter.to_lowercase())
+        };
+
+        self.tracks
+            .iter()
+            .enumerate()
+            .filter(|(_, t)| match &query {
+                Some(q) => t.display_name().to_lowercase().contains(q),
+                None => true,
+            })
+            .filter(|(_, t)| match &genre {
+                Some(g) => t.genre.to_lowercase().contains(g),
+                None => true,
+            })
+            .map(|(i, _)| i)
+            .collect()
+    }
+
+    /// Put the cursor back on a visible track after a filter change.
+    fn reset_to_first_visible(&mut self) {
+        if let Some(&first) = self.filtered_indices().first() {
+            self.cursor = first;
+        }
+        self.scroll_offset = 0;
+        self.clamp_scroll();
+    }
+
+    fn move_cursor_up(&mut self) {
+        let indices = self.filtered_indices();
+        if indices.is_empty() { return; }
+        let pos = indices.iter().position(|&i| i == self.cursor)
+            .unwrap_or(0);
+        if pos > 0 {
+            self.cursor = indices[pos - 1];
+        }
+        self.clamp_scroll();
+    }
+
+    fn move_cursor_down(&mut self) {
+        let indices = self.filtered_indices();
+        if indices.is_empty() { return; }
+        let pos = indices.iter().position(|&i| i == self.cursor)
+            .unwrap_or(0);
+        if pos + 1 < indices.len() {
+            self.cursor = indices[pos + 1];
+        }
+        self.clamp_scroll();
+    }
+
+    fn move_cursor_page_up(&mut self) {
+        let indices = self.filtered_indices();
+        if indices.is_empty() { return; }
+        let page = self.playlist_height().max(1);
+        let pos = indices.iter().position(|&i| i == self.cursor).unwrap_or(0);
+        let new_pos = pos.saturating_sub(page);
+        self.cursor = indices[new_pos];
+        self.clamp_scroll();
+    }
+
+    fn move_cursor_page_down(&mut self) {
+        let indices = self.filtered_indices();
+        if indices.is_empty() { return; }
+        let page = self.playlist_height().max(1);
+        let pos = indices.iter().position(|&i| i == self.cursor).unwrap_or(0);
+        let new_pos = (pos + page).min(indices.len() - 1);
+        self.cursor = indices[new_pos];
+        self.clamp_scroll();
+    }
+
+    fn enter_command_mode(&mut self, prompt: &str, action: CommandAction) {
+        self.command_mode = true;
+        self.command_prompt = prompt.to_string();
+        self.command_buffer = String::new();
+        self.command_action = action;
+        curs_set(ncurses::CURSOR_VISIBILITY::CURSOR_VISIBLE);
+        timeout(-1);
+    }
+
+    fn exit_command_mode(&mut self) {
+        self.command_mode = false;
+        self.command_prompt = String::new();
+        self.command_buffer = String::new();
+        self.command_action = CommandAction::None;
+        curs_set(ncurses::CURSOR_VISIBILITY::CURSOR_INVISIBLE);
+        timeout(500);
+    }
+
+    fn process_command(&mut self) {
+        let input = self.command_buffer.trim().to_string();
+        let action = self.command_action.clone();
+        self.exit_command_mode();
+
+        if input.is_empty() {
+            // An empty genre prompt lifts the filter; the other prompts just
+            // cancel.
+            if action == CommandAction::GenreFilter {
+                self.genre_filter.clear();
+                self.reset_to_first_visible();
+            }
+            return;
+        }
+
+        match action {
+            CommandAction::LoadPlaylist => {
+                let path = PathBuf::from(&input);
+                if path.exists() {
+                    self.load_playlist_from(&path);
+                    self.status_message = format!("Loaded: {}", input);
+                } else {
+                    self.status_message = format!("Path not found: {}", input);
+                }
+            }
+            CommandAction::SavePlaylist => {
+                let path = PathBuf::from(&input);
+                match playlist::save_m3u(&path, &self.tracks) {
+                    Ok(_) => self.status_message = format!("Saved: {}", input),
+                    Err(e) => self.status_message = format!("Error: {}", e),
+                }
+            }
+            CommandAction::InsertFile => {
+                let path = PathBuf::from(&input);
+                if path.exists() {
+                    let new_tracks = playlist::load_playlist(&path);
+                    let insert_pos = self.cursor.min(self.tracks.len());
+                    let count = new_tracks.len();
+                    for (i, t) in new_tracks.into_iter().enumerate() {
+                        self.tracks.insert(insert_pos + i, t);
+                    }
+                    // Adjust current_index
+                    if let Some(ci) = self.current_index {
+                        if ci >= insert_pos {
+                            self.current_index = Some(ci + count);
+                        }
+                    }
+                    self.status_message = format!("Inserted {} track(s)", count);
+                } else {
+                    self.status_message = format!("Path not found: {}", input);
+                }
+            }
+            CommandAction::Search => {
+                self.search_query = input;
+                self.reset_to_first_visible();
+            }
+            CommandAction::GenreFilter => {
+                self.genre_filter = input;
+                self.reset_to_first_visible();
+                if self.visible_track_count() == 0 {
+                    self.status_message =
+                        format!("No track with genre '{}'", self.genre_filter);
+                }
+            }
+            CommandAction::None => {}
+        }
+    }
+
+    fn save_state(&self) {
+        let pp = self.playlist_path.as_ref().map(|p| p.to_string_lossy().to_string());
+        state::save_state(
+            pp.as_deref(),
+            self.current_index,
+            Some(self.time_pos),
+            &self.selected,
+        );
+    }
+
+    pub fn draw(&self) {
+        let search_hint;
+        let cmd_line = if self.search_mode && !self.search_query.is_empty() {
+            search_hint = format!("/ {} (ESC to clear)", self.search_query);
+            search_hint.as_str()
+        } else if !self.status_message.is_empty() {
+            self.status_message.as_str()
+        } else {
+            "> "
+        };
+        self.tui.draw(
+            &self.tracks,
+            self.current_index,
+            self.cursor,
+            self.scroll_offset,
+            self.time_pos,
+            self.duration,
+            self.paused,
+            &self.selected,
+            cmd_line,
+            &self.filtered_indices(),
+            &self.genre_filter,
+            self.command_mode,
+            &self.command_prompt,
+            &self.command_buffer,
+        );
+    }
+
+    pub fn run(&mut self) {
+        self.draw();
+
+        loop {
+            // Check for SIGINT / SIGTERM
+            if crate::INTERRUPTED.load(std::sync::atomic::Ordering::SeqCst) {
+                self.save_state();
+                self.player.quit();
+                break;
+            }
+
+            // Poll mpv events (non-blocking drain)
+            let mut end_file = false;
+            while let Ok(evt) = self.player.receiver.try_recv() {
+                self.handle_player_event(evt, &mut end_file);
+            }
+            if end_file {
+                self.advance_track();
+                self.status_message = String::new();
+            }
+
+            // Poll time position periodically
+            if self.current_index.is_some() {
+                self.player.poll_time_pos();
+            }
+
+            self.draw();
+
+            // Get key (timeout(500) in normal mode, timeout(-1) in command mode)
+            let ch = getch();
+
+            if ch == ERR {
+                continue;
+            }
+
+            if self.command_mode {
+                self.handle_command_input(ch);
+                continue;
+            }
+
+            if self.search_mode {
+                self.handle_search_input(ch);
+                continue;
+            }
+
+            match ch {
+                // q: quit
+                x if x == 'q' as i32 => {
+                    self.save_state();
+                    self.player.quit();
+                    break;
+                }
+                // /: search
+                x if x == '/' as i32 => {
+                    self.search_mode = true;
+                    self.search_query = String::new();
+                    self.enter_command_mode("Search: ", CommandAction::Search);
+                }
+                // p or space: play/pause
+                x if x == 'p' as i32 || x == ' ' as i32 => {
+                    if self.current_index.is_some() {
+                        self.player.toggle_pause();
+                        self.paused = !self.paused;
+                    } else if !self.tracks.is_empty() {
+                        let idx = self.cursor.min(self.tracks.len() - 1);
+                        self.play_track(idx);
+                    }
+                }
+                // s: save playlist
+                x if x == 's' as i32 => {
+                    self.enter_command_mode("Save playlist to: ", CommandAction::SavePlaylist);
+                }
+                // l: load playlist
+                x if x == 'l' as i32 => {
+                    self.enter_command_mode("Load playlist from: ", CommandAction::LoadPlaylist);
+                }
+                // r: randomize
+                x if x == 'r' as i32 => {
+                    playlist::randomize(&mut self.tracks);
+                    self.current_index = None;
+                    self.cursor = 0;
+                    self.scroll_offset = 0;
+                    self.status_message = "Playlist randomized".to_string();
+                }
+                // a: sort by artist
+                x if x == 'a' as i32 => {
+                    playlist::sort_by_artist(&mut self.tracks);
+                    self.cursor = 0;
+                    self.scroll_offset = 0;
+                    self.status_message = "Sorted by artist".to_string();
+                }
+                // t: sort by title
+                x if x == 't' as i32 => {
+                    playlist::sort_by_title(&mut self.tracks);
+                    self.cursor = 0;
+                    self.scroll_offset = 0;
+                    self.status_message = "Sorted by title".to_string();
+                }
+                // g: filter by genre
+                x if x == 'g' as i32 => {
+                    self.enter_command_mode("genre: ", CommandAction::GenreFilter);
+                }
+                // i: insert at cursor
+                x if x == 'i' as i32 => {
+                    self.enter_command_mode("Insert file/dir: ", CommandAction::InsertFile);
+                }
+                // +: select
+                x if x == '+' as i32 => {
+                    self.selected.insert(self.cursor);
+                }
+                // -: unselect
+                x if x == '-' as i32 => {
+                    self.selected.remove(&self.cursor);
+                }
+                // Up arrow
+                KEY_UP => {
+                    self.move_cursor_up();
+                    self.status_message = String::new();
+                }
+                // Down arrow
+                KEY_DOWN => {
+                    self.move_cursor_down();
+                    self.status_message = String::new();
+                }
+                // Page Up
+                KEY_PPAGE => {
+                    self.move_cursor_page_up();
+                    self.status_message = String::new();
+                }
+                // Page Down
+                KEY_NPAGE => {
+                    self.move_cursor_page_down();
+                    self.status_message = String::new();
+                }
+                // Right arrow: fast forward 5s
+                KEY_RIGHT => {
+                    self.player.seek(5.0);
+                }
+                // Left arrow: rewind 5s
+                KEY_LEFT => {
+                    self.player.seek(-5.0);
+                }
+                // Enter: play cursor track
+                KEY_ENTER | 10 | 13 => {
+                    if !self.tracks.is_empty() {
+                        let idx = self.cursor.min(self.tracks.len() - 1);
+                        self.play_track(idx);
+                        self.status_message = String::new();
+                    }
+                }
+                // n: next track
+                x if x == 'n' as i32 => {
+                    if let Some(next) = self.next_track_index() {
+                        self.play_track(next);
+                    } else if !self.tracks.is_empty() && self.current_index.is_none() {
+                        self.play_track(0);
+                    }
+                }
+                // b: previous track
+                x if x == 'b' as i32 => {
+                    if let Some(prev) = self.prev_track_index() {
+                        self.play_track(prev);
+                    }
+                }
+                // Resize
+                KEY_RESIZE => {
+                    crate::tui::reinit_ncurses(&self.config);
+                    self.tui.resize();
+                    self.clamp_scroll();
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn handle_player_event(&mut self, evt: PlayerEvent, end_file: &mut bool) {
+        match evt {
+            PlayerEvent::TimePos(t) => {
+                self.time_pos = t;
+            }
+            PlayerEvent::Duration(d) => {
+                self.duration = d;
+            }
+            PlayerEvent::PauseState(p) => {
+                self.paused = p;
+            }
+            PlayerEvent::EndFile { reason } => {
+                if reason == "eof" {
+                    *end_file = true;
+                }
+            }
+            PlayerEvent::Connected => {
+                self.status_message = "mpv connected".to_string();
+            }
+            PlayerEvent::Disconnected => {
+                self.status_message = "mpv disconnected".to_string();
+            }
+            PlayerEvent::Error(msg) => {
+                self.status_message = format!("mpv error: {msg}");
+            }
+            PlayerEvent::PropertyResponse { .. } => {}
+        }
+    }
+
+    fn handle_command_input(&mut self, ch: i32) {
+        match ch {
+            // Escape: cancel
+            27 => {
+                if self.search_mode {
+                    self.search_mode = false;
+                    self.search_query = String::new();
+                }
+                self.exit_command_mode();
+            }
+            // Enter: execute
+            KEY_ENTER | 10 | 13 => {
+                if self.command_action == CommandAction::Search {
+                    self.search_mode = true;
+                }
+                self.process_command();
+            }
+            // Backspace
+            KEY_BACKSPACE | 127 | 8 => {
+                self.command_buffer.pop();
+            }
+            // Regular character
+            c if (32..256).contains(&c) => {
+                if let Some(ch) = char::from_u32(c as u32) {
+                    self.command_buffer.push(ch);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn handle_search_input(&mut self, ch: i32) {
+        match ch {
+            27 => {
+                // Escape: exit search. The genre filter, if any, stays on, so
+                // the cursor must land on a track that is still visible.
+                self.search_mode = false;
+                self.search_query = String::new();
+                self.reset_to_first_visible();
+            }
+            _ => {
+                // Delegate normal keys in search-filtered view to normal nav
+                self.handle_normal_key_in_search(ch);
+            }
+        }
+    }
+
+    fn handle_normal_key_in_search(&mut self, ch: i32) {
+        match ch {
+            KEY_UP => self.move_cursor_up(),
+            KEY_DOWN => self.move_cursor_down(),
+            KEY_PPAGE => self.move_cursor_page_up(),
+            KEY_NPAGE => self.move_cursor_page_down(),
+            KEY_ENTER | 10 | 13 => {
+                let idx = self.cursor.min(self.tracks.len().saturating_sub(1));
+                if !self.tracks.is_empty() {
+                    self.play_track(idx);
+                    self.search_mode = false;
+                    self.search_query = String::new();
+                }
+            }
+            x if x == 'q' as i32 => {
+                self.save_state();
+                self.player.quit();
+                // signal quit by some mechanism
+                // We handle this by exiting search and then the outer loop handles 'q'
+                self.search_mode = false;
+            }
+            _ => {}
+        }
+    }
+}

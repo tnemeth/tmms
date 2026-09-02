@@ -1,0 +1,478 @@
+# TMMS — Architecture Documentation
+
+## Overview
+
+**TMMS** (Terminal Music Media System) is a TUI music player written in Rust.  
+It uses **ncurses** for the terminal UI and delegates all audio playback to an
+external **mpv** process, communicating with it through a Unix socket using the
+mpv JSON IPC protocol.
+
+The socket path and the mpv audio backend are resolved at runtime so the same
+binary works on desktop Linux and on Android/Termux — see
+[Platform Notes](#platform-notes).
+
+---
+
+## File Map
+
+```
+tmms/
+├── Cargo.toml          External dependencies
+├── Makefile            Build / install / uninstall / clean targets
+├── files/
+│   └── config.toml     Default configuration file (shipped with the binary)
+└── src/
+    ├── main.rs         Entry point, signal handlers, panic hook
+    ├── app.rs          Central application state and main event loop
+    ├── tui.rs          ncurses rendering (layout, colors, drawing)
+    ├── player.rs       mpv process lifecycle and IPC communication
+    ├── playlist.rs     Track model, directory scan, m3u load/save, sort/shuffle
+    ├── config.rs       TOML configuration loading and color mapping
+    └── state.rs        Persist and restore session state (JSON)
+```
+
+---
+
+## Module Responsibilities
+
+| Module | Responsibility |
+|---|---|
+| `main` | Parse the command line (`-h`/`--help`, optional path), install panic hook and signal handlers, init ncurses, run the app, cleanup |
+| `app` | Own all runtime state (`App`), run the event loop, dispatch keystrokes, drive player and TUI |
+| `tui` | Stateless rendering: takes app data and paints the ncurses screen each frame |
+| `player` | Resolve the socket path, spawn mpv, maintain the Unix socket connection, send IPC commands, relay events and failures via channel |
+| `playlist` | `Track` struct, load m3u / scan directory / load single file, parallel tag reading, save m3u, sort, shuffle |
+| `config` | `Config` + `ColorsConfig` structs, TOML parsing, color name → ncurses constant |
+| `state` | `State` struct, JSON serialize/deserialize to `~/.config/tmms/state.json` |
+
+---
+
+## Struct / Class Diagram
+
+```mermaid
+classDiagram
+    class App {
+        +Vec~Track~ tracks
+        +Option~usize~ current_index
+        +usize cursor
+        +usize scroll_offset
+        +f64 time_pos
+        +f64 duration
+        +bool paused
+        +HashSet~usize~ selected
+        +Config config
+        +bool search_mode
+        +String search_query
+        +String genre_filter
+        +bool command_mode
+        +String command_prompt
+        +String command_buffer
+        +CommandAction command_action
+        +String status_message
+        +Option~PathBuf~ playlist_path
+        +Player player
+        +Tui tui
+        +new(Config, Option~PathBuf~) App
+        +run()
+        +draw()
+        +load_playlist_from(PathBuf)
+        -play_track(usize)
+        -advance_track()
+        -next_track_index() Option~usize~
+        -prev_track_index() Option~usize~
+        -move_cursor_up()
+        -move_cursor_down()
+        -move_cursor_page_up()
+        -move_cursor_page_down()
+        -clamp_scroll()
+        -filtered_indices() Vec~usize~
+        -reset_to_first_visible()
+        -enter_command_mode(str, CommandAction)
+        -exit_command_mode()
+        -process_command()
+        -save_state()
+        -handle_player_event(PlayerEvent, bool)
+        -handle_command_input(i32)
+        -handle_search_input(i32)
+    }
+
+    class CommandAction {
+        <<enumeration>>
+        None
+        LoadPlaylist
+        SavePlaylist
+        InsertFile
+        Search
+        GenreFilter
+    }
+
+    class Player {
+        +Option~Child~ process
+        +Option~Arc~Mutex~UnixStream~~~ stream
+        +Sender~PlayerEvent~ sender
+        +Receiver~PlayerEvent~ receiver
+        -PathBuf socket
+        -AtomicU64 next_request_id
+        +new() Player
+        +spawn()
+        +wait_ready()
+        +is_connected() bool
+        +send_command(Value) Option~u64~
+        +load_file(str)
+        +toggle_pause()
+        +seek(f64)
+        +poll_time_pos()
+        +quit()
+        -fail(String)
+    }
+
+    class PlayerEvent {
+        <<enumeration>>
+        TimePos(f64)
+        Duration(f64)
+        PauseState(bool)
+        EndFile(reason: String)
+        PropertyResponse(_request_id, _data)
+        Connected
+        Disconnected
+        Error(String)
+    }
+
+    class Tui {
+        +i32 rows
+        +i32 cols
+        +BorderChars border
+        +new(Config) Tui
+        +resize()
+        +draw(tracks, current_index, cursor, ...)
+        -draw_hline(y, left, fill, right, ...)
+    }
+
+    class Track {
+        +PathBuf path
+        +String title
+        +String artist
+        +String genre
+        +f64 duration_secs
+        +display_name() String
+        +duration_str() String
+    }
+
+    class TrackMeta {
+        +String title
+        +String artist
+        +String genre
+        +f64 duration_secs
+    }
+
+    class Config {
+        +ColorsConfig colors
+        +String border_style
+    }
+
+    class ColorsConfig {
+        +String border
+        +String status
+        +String now_playing
+        +String times
+        +String filenames
+        +String selected
+    }
+
+    class State {
+        +Option~String~ playlist_path
+        +Option~usize~ current_index
+        +Option~f64~ time_position
+        +Vec~usize~ selected_indices
+    }
+
+    App *-- Player : owns
+    App *-- Tui : owns
+    App *-- Config : owns
+    App o-- Track : Vec
+    TrackMeta --> Track : tags feed build_track
+    App --> CommandAction : uses
+    Player --> PlayerEvent : sends via channel
+    App --> PlayerEvent : receives via channel
+    Config *-- ColorsConfig : owns
+    State --> App : loaded into on startup
+    App --> State : saved on quit
+```
+
+---
+
+## Module Dependency Graph
+
+```mermaid
+graph TD
+    main --> app
+    main --> config
+    main --> tui
+
+    app --> config
+    app --> player
+    app --> playlist
+    app --> state
+    app --> tui
+
+    tui --> config
+    player -.->|"JSON IPC\n(Unix socket)"| mpv[(mpv process)]
+    player -.->|"resolved at runtime"| sock[("$XDG_RUNTIME_DIR or $TMPDIR\n/tmms-mpv.sock")]
+
+    config -.->|"TOML read"| cfg_file[("~/.config/tmms/config.toml")]
+    state -.->|"JSON read/write"| state_file[("~/.config/tmms/state.json")]
+```
+
+---
+
+## Control Flow
+
+### Startup
+
+```mermaid
+flowchart TD
+    A([main]) --> A2{parse_args}
+    A2 -- "-h / --help" --> A3[print HELP to stdout\nexit 0]
+    A2 -- unknown flag --> A4[message on stderr\nexit 2]
+    A2 -- ok --> B[Install panic hook\ncalls endwin on crash]
+    B --> C[Install SIGINT/SIGTERM handler\nsets INTERRUPTED flag]
+    C --> D[load_config\nTOML or defaults]
+    D --> E[init_ncurses\ncolors, keypad, halfdelay]
+    E --> F[App::new]
+    F --> M[Player::spawn\nresolve socket path\nremove stale socket\nlaunch mpv --idle --no-video\n--input-ipc-server=…\nreturns immediately]
+    M --> G{CLI arg\ngiven?}
+    G -- yes --> H[load_playlist_from path]
+    G -- no --> I[state::load_state\nrestore last session]
+    I --> J{saved path\nexists?}
+    J -- yes --> K[load_playlist_from\nrestore cursor & selection]
+    J -- no --> L[empty playlist]
+    H --> W[Player::wait_ready]
+    K --> W
+    L --> W
+    W --> N{Socket appeared?\npolled every 10 ms, 2 s max,\naborts early if mpv exited}
+    N -- no --> ERR[tx: Error\nshown as 'mpv error: …'\nin the status line]
+    N -- yes --> Q[UnixStream::connect\n10 retries, 100 ms apart]
+    Q -- fail --> ERR
+    Q -- ok --> O[tx: Connected\nspawn reader thread]
+    ERR --> P[app.run]
+    O --> P
+```
+
+### Main Event Loop
+
+```mermaid
+flowchart TD
+    Start([run loop iteration]) --> SIG{INTERRUPTED\nflag set?}
+    SIG -- yes --> Quit[save_state\nplayer.quit\nbreak]
+    SIG -- no --> PollMpv[Drain mpv channel\nhandle_player_event for each]
+    PollMpv --> EndFile{end-file\nreceived?}
+    EndFile -- yes --> Advance[advance_track\nplay next or stop]
+    EndFile -- no --> Poll[poll_time_pos\nfire-and-forget IPC]
+    Advance --> Poll
+    Poll --> Draw[tui.draw\nerase + repaint]
+    Draw --> Key[getch\nhalfdelay 500 ms]
+    Key --> Err{ERR\ntimeout?}
+    Err -- yes --> Start
+    Err -- no --> Mode{Mode?}
+    Mode -- command --> CmdInput[handle_command_input\nbuffer chars / Enter / ESC]
+    Mode -- search --> SearchInput[handle_search_input\nnav keys / ESC]
+    Mode -- normal --> NormalKey[match key\nsee keymap below]
+    CmdInput --> Start
+    SearchInput --> Start
+    NormalKey --> Start
+```
+
+### mpv Reader Thread
+
+```mermaid
+flowchart TD
+    RT([reader_thread]) --> Line[BufRead line from\nUnixStream clone]
+    Line --> Parse[serde_json parse]
+    Parse --> IsEvent{has\n'event' key?}
+    IsEvent -- end-file --> SendEOF[tx: EndFile reason]
+    IsEvent -- property-change --> Prop{property\nname?}
+    Prop -- time-pos --> SendTP[tx: TimePos f64]
+    Prop -- duration --> SendDur[tx: Duration f64]
+    Prop -- pause --> SendPause[tx: PauseState bool]
+    IsEvent -- no --> ReqID{has\nrequest_id?}
+    ReqID -- 100 --> SendTP
+    ReqID -- 101 --> SendDur
+    ReqID -- 102 --> SendPause
+    ReqID -- other --> SendResp[tx: PropertyResponse]
+    SendEOF --> Line
+    SendTP --> Line
+    SendDur --> Line
+    SendPause --> Line
+    SendResp --> Line
+    Line -- EOF/error --> Disconnect[tx: Disconnected\nthread exits]
+```
+
+---
+
+## Keymap Reference
+
+| Key | Mode | Action |
+|---|---|---|
+| `q` | normal | Save state, quit mpv, exit |
+| `p` / `Space` | normal | Play/pause toggle; if stopped, play at cursor |
+| `Enter` | normal | Play track at cursor |
+| `n` | normal | Next track |
+| `b` | normal | Previous track |
+| `↑` / `↓` | normal / search | Move cursor up / down |
+| `PgUp` / `PgDn` | normal / search | Move cursor one page up / down |
+| `←` / `→` | normal | Rewind / fast-forward 5 s |
+| `/` | normal | Enter search (filter playlist in place) |
+| `g` | normal | Filter by genre; empty input lifts the filter. Combines with `/` |
+| `ESC` | search / command | Cancel, restore full list |
+| `l` | normal | Prompt: load playlist or directory |
+| `s` | normal | Prompt: save playlist as .m3u |
+| `i` | normal | Prompt: insert file / dir / playlist at cursor |
+| `r` | normal | Shuffle playlist (Fisher-Yates) |
+| `a` | normal | Sort by artist then title |
+| `t` | normal | Sort by title |
+| `+` | normal | Mark cursor track as selected |
+| `-` | normal | Unmark cursor track |
+
+---
+
+## Command Line
+
+```
+tmms [OPTIONS] [PATH]
+```
+
+| Argument | Effect |
+|---|---|
+| `PATH` | Directory to scan, `.m3u` playlist or single audio file. Without it, the playlist of the last session is restored |
+| `-h`, `--help` | Print usage and the keymap on stdout, exit 0 |
+
+Parsing happens in `main` **before** ncurses is initialized, so help text
+reaches a normal terminal. An unknown flag or a second positional argument is
+an error: message on stderr, exit code 2.
+
+---
+
+## Filtering
+
+Two independent filters narrow the playlist, and they compose:
+
+| Filter | Set by | Matches on |
+|---|---|---|
+| Search | `/` then a query, `ESC` clears | `display_name()`, case-insensitive substring |
+| Genre | `g` then a genre, empty input clears | `Track::genre`, case-insensitive substring |
+
+`App::filtered_indices()` is the **single place** either filter is applied; it
+returns the indices of the visible tracks, in playlist order. Everything else
+derives from it — `visible_track_count()`, `cursor_filtered_pos()`, cursor
+movement, and `Tui::draw`, which receives the computed slice instead of
+re-filtering on its own. Cursor positions stay playlist indices, never
+positions in the filtered view; `reset_to_first_visible()` moves the cursor
+back onto a visible track after a filter change.
+
+The active genre is shown in the playlist separator: `♫ genre: rock`.
+
+---
+
+## Persistence
+
+Two files are written to `$XDG_CONFIG_HOME/tmms/` (defaults to `~/.config/tmms/`):
+
+| File | Format | Content |
+|---|---|---|
+| `config.toml` | TOML | UI colors and border style |
+| `state.json` | JSON | Last playlist path, current track index, playback position, selected indices |
+
+State is saved on every clean exit (`q`, SIGINT, SIGTERM) and on panic via the
+panic hook.
+
+---
+
+## Platform Notes
+
+### mpv IPC socket location
+
+The socket path is **not** hardcoded: `player::socket_path()` picks the first
+environment variable that names an existing directory, then appends
+`tmms-mpv.sock`:
+
+| Order | Directory | Typical value |
+|---|---|---|
+| 1 | `$XDG_RUNTIME_DIR` | `/run/user/1000` (desktop Linux) |
+| 2 | `$TMPDIR` | `/data/data/com.termux/files/usr/tmp` (Termux) |
+| 3 | `/tmp` | fallback only |
+
+Android has no `/tmp` and a read-only root filesystem, so a hardcoded `/tmp`
+path makes mpv fail to create the socket. Every IPC command is then dropped by
+`send_command()` (which returns early while `stream` is `None`), mpv stays in
+`--idle` and no sound is ever produced.
+
+`spawn()` deletes a leftover socket file before launching mpv, otherwise the
+"wait for socket" loop is satisfied by a path nobody listens on.
+
+### Audio backend
+
+| Platform | mpv `--ao` | Reason |
+|---|---|---|
+| Desktop Linux | *(mpv autodetect)* | PulseAudio / PipeWire / ALSA are available |
+| Termux (`is_termux()`) | `opensles` | Android has no PulseAudio; the `audiotrack` backend goes through JNI and needs a Java VM in the process, which a terminal mpv does not have |
+
+`is_termux()` detects the platform through `$TERMUX_VERSION` or the presence of
+`/data/data/com.termux`.
+
+### Tag reading
+
+Tags are read with `lofty` for every track of a playlist before the first
+frame is drawn, so this is on the critical path of startup. Three things keep
+it off the user's way:
+
+- `playlist::load_tracks()` spreads the files over
+  `available_parallelism()` threads (capped at 8) with `std::thread::scope`,
+  preserving playlist order by handing each worker a contiguous chunk.
+- `Player::spawn()` only forks mpv; `Player::wait_ready()` is called *after*
+  the playlist has been scanned, so mpv boots while tags are being read.
+- `wait_ready()` tests the socket before sleeping and then polls every 10 ms
+  instead of sleeping 100 ms blindly (mpv is typically ready in ~45 ms).
+
+Measured time to the first drawn frame (x86_64, warm cache, mean of 5):
+
+| Playlist | Before | Now |
+|---|---|---|
+| 20 000 files | 300 ms | 106 ms |
+| 9 files | 130 ms | 76 ms |
+
+### Failure reporting
+
+mpv is started with `--really-quiet` and both stdio streams redirected to
+`/dev/null`, so nothing it prints ever reaches the user. `player` therefore
+reports its own failures as `PlayerEvent::Error(String)` on the existing
+channel, and `app::handle_player_event` shows them in the status line prefixed
+with `mpv error:`. The reported cases are:
+
+- mpv could not be started at all (binary missing);
+- mpv exited immediately after being started;
+- no IPC socket was created (the message contains the resolved path);
+- the socket exists but cannot be connected to.
+
+`Player::is_connected()` exposes the same information for callers that need to
+check before issuing a command.
+
+---
+
+## Threading Model
+
+```
+main thread
+│
+├── ncurses event loop (getch / halfdelay)
+│   ├── sends IPC commands to mpv via UnixStream (Mutex-guarded)
+│   └── reads PlayerEvent channel (try_recv, non-blocking)
+│
+└── reader thread  (one per mpv connection)
+    └── blocking line-by-line read on UnixStream clone
+        └── sends PlayerEvent via mpsc::channel to main thread
+```
+
+The only shared state between the two threads is:
+- `Arc<Mutex<UnixStream>>` — write half of the socket (main → mpv)
+- `mpsc::channel<PlayerEvent>` — events from reader → main
+- `static AtomicBool INTERRUPTED` — signal flag (main.rs)

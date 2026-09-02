@@ -1,0 +1,378 @@
+use ncurses::*;
+use crate::config::{Config, color_to_ncurses};
+use crate::playlist::Track;
+
+// Color pair IDs
+pub const CP_BORDER: i16 = 1;
+pub const CP_STATUS: i16 = 2;
+pub const CP_NOW_PLAYING: i16 = 3;
+pub const CP_TIMES: i16 = 4;
+pub const CP_FILENAMES: i16 = 5;
+pub const CP_CURSOR: i16 = 6;
+
+pub struct BorderChars {
+    pub top_left:    &'static str,
+    pub top_right:   &'static str,
+    pub bot_left:    &'static str,
+    pub bot_right:   &'static str,
+    pub mid_left:    &'static str,
+    pub mid_right:   &'static str,
+    pub horiz:       &'static str,
+    pub vert:        &'static str,
+    pub title_left:  &'static str,
+    pub title_right: &'static str,
+}
+
+pub const BORDER_DOUBLE: BorderChars = BorderChars {
+    top_left: "╔", top_right: "╗",
+    bot_left: "╚", bot_right: "╝",
+    mid_left: "╠", mid_right: "╣",
+    horiz: "═", vert: "║",
+    title_left: "╡", title_right: "╞",
+};
+
+pub const BORDER_SINGLE: BorderChars = BorderChars {
+    top_left: "┌", top_right: "┐",
+    bot_left: "└", bot_right: "┘",
+    mid_left: "├", mid_right: "┤",
+    horiz: "─", vert: "│",
+    title_left: "┤", title_right: "├",
+};
+
+pub fn init_ncurses(config: &Config) {
+    // Enable UTF-8 locale support before initscr
+    setlocale(LcCategory::all, "");
+    initscr();
+    cbreak();
+    noecho();
+    keypad(stdscr(), true);
+    start_color();
+    use_default_colors();
+    curs_set(CURSOR_VISIBILITY::CURSOR_INVISIBLE);
+    // timeout(500) = 500ms getch wait; more portable than halfdelay on Termux
+    timeout(500);
+
+    let bg = -1i16; // transparent background
+    init_pair(CP_BORDER,      color_to_ncurses(&config.colors.border),      bg);
+    init_pair(CP_STATUS,      color_to_ncurses(&config.colors.status),       bg);
+    init_pair(CP_NOW_PLAYING, color_to_ncurses(&config.colors.now_playing),  bg);
+    init_pair(CP_TIMES,       color_to_ncurses(&config.colors.times),        bg);
+    init_pair(CP_FILENAMES,   color_to_ncurses(&config.colors.filenames),    bg);
+    init_pair(CP_CURSOR,      color_to_ncurses(&config.colors.selected),     bg);
+}
+
+pub fn reinit_ncurses(config: &Config) {
+    endwin();
+    // Re-enable UTF-8 and reinit
+    setlocale(LcCategory::all, "");
+    initscr();
+    cbreak();
+    noecho();
+    keypad(stdscr(), true);
+    start_color();
+    use_default_colors();
+    curs_set(CURSOR_VISIBILITY::CURSOR_INVISIBLE);
+    timeout(500);
+    let bg = -1i16;
+    init_pair(CP_BORDER,      color_to_ncurses(&config.colors.border),      bg);
+    init_pair(CP_STATUS,      color_to_ncurses(&config.colors.status),       bg);
+    init_pair(CP_NOW_PLAYING, color_to_ncurses(&config.colors.now_playing),  bg);
+    init_pair(CP_TIMES,       color_to_ncurses(&config.colors.times),        bg);
+    init_pair(CP_FILENAMES,   color_to_ncurses(&config.colors.filenames),    bg);
+    init_pair(CP_CURSOR,      color_to_ncurses(&config.colors.selected),     bg);
+}
+
+pub fn cleanup_ncurses() {
+    endwin();
+}
+
+pub struct Tui {
+    pub rows: i32,
+    pub cols: i32,
+    pub border: &'static BorderChars,
+}
+
+impl Tui {
+    pub fn new(config: &Config) -> Self {
+        let mut rows = 0;
+        let mut cols = 0;
+        getmaxyx(stdscr(), &mut rows, &mut cols);
+        let border = border_chars(config);
+        Tui { rows, cols, border }
+    }
+
+    pub fn resize(&mut self) {
+        let mut rows = 0;
+        let mut cols = 0;
+        getmaxyx(stdscr(), &mut rows, &mut cols);
+        self.rows = rows;
+        self.cols = cols;
+    }
+
+    /// Draw a horizontal border line using addstr (works correctly with UTF-8).
+    /// `right_title_color`: if Some, the text inside the right ╡…╞ is drawn in that color pair.
+    #[allow(clippy::too_many_arguments)]
+    fn draw_hline(&self, y: i32, left: &str, fill: &str, right: &str,
+                  title: Option<&str>, right_title: Option<&str>,
+                  right_title_color: Option<i16>) {
+        let cols = self.cols as usize;
+        mv(y, 0);
+        let b = self.border;
+        let title_str = title.map(|t| format!("{} {} {}", b.title_left, t, b.title_right)).unwrap_or_default();
+        let rt_content = right_title.unwrap_or("");
+        let rt_full = if rt_content.is_empty() {
+            String::new()
+        } else {
+            format!("{} {} {}", b.title_left, rt_content, b.title_right)
+        };
+        let inner = cols.saturating_sub(2);
+        let left_len = title_str.chars().count();
+        let right_len = rt_full.chars().count();
+        let fill_count = inner.saturating_sub(left_len + right_len);
+
+        // Left part: corner + left title + fill
+        let mut left_part = String::new();
+        left_part.push_str(left);
+        left_part.push_str(&title_str);
+        for _ in 0..fill_count { left_part.push_str(fill); }
+        addstr(&left_part);
+
+        // Right title: optionally in a different color
+        if !rt_full.is_empty() {
+            if let Some(cp) = right_title_color {
+                // border chars (╡ … ╞) stay in current (border) color
+                let delim_left  = format!("{} ", b.title_left);
+                let delim_right = format!(" {}", b.title_right);
+                addstr(&delim_left);
+                attroff(COLOR_PAIR(CP_BORDER));
+                attron(COLOR_PAIR(cp));
+                addstr(rt_content);
+                attroff(COLOR_PAIR(cp));
+                attron(COLOR_PAIR(CP_BORDER));
+                addstr(&delim_right);
+            } else {
+                addstr(&rt_full);
+            }
+        }
+
+        // Right corner
+        addstr(right);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw(
+        &self,
+        tracks: &[Track],
+        current_index: Option<usize>,
+        cursor: usize,
+        scroll_offset: usize,
+        time_pos: f64,
+        duration: f64,
+        paused: bool,
+        selected: &std::collections::HashSet<usize>,
+        command_line: &str,
+        filtered: &[usize],
+        genre_filter: &str,
+        command_mode: bool,
+        command_prompt: &str,
+        command_buffer: &str,
+    ) {
+        erase();
+
+        let cols = self.cols;
+        let rows = self.rows;
+
+        // === Top box (now playing) ===
+        let now_str = if let Some(idx) = current_index {
+            if idx < tracks.len() {
+                tracks[idx].display_name()
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        };
+
+        let status_text = if current_index.is_some() {
+            if paused { "||" } else { ">" }
+        } else {
+            "[]"
+        };
+
+        let time_str = format!("{} / {}", fmt_time(time_pos), fmt_time(duration));
+
+        // Top border line (row 0)
+        attron(COLOR_PAIR(CP_BORDER));
+        self.draw_hline(0, self.border.top_left, self.border.horiz, self.border.top_right,
+            Some(status_text), Some(&time_str), Some(CP_TIMES));
+        attroff(COLOR_PAIR(CP_BORDER));
+
+        // Blank line (row 1)
+        mv(1, 0);
+        attron(COLOR_PAIR(CP_BORDER));
+        addstr(self.border.vert);
+        attroff(COLOR_PAIR(CP_BORDER));
+        attron(COLOR_PAIR(CP_NOW_PLAYING));
+        addstr(&format!("{:<width$}", "", width = (cols - 2).max(0) as usize));
+        attroff(COLOR_PAIR(CP_NOW_PLAYING));
+        attron(COLOR_PAIR(CP_BORDER));
+        addstr(self.border.vert);
+        attroff(COLOR_PAIR(CP_BORDER));
+
+        // Now playing line (row 2)
+        mv(2, 0);
+        attron(COLOR_PAIR(CP_BORDER));
+        addstr(self.border.vert);
+        attroff(COLOR_PAIR(CP_BORDER));
+
+        attron(COLOR_PAIR(CP_NOW_PLAYING));
+        let display_width = (cols - 2).max(0) as usize;
+        let truncated = truncate_str(&now_str, display_width.saturating_sub(1));
+        let padded = format!(" {:<width$}", truncated, width = display_width.saturating_sub(1));
+        addstr(&padded);
+        attroff(COLOR_PAIR(CP_NOW_PLAYING));
+
+        attron(COLOR_PAIR(CP_BORDER));
+        addstr(self.border.vert);
+        attroff(COLOR_PAIR(CP_BORDER));
+
+        // Blank line (row 3)
+        mv(3, 0);
+        attron(COLOR_PAIR(CP_BORDER));
+        addstr(self.border.vert);
+        attroff(COLOR_PAIR(CP_BORDER));
+        attron(COLOR_PAIR(CP_NOW_PLAYING));
+        addstr(&format!("{:<width$}", "", width = (cols - 2).max(0) as usize));
+        attroff(COLOR_PAIR(CP_NOW_PLAYING));
+        attron(COLOR_PAIR(CP_BORDER));
+        addstr(self.border.vert);
+        attroff(COLOR_PAIR(CP_BORDER));
+
+        // Playlist separator (row 4), showing the active genre filter if any
+        let playlist_title = if genre_filter.is_empty() {
+            "♫".to_string()
+        } else {
+            format!("♫ genre: {}", genre_filter)
+        };
+        attron(COLOR_PAIR(CP_BORDER));
+        self.draw_hline(4, self.border.mid_left, self.border.horiz, self.border.mid_right, Some(&playlist_title), None, None);
+        attroff(COLOR_PAIR(CP_BORDER));
+
+        // === Playlist area ===
+        // rows: 0=top border, 1=blank, 2=now playing, 3=blank, 4=separator,
+        //       5..rows-3=tracks, rows-2=bottom border, rows-1=command line
+        let playlist_top = 5;
+        let playlist_bottom = rows - 2; // exclusive
+        let playlist_height = (playlist_bottom - playlist_top).max(0) as usize;
+
+        for row in 0..playlist_height {
+            let list_idx = row + scroll_offset;
+            let track_idx_opt = filtered.get(list_idx).copied();
+            let y = playlist_top + row as i32;
+            mv(y, 0);
+
+            attron(COLOR_PAIR(CP_BORDER));
+            addstr(self.border.vert);
+            attroff(COLOR_PAIR(CP_BORDER));
+
+            let inner = (cols - 2).max(0) as usize;
+
+            if let Some(track_idx) = track_idx_opt {
+                let is_cursor = track_idx == cursor;
+                let is_selected = selected.contains(&track_idx);
+                let is_playing = current_index == Some(track_idx);
+
+                let name_attr = if is_cursor {
+                    A_REVERSE()
+                } else if is_selected {
+                    COLOR_PAIR(CP_CURSOR)   // "selected" color as plain text, no reverse
+                } else {
+                    COLOR_PAIR(CP_FILENAMES)
+                };
+                // Times: reverse only on cursor row, plain CP_TIMES otherwise
+                let time_attr = if is_cursor {
+                    COLOR_PAIR(CP_TIMES) | A_REVERSE()
+                } else {
+                    COLOR_PAIR(CP_TIMES)
+                };
+
+                let playing_marker = if is_playing { "> " } else { "  " };
+                let selected_marker = if is_selected { "+" } else { " " };
+                let name = tracks[track_idx].display_name();
+                let dur_str = tracks[track_idx].duration_str();
+
+                // playing(2) + selected(1) + "  "(2) + "MM:SS"(5) + " "(1) = 11
+                let meta_width = 11;
+                let name_width = inner.saturating_sub(meta_width);
+                let name_trunc = truncate_str(&name, name_width);
+
+                // Name part
+                attron(name_attr);
+                let name_part = format!("{}{}{:<nw$}  ", playing_marker, selected_marker, name_trunc, nw = name_width);
+                addstr(&name_part);
+                attroff(name_attr);
+
+                // Duration part in CP_TIMES
+                attron(time_attr);
+                addstr(&format!("{} ", dur_str));
+                attroff(time_attr);
+            } else {
+                // Empty row
+                attron(COLOR_PAIR(CP_FILENAMES));
+                let blank = format!("{:<width$}", "", width = inner);
+                addstr(&blank);
+                attroff(COLOR_PAIR(CP_FILENAMES));
+            }
+
+            attron(COLOR_PAIR(CP_BORDER));
+            addstr(self.border.vert);
+            attroff(COLOR_PAIR(CP_BORDER));
+        }
+
+        // Bottom border
+        attron(COLOR_PAIR(CP_BORDER));
+        self.draw_hline(rows - 2, self.border.bot_left, self.border.horiz, self.border.bot_right, None, None, None);
+        attroff(COLOR_PAIR(CP_BORDER));
+
+        // Command line — genuine video-inverse of terminal default colors
+        mv(rows - 1, 0);
+        attron(A_REVERSE());
+        let cmd_str = if command_mode {
+            format!("{}{}", command_prompt, command_buffer)
+        } else if !command_line.is_empty() {
+            command_line.to_string()
+        } else {
+            "> ".to_string()
+        };
+        let cmd_padded = format!("{:<width$}", truncate_str(&cmd_str, cols as usize), width = cols as usize);
+        addstr(&cmd_padded);
+        attroff(A_REVERSE());
+
+        refresh();
+    }
+}
+
+fn fmt_time(secs: f64) -> String {
+    if secs < 0.0 || secs.is_nan() {
+        return "--:--".to_string();
+    }
+    let s = secs as u64;
+    format!("{:02}:{:02}", s / 60, s % 60)
+}
+
+fn truncate_str(s: &str, max_chars: usize) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    if chars.len() <= max_chars {
+        s.to_string()
+    } else {
+        chars[..max_chars].iter().collect()
+    }
+}
+
+pub fn border_chars(config: &Config) -> &'static BorderChars {
+    if config.border_style.to_lowercase() == "single" {
+        &BORDER_SINGLE
+    } else {
+        &BORDER_DOUBLE
+    }
+}
