@@ -51,7 +51,7 @@ pub fn init_ncurses(config: &Config) {
     start_color();
     use_default_colors();
     curs_set(CURSOR_VISIBILITY::CURSOR_INVISIBLE);
-    // timeout(500) = 500ms getch wait; more portable than halfdelay on Termux
+    // timeout(500) = 500ms get_wch wait; more portable than halfdelay on Termux
     timeout(500);
 
     let bg = -1i16; // transparent background

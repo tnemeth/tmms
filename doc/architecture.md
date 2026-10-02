@@ -281,7 +281,7 @@ flowchart TD
     EndFile -- no --> Poll[poll_time_pos\nfire-and-forget IPC]
     Advance --> Poll
     Poll --> Draw[tui.draw\nerase + repaint\n+ help overlay if open\nrefresh]
-    Draw --> Key[getch\nhalfdelay 500 ms]
+    Draw --> Key[get_wch\ntimeout 500 ms]
     Key --> Err{ERR\ntimeout?}
     Err -- yes --> Start
     Err -- no --> Mode{Mode?}
@@ -483,7 +483,7 @@ check before issuing a command.
 ```
 main thread
 │
-├── ncurses event loop (getch / halfdelay)
+├── ncurses event loop (get_wch / timeout)
 │   ├── sends IPC commands to mpv via UnixStream (Mutex-guarded)
 │   └── reads PlayerEvent channel (try_recv, non-blocking)
 │

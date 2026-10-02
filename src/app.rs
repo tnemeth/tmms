@@ -442,20 +442,28 @@ impl App {
 
             self.draw();
 
-            // Get key (timeout(500) in normal mode, timeout(-1) in command mode)
-            let ch = getch();
+            // Get key (timeout(500) in normal mode, timeout(-1) in command mode).
+            // get_wch decodes UTF-8, so a non-ASCII character typed in the
+            // command line arrives whole rather than as separate bytes.
+            let Some(key) = get_wch() else {
+                continue;
+            };
 
-            if ch == ERR {
+            if self.command_mode {
+                self.handle_command_input(key);
                 continue;
             }
+
+            // Elsewhere keys are matched as i32 codes. Characters from 256 on
+            // bind nothing, and would collide with the KEY_* codes.
+            let ch = match key {
+                WchResult::KeyCode(code) => code,
+                WchResult::Char(c) if c < 256 => c as i32,
+                WchResult::Char(_) => continue,
+            };
 
             if self.help_open {
                 self.handle_help_input(ch);
-                continue;
-            }
-
-            if self.command_mode {
-                self.handle_command_input(ch);
                 continue;
             }
 
@@ -655,10 +663,10 @@ impl App {
         }
     }
 
-    fn handle_command_input(&mut self, ch: i32) {
-        match ch {
+    fn handle_command_input(&mut self, key: WchResult) {
+        match key {
             // Escape: cancel
-            27 => {
+            WchResult::Char(27) => {
                 if self.search_mode {
                     self.search_mode = false;
                     self.search_query = String::new();
@@ -666,19 +674,19 @@ impl App {
                 self.exit_command_mode();
             }
             // Enter: execute
-            KEY_ENTER | 10 | 13 => {
+            WchResult::KeyCode(KEY_ENTER) | WchResult::Char(10 | 13) => {
                 if self.command_action == CommandAction::Search {
                     self.search_mode = true;
                 }
                 self.process_command();
             }
             // Backspace
-            KEY_BACKSPACE | 127 | 8 => {
+            WchResult::KeyCode(KEY_BACKSPACE) | WchResult::Char(127 | 8) => {
                 self.command_buffer.pop();
             }
             // Regular character
-            c if (32..256).contains(&c) => {
-                if let Some(ch) = char::from_u32(c as u32) {
+            WchResult::Char(c) if c >= 32 => {
+                if let Some(ch) = char::from_u32(c) {
                     self.command_buffer.push(ch);
                 }
             }
