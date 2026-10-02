@@ -289,6 +289,16 @@ impl Tui {
         let playlist_height = (playlist_bottom - playlist_top).max(0) as usize;
         let thumb = scrollbar_thumb(filtered.len(), playlist_height, scroll_offset);
 
+        // playing(2) + selected(1) + "  "(2) + "MM:SS"(5) + " "(1) = 11
+        let meta_width = 11;
+        let names_width = ((cols - 2).max(0) as usize).saturating_sub(meta_width);
+        // Artist column: up to a third of the room, no wider than the longest
+        // artist; none at all when no track has one. "  " separates it from
+        // the title.
+        let longest_artist = tracks.iter().map(|t| t.artist.chars().count()).max().unwrap_or(0);
+        let artist_width = longest_artist.min(names_width.saturating_sub(2) / 3);
+        let title_width = if artist_width > 0 { names_width - artist_width - 2 } else { names_width };
+
         for row in 0..playlist_height {
             let list_idx = row + scroll_offset;
             let track_idx_opt = filtered.get(list_idx).copied();
@@ -326,18 +336,20 @@ impl Tui {
 
                 let playing_marker = if is_playing { "> " } else { "  " };
                 let selected_marker = if is_selected { "+" } else { " " };
-                let name = tracks[track_idx].display_name();
-                let dur_str = tracks[track_idx].duration_str();
+                let track = &tracks[track_idx];
+                let dur_str = track.duration_str();
 
-                // playing(2) + selected(1) + "  "(2) + "MM:SS"(5) + " "(1) = 11
-                let meta_width = 11;
-                let name_width = inner.saturating_sub(meta_width);
-                let name_trunc = truncate_str(&name, name_width);
-
-                // Name part
+                // Name part: artist and title columns
+                let names = if artist_width > 0 {
+                    format!("{:<aw$}  {:<tw$}",
+                            truncate_str(&track.artist, artist_width),
+                            truncate_str(&track.title, title_width),
+                            aw = artist_width, tw = title_width)
+                } else {
+                    format!("{:<tw$}", truncate_str(&track.title, title_width), tw = title_width)
+                };
                 attron(name_attr);
-                let name_part = format!("{}{}{:<nw$}  ", playing_marker, selected_marker, name_trunc, nw = name_width);
-                addstr(&name_part);
+                addstr(&format!("{}{}{}  ", playing_marker, selected_marker, names));
                 attroff(name_attr);
 
                 // Duration part in CP_TIMES
