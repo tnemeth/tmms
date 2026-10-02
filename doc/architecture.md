@@ -128,6 +128,7 @@ classDiagram
         +is_connected() bool
         +send_command(Value) Option~u64~
         +load_file(str)
+        +load_file_paused_at(str, f64)
         +toggle_pause()
         +seek(f64)
         +add_volume(f64)
@@ -429,6 +430,10 @@ Two files are written to `$XDG_CONFIG_HOME/tmms/` (defaults to `~/.config/tmms/`
 
 State is saved on every clean exit (`q`, SIGINT, SIGTERM) and on panic via the
 panic hook.
+
+On a start without `PATH`, the last track is loaded in mpv **paused** at the
+saved position, once the IPC channel is up (`Player::load_file_paused_at`):
+the status shows `Ⅱ` and `p` resumes playback where the last session stopped.
 
 ---
 

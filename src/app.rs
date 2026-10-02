@@ -107,6 +107,20 @@ impl App {
         app.player.wait_ready();
         app.player.request_volume();
 
+        // A restored track must be loaded in mpv too, or the status would
+        // claim it plays and p would pause an idle mpv. Load it paused where
+        // the last session left it.
+        if let Some(idx) = app.current_index {
+            if let Some(track) = app.tracks.get(idx) {
+                let start = saved.time_position.unwrap_or(0.0).max(0.0);
+                app.player.load_file_paused_at(&track.path.to_string_lossy(), start);
+                app.time_pos = start;
+                app.paused = true;
+            } else {
+                app.current_index = None;
+            }
+        }
+
         app
     }
 

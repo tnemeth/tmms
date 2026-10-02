@@ -227,6 +227,20 @@ impl Player {
         }));
     }
 
+    /// Load `path` paused at `start` seconds. Named arguments work with mpv
+    /// before and after 0.38, which inserted an `index` argument before
+    /// `options`. As per-file options, `pause` only applies to this file.
+    pub fn load_file_paused_at(&self, path: &str, start: f64) {
+        let _ = self.send_command(&serde_json::json!({
+            "command": {
+                "name": "loadfile",
+                "url": path,
+                "flags": "replace",
+                "options": format!("start={start},pause=yes"),
+            }
+        }));
+    }
+
     pub fn toggle_pause(&self) {
         let _ = self.send_command(&serde_json::json!({
             "command": ["cycle", "pause"]
