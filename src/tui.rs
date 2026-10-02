@@ -236,14 +236,27 @@ impl Tui {
         addstr(self.border.vert);
         attroff(COLOR_PAIR(CP_BORDER));
 
-        // Blank line (row 3)
+        // Progress bar line (row 3): " 🬋🬋🬋🬋🬋🬋 " — played part in CP_TIMES,
+        // remaining part dimmed in CP_BORDER
         mv(3, 0);
         attron(COLOR_PAIR(CP_BORDER));
         addstr(self.border.vert);
         attroff(COLOR_PAIR(CP_BORDER));
-        attron(COLOR_PAIR(CP_NOW_PLAYING));
-        addstr(&format!("{:<width$}", "", width = (cols - 2).max(0) as usize));
-        attroff(COLOR_PAIR(CP_NOW_PLAYING));
+        let inner = (cols - 2).max(0) as usize;
+        let bar_width = inner.saturating_sub(2);
+        let played = if current_index.is_some() {
+            progress_cells(time_pos, duration, bar_width)
+        } else {
+            0
+        };
+        addstr(if inner > 0 { " " } else { "" });
+        attron(COLOR_PAIR(CP_TIMES) | A_BOLD());
+        addstr(&PROGRESS_CHAR.repeat(played));
+        attroff(COLOR_PAIR(CP_TIMES) | A_BOLD());
+        attron(COLOR_PAIR(CP_BORDER) | A_DIM());
+        addstr(&PROGRESS_CHAR.repeat(bar_width - played));
+        attroff(COLOR_PAIR(CP_BORDER) | A_DIM());
+        addstr(if inner > 1 { " " } else { "" });
         attron(COLOR_PAIR(CP_BORDER));
         addstr(self.border.vert);
         attroff(COLOR_PAIR(CP_BORDER));
@@ -358,6 +371,17 @@ fn fmt_time(secs: f64) -> String {
     }
     let s = secs as u64;
     format!("{:02}:{:02}", s / 60, s % 60)
+}
+
+const PROGRESS_CHAR: &str = "🬋";
+
+/// Number of `width` cells covered by `pos` out of `total` (0 if unknown).
+fn progress_cells(pos: f64, total: f64, width: usize) -> usize {
+    if total.is_nan() || total <= 0.0 || !pos.is_finite() {
+        return 0;
+    }
+    let ratio = (pos / total).clamp(0.0, 1.0);
+    ((ratio * width as f64).round() as usize).min(width)
 }
 
 fn truncate_str(s: &str, max_chars: usize) -> String {
