@@ -306,8 +306,12 @@ impl Tui {
                 let is_selected = selected.contains(&track_idx);
                 let is_playing = current_index == Some(track_idx);
 
-                let name_attr = if is_cursor {
+                let name_attr = if is_cursor && is_playing {
+                    COLOR_PAIR(CP_NOW_PLAYING) | A_REVERSE()
+                } else if is_cursor {
                     A_REVERSE()
+                } else if is_playing {
+                    COLOR_PAIR(CP_NOW_PLAYING)
                 } else if is_selected {
                     COLOR_PAIR(CP_CURSOR)   // "selected" color as plain text, no reverse
                 } else {
