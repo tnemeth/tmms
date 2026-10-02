@@ -62,6 +62,7 @@ classDiagram
         +f64 duration
         +bool paused
         +bool show_remaining
+        +Option~f64~ volume
         +HashSet~usize~ selected
         +Config config
         +bool search_mode
@@ -127,6 +128,8 @@ classDiagram
         +load_file(str)
         +toggle_pause()
         +seek(f64)
+        +add_volume(f64)
+        +request_volume()
         +poll_time_pos()
         +quit()
         -fail(String)
@@ -137,6 +140,7 @@ classDiagram
         TimePos(f64)
         Duration(f64)
         PauseState(bool)
+        Volume(f64)
         EndFile(reason: String)
         PropertyResponse(_request_id, _data)
         Connected
@@ -311,6 +315,7 @@ flowchart TD
     ReqID -- 100 --> SendTP
     ReqID -- 101 --> SendDur
     ReqID -- 102 --> SendPause
+    ReqID -- 103 --> SendVol[tx: Volume f64]
     ReqID -- other --> SendResp[tx: PropertyResponse]
     SendEOF --> Line
     SendTP --> Line
@@ -338,6 +343,7 @@ flowchart TD
 | `PgUp` / `PgDn` | normal / search | Move cursor one page up / down |
 | `←` / `→` | normal | Rewind / fast-forward 5 s |
 | `m` | normal | Toggle elapsed / remaining time in the top border |
+| `9` / `0` | normal | Volume down / up by 2 %, shown in the top border |
 | `/` | normal | Enter search (filter playlist in place) |
 | `g` | normal | Filter by genre; empty input lifts the filter. Combines with `/` |
 | `ESC` | search / command | Cancel, restore full list |

@@ -15,6 +15,7 @@ pub enum PlayerEvent {
     TimePos(f64),
     Duration(f64),
     PauseState(bool),
+    Volume(f64),
     EndFile { reason: String },
     PropertyResponse { _request_id: u64, _data: Value },
     Connected,
@@ -269,6 +270,22 @@ impl Player {
         ])
     }
 
+    /// Change the volume by `delta` percent (mpv clamps it to 0..volume-max),
+    /// then ask for the new value.
+    pub fn add_volume(&self, delta: f64) {
+        let _ = self.send_command(&serde_json::json!({
+            "command": ["add", "volume", delta]
+        }));
+        self.request_volume();
+    }
+
+    pub fn request_volume(&self) {
+        let _ = self.send_command(&serde_json::json!({
+            "command": ["get_property", "volume"],
+            "request_id": 103u64
+        }));
+    }
+
     pub fn poll_time_pos(&self) {
         // Simple fire-and-forget time poll
         let _ = self.send_command(&serde_json::json!({
@@ -358,6 +375,11 @@ fn reader_thread(stream: UnixStream, tx: std::sync::mpsc::Sender<PlayerEvent>) {
                     102 => {
                         if let Some(v) = data.as_bool() {
                             let _ = tx.send(PlayerEvent::PauseState(v));
+                        }
+                    }
+                    103 => {
+                        if let Some(v) = data.as_f64() {
+                            let _ = tx.send(PlayerEvent::Volume(v));
                         }
                     }
                     _ => {

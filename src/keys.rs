@@ -9,6 +9,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("PgUp, PgDn",  "move the cursor one page"),
     ("Left, Right", "rewind / fast-forward 5 s"),
     ("m",           "show elapsed / remaining time"),
+    ("9, 0",        "volume down / up"),
     ("/",           "search titles (ESC restores the full list)"),
     ("g",           "filter by genre (empty input lifts the filter)"),
     ("l",           "load a playlist, a directory or a single file"),

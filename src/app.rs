@@ -17,6 +17,7 @@ pub struct App {
     pub duration: f64,
     pub paused: bool,
     pub show_remaining: bool,
+    pub volume: Option<f64>,
     pub selected: HashSet<usize>,
     pub config: Config,
     pub search_mode: bool,
@@ -33,6 +34,9 @@ pub struct App {
     pub player: Player,
     pub tui: Tui,
 }
+
+/// Volume change per 9 / 0 key press, in percent (mpv's own step)
+const VOLUME_STEP: f64 = 2.0;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommandAction {
@@ -60,6 +64,7 @@ impl App {
             duration: 0.0,
             paused: false,
             show_remaining: false,
+            volume: None,
             selected: HashSet::new(),
             config,
             search_mode: false,
@@ -98,6 +103,7 @@ impl App {
         // mpv has been booting while the playlist was being scanned; only now
         // do we need the IPC channel.
         app.player.wait_ready();
+        app.player.request_volume();
 
         app
     }
@@ -400,6 +406,7 @@ impl App {
             self.duration,
             self.paused,
             self.show_remaining,
+            self.volume,
             &self.selected,
             cmd_line,
             &self.filtered_indices(),
@@ -516,6 +523,13 @@ impl App {
                     self.scroll_offset = 0;
                     self.status_message = "Playlist randomized".to_string();
                 }
+                // 9 / 0: volume down / up
+                x if x == '9' as i32 => {
+                    self.player.add_volume(-VOLUME_STEP);
+                }
+                x if x == '0' as i32 => {
+                    self.player.add_volume(VOLUME_STEP);
+                }
                 // m: toggle elapsed / remaining time
                 x if x == 'm' as i32 => {
                     self.show_remaining = !self.show_remaining;
@@ -621,6 +635,9 @@ impl App {
             }
             PlayerEvent::PauseState(p) => {
                 self.paused = p;
+            }
+            PlayerEvent::Volume(v) => {
+                self.volume = Some(v);
             }
             PlayerEvent::EndFile { reason } => {
                 if reason == "eof" {

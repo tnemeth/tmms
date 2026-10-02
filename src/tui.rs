@@ -161,6 +161,7 @@ impl Tui {
         duration: f64,
         paused: bool,
         show_remaining: bool,
+        volume: Option<f64>,
         selected: &std::collections::HashSet<usize>,
         command_line: &str,
         filtered: &[usize],
@@ -198,7 +199,10 @@ impl Tui {
         } else {
             fmt_time(-1.0)
         };
-        let time_str = format!("{} / {}", shown_time, fmt_time(duration));
+        let mut time_str = format!("{} / {}", shown_time, fmt_time(duration));
+        if let Some(v) = volume {
+            time_str = format!("🔊 {:.0}% · {}", v, time_str);
+        }
 
         // Top border line (row 0)
         attron(COLOR_PAIR(CP_BORDER));
