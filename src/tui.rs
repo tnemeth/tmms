@@ -1,5 +1,5 @@
 use ncurses::*;
-use crate::config::{Config, color_to_ncurses};
+use crate::config::{Config, color_to_ncurses, default_progress_char};
 use crate::keys::KEYS;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::playlist::Track;
@@ -12,6 +12,8 @@ pub const CP_NOW_PLAYING: i16 = 3;
 pub const CP_TIMES: i16 = 4;
 pub const CP_FILENAMES: i16 = 5;
 pub const CP_CURSOR: i16 = 6;
+pub const CP_PROGRESS: i16 = 7;
+pub const CP_PROGRESS_BG: i16 = 8;
 
 pub struct BorderChars {
     pub top_left:    &'static str,
@@ -55,13 +57,7 @@ pub fn init_ncurses(config: &Config) {
     // timeout(500) = 500ms get_wch wait; more portable than halfdelay on Termux
     timeout(500);
 
-    let bg = -1i16; // transparent background
-    init_pair(CP_BORDER,      color_to_ncurses(&config.colors.border),      bg);
-    init_pair(CP_STATUS,      color_to_ncurses(&config.colors.status),       bg);
-    init_pair(CP_NOW_PLAYING, color_to_ncurses(&config.colors.now_playing),  bg);
-    init_pair(CP_TIMES,       color_to_ncurses(&config.colors.times),        bg);
-    init_pair(CP_FILENAMES,   color_to_ncurses(&config.colors.filenames),    bg);
-    init_pair(CP_CURSOR,      color_to_ncurses(&config.colors.selected),     bg);
+    init_color_pairs(config);
 }
 
 pub fn reinit_ncurses(config: &Config) {
@@ -76,13 +72,20 @@ pub fn reinit_ncurses(config: &Config) {
     use_default_colors();
     curs_set(CURSOR_VISIBILITY::CURSOR_INVISIBLE);
     timeout(500);
-    let bg = -1i16;
-    init_pair(CP_BORDER,      color_to_ncurses(&config.colors.border),      bg);
-    init_pair(CP_STATUS,      color_to_ncurses(&config.colors.status),       bg);
-    init_pair(CP_NOW_PLAYING, color_to_ncurses(&config.colors.now_playing),  bg);
-    init_pair(CP_TIMES,       color_to_ncurses(&config.colors.times),        bg);
-    init_pair(CP_FILENAMES,   color_to_ncurses(&config.colors.filenames),    bg);
-    init_pair(CP_CURSOR,      color_to_ncurses(&config.colors.selected),     bg);
+    init_color_pairs(config);
+}
+
+fn init_color_pairs(config: &Config) {
+    let c = &config.colors;
+    let bg = -1i16; // transparent background
+    init_pair(CP_BORDER,      color_to_ncurses(&c.border),      bg);
+    init_pair(CP_STATUS,      color_to_ncurses(&c.status),       bg);
+    init_pair(CP_NOW_PLAYING, color_to_ncurses(&c.now_playing),  bg);
+    init_pair(CP_TIMES,       color_to_ncurses(&c.times),        bg);
+    init_pair(CP_FILENAMES,   color_to_ncurses(&c.filenames),    bg);
+    init_pair(CP_CURSOR,      color_to_ncurses(&c.selected),     bg);
+    init_pair(CP_PROGRESS,    color_to_ncurses(c.progress.as_ref().unwrap_or(&c.times)),     bg);
+    init_pair(CP_PROGRESS_BG, color_to_ncurses(c.progress_bg.as_ref().unwrap_or(&c.border)), bg);
 }
 
 pub fn cleanup_ncurses() {
@@ -93,6 +96,9 @@ pub struct Tui {
     pub rows: i32,
     pub cols: i32,
     pub border: &'static BorderChars,
+    /// Progress bar cell, and the playhead drawn on the right half of a cell
+    pub progress_char: String,
+    pub playhead_right: &'static str,
 }
 
 impl Tui {
@@ -101,7 +107,21 @@ impl Tui {
         let mut cols = 0;
         getmaxyx(stdscr(), &mut rows, &mut cols);
         let border = border_chars(config);
-        Tui { rows, cols, border }
+        // Anything but a single one-column character would break the layout
+        let progress_char = if config.progress_char.chars().count() == 1
+            && config.progress_char.width() == 1
+        {
+            config.progress_char.clone()
+        } else {
+            default_progress_char()
+        };
+        // 🬫 extends the default 🬋 cell; other cells get a plain half block
+        let playhead_right = if progress_char == default_progress_char() {
+            PLAYHEAD_RIGHT
+        } else {
+            PLAYHEAD_RIGHT_PLAIN
+        };
+        Tui { rows, cols, border, progress_char, playhead_right }
     }
 
     pub fn resize(&mut self) {
@@ -251,7 +271,7 @@ impl Tui {
         attroff(COLOR_PAIR(CP_BORDER));
 
         // Progress bar line (row 3): " 🬋🬋🬋▌🬋🬋 " — played part and playhead
-        // in CP_TIMES, remaining part dimmed in CP_BORDER
+        // in CP_PROGRESS, remaining part dimmed in CP_PROGRESS_BG
         mv(3, 0);
         attron(COLOR_PAIR(CP_BORDER));
         addstr(self.border.vert);
@@ -262,17 +282,17 @@ impl Tui {
         // The playhead sits on the last played half cell: the left half of
         // its cell, or the right half after a played left half.
         let (played, head) = match halves {
-            Some(h) => ((h - 1) / 2, Some(if h % 2 == 1 { PLAYHEAD_LEFT } else { PLAYHEAD_RIGHT })),
+            Some(h) => ((h - 1) / 2, Some(if h % 2 == 1 { PLAYHEAD_LEFT } else { self.playhead_right })),
             None => (0, None),
         };
         addstr(if inner > 0 { " " } else { "" });
-        attron(COLOR_PAIR(CP_TIMES) | A_BOLD());
-        addstr(&PROGRESS_CHAR.repeat(played));
+        attron(COLOR_PAIR(CP_PROGRESS) | A_BOLD());
+        addstr(&self.progress_char.repeat(played));
         addstr(head.unwrap_or(""));
-        attroff(COLOR_PAIR(CP_TIMES) | A_BOLD());
-        attron(COLOR_PAIR(CP_BORDER) | A_DIM());
-        addstr(&PROGRESS_CHAR.repeat(bar_width - played - usize::from(head.is_some())));
-        attroff(COLOR_PAIR(CP_BORDER) | A_DIM());
+        attroff(COLOR_PAIR(CP_PROGRESS) | A_BOLD());
+        attron(COLOR_PAIR(CP_PROGRESS_BG) | A_DIM());
+        addstr(&self.progress_char.repeat(bar_width - played - usize::from(head.is_some())));
+        attroff(COLOR_PAIR(CP_PROGRESS_BG) | A_DIM());
         addstr(if inner > 1 { " " } else { "" });
         attron(COLOR_PAIR(CP_BORDER));
         addstr(self.border.vert);
@@ -478,11 +498,12 @@ fn fmt_time(secs: f64) -> String {
     format!("{:02}:{:02}", s / 60, s % 60)
 }
 
-const PROGRESS_CHAR: &str = "🬋";
 /// Playhead on the left half of a cell
 const PLAYHEAD_LEFT: &str = "▌";
-/// Playhead on the right half of a cell, its left half played
+/// Playhead on the right half of a cell, its left half played (🬋 bar)
 const PLAYHEAD_RIGHT: &str = "🬫";
+/// Playhead on the right half of a cell, for any other bar cell
+const PLAYHEAD_RIGHT_PLAIN: &str = "▐";
 
 /// Number of half cells, out of `2 * width`, covered by `pos` out of
 /// `total`: at least 1 so that the playhead shows from the start. None if

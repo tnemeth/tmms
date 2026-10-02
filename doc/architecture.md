@@ -154,6 +154,8 @@ classDiagram
         +i32 rows
         +i32 cols
         +BorderChars border
+        +String progress_char
+        +str playhead_right
         +new(Config) Tui
         +resize()
         +draw(tracks, current_index, cursor, ...)
@@ -183,6 +185,7 @@ classDiagram
     class Config {
         +ColorsConfig colors
         +String border_style
+        +String progress_char
     }
 
     class ColorsConfig {
@@ -192,6 +195,8 @@ classDiagram
         +String times
         +String filenames
         +String selected
+        +Option~String~ progress
+        +Option~String~ progress_bg
     }
 
     class State {
@@ -419,7 +424,7 @@ Two files are written to `$XDG_CONFIG_HOME/tmms/` (defaults to `~/.config/tmms/`
 
 | File | Format | Content |
 |---|---|---|
-| `config.toml` | TOML | UI colors and border style |
+| `config.toml` | TOML | UI colors, border style, progress bar character |
 | `state.json` | JSON | Last playlist path, current track index, playback position, selected indices, repeat mode |
 
 State is saved on every clean exit (`q`, SIGINT, SIGTERM) and on panic via the

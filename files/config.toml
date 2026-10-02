@@ -4,6 +4,10 @@
 # Border style: "double" (╔═╗) or "single" (┌─┐)
 border_style = "double"
 
+# Progress bar cell: one character, one column wide (default "🬋").
+# Examples: "━", "─", "■". The playhead keeps a half-cell resolution.
+# progress_char = "━"
+
 [colors]
 # Dark (standard) colors:
 #   black, red, green, yellow, blue, magenta, cyan, white
@@ -20,3 +24,5 @@ now_playing = "light_green"  # currently playing track title
 times       = "light_white"  # elapsed / total time display
 filenames   = "white"        # playlist track names
 selected    = "light_blue"   # text color of selected (+) tracks (cursor uses video-inverse)
+# progress    = "light_white"  # played part of the progress bar (default: times)
+# progress_bg = "cyan"         # remaining part, dimmed (default: border)

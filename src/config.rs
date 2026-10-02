@@ -16,6 +16,12 @@ pub struct ColorsConfig {
     pub filenames: String,
     #[serde(default = "default_selected")]
     pub selected: String,
+    /// Played part of the progress bar; defaults to `times`
+    #[serde(default)]
+    pub progress: Option<String>,
+    /// Remaining part of the progress bar (dimmed); defaults to `border`
+    #[serde(default)]
+    pub progress_bg: Option<String>,
 }
 
 fn default_border() -> String { "cyan".to_string() }
@@ -34,6 +40,8 @@ impl Default for ColorsConfig {
             times: default_times(),
             filenames: default_filenames(),
             selected: default_selected(),
+            progress: None,
+            progress_bg: None,
         }
     }
 }
@@ -44,15 +52,20 @@ pub struct Config {
     pub colors: ColorsConfig,
     #[serde(default = "default_border_style")]
     pub border_style: String,
+    /// Cell of the progress bar; must be one character, one column wide
+    #[serde(default = "default_progress_char")]
+    pub progress_char: String,
 }
 
 fn default_border_style() -> String { "double".to_string() }
+pub fn default_progress_char() -> String { "🬋".to_string() }
 
 impl Default for Config {
     fn default() -> Self {
         Config {
             colors: ColorsConfig::default(),
             border_style: default_border_style(),
+            progress_char: default_progress_char(),
         }
     }
 }

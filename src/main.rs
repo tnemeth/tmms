@@ -29,7 +29,7 @@ KEYS:
 
 const HELP_TAIL: &str = "
 FILES:
-    ~/.config/tmms/config.toml    colors and border style
+    ~/.config/tmms/config.toml    colors, border style, progress bar character
     ~/.config/tmms/state.json     last session: playlist, track, position
 ";
 
