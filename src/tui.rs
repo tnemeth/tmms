@@ -251,12 +251,15 @@ impl Tui {
         addstr(self.border.vert);
         attroff(COLOR_PAIR(CP_BORDER));
 
-        // Playlist separator (row 4), showing the active genre filter if any
-        let playlist_title = if genre_filter.is_empty() {
-            "♫".to_string()
-        } else {
-            format!("♫ genre: {}", genre_filter)
-        };
+        // Playlist separator (row 4), showing the cursor position in the
+        // visible list and the active genre filter if any
+        let mut playlist_title = "♫".to_string();
+        if let Some(pos) = filtered.iter().position(|&i| i == cursor) {
+            playlist_title.push_str(&format!(" {}/{}", pos + 1, filtered.len()));
+        }
+        if !genre_filter.is_empty() {
+            playlist_title.push_str(&format!(" · genre: {}", genre_filter));
+        }
         attron(COLOR_PAIR(CP_BORDER));
         self.draw_hline(4, self.border.mid_left, self.border.horiz, self.border.mid_right, Some(&playlist_title), None, None, None);
         attroff(COLOR_PAIR(CP_BORDER));
@@ -267,6 +270,7 @@ impl Tui {
         let playlist_top = 5;
         let playlist_bottom = rows - 2; // exclusive
         let playlist_height = (playlist_bottom - playlist_top).max(0) as usize;
+        let thumb = scrollbar_thumb(filtered.len(), playlist_height, scroll_offset);
 
         for row in 0..playlist_height {
             let list_idx = row + scroll_offset;
@@ -328,7 +332,8 @@ impl Tui {
             }
 
             attron(COLOR_PAIR(CP_BORDER));
-            addstr(self.border.vert);
+            let on_thumb = thumb.as_ref().is_some_and(|t| t.contains(&row));
+            addstr(if on_thumb { SCROLL_THUMB } else { self.border.vert });
             attroff(COLOR_PAIR(CP_BORDER));
         }
 
@@ -440,6 +445,20 @@ fn progress_cells(pos: f64, total: f64, width: usize) -> usize {
     }
     let ratio = (pos / total).clamp(0.0, 1.0);
     ((ratio * width as f64).round() as usize).min(width)
+}
+
+const SCROLL_THUMB: &str = "┃";
+
+/// Rows of the right border covered by the scrollbar thumb, for a list of
+/// `total` items shown `height` at a time from `offset`. None when the whole
+/// list fits.
+fn scrollbar_thumb(total: usize, height: usize, offset: usize) -> Option<std::ops::Range<usize>> {
+    if height == 0 || total <= height {
+        return None;
+    }
+    let size = (height * height / total).max(1);
+    let start = offset.min(total - height) * (height - size) / (total - height);
+    Some(start..start + size)
 }
 
 fn truncate_str(s: &str, max_chars: usize) -> String {
