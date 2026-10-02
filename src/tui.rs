@@ -1,6 +1,7 @@
 use ncurses::*;
 use crate::config::{Config, color_to_ncurses};
 use crate::keys::KEYS;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::playlist::Track;
 
 // Color pair IDs
@@ -120,7 +121,7 @@ impl Tui {
         let cols = self.cols as usize;
         mv(y, 0);
         let framed_len = |t: Option<&str>| t.filter(|t| !t.is_empty())
-            .map_or(0, |t| t.chars().count() + 4);
+            .map_or(0, |t| t.width() + 4);
         let inner = cols.saturating_sub(2);
         let fill_count = inner.saturating_sub(framed_len(title) + framed_len(right_title));
 
@@ -216,8 +217,7 @@ impl Tui {
             .unwrap_or_default();
         let width = (cols - 2).max(0) as usize;
         attron(COLOR_PAIR(CP_TIMES));
-        addstr(&format!(" {:<w$}", truncate_str(&position, width.saturating_sub(1)),
-                        w = width.saturating_sub(1)));
+        addstr(&format!(" {}", fit_str(&position, width.saturating_sub(1))));
         attroff(COLOR_PAIR(CP_TIMES));
         attron(COLOR_PAIR(CP_BORDER));
         addstr(self.border.vert);
@@ -231,8 +231,7 @@ impl Tui {
 
         attron(COLOR_PAIR(CP_NOW_PLAYING));
         let display_width = (cols - 2).max(0) as usize;
-        let truncated = truncate_str(&now_str, display_width.saturating_sub(1));
-        let padded = format!(" {:<width$}", truncated, width = display_width.saturating_sub(1));
+        let padded = format!(" {}", fit_str(&now_str, display_width.saturating_sub(1)));
         addstr(&padded);
         attroff(COLOR_PAIR(CP_NOW_PLAYING));
 
@@ -295,7 +294,7 @@ impl Tui {
         // Artist column: up to a third of the room, no wider than the longest
         // artist; none at all when no track has one. "  " separates it from
         // the title.
-        let longest_artist = tracks.iter().map(|t| t.artist.chars().count()).max().unwrap_or(0);
+        let longest_artist = tracks.iter().map(|t| t.artist.width()).max().unwrap_or(0);
         let artist_width = longest_artist.min(names_width.saturating_sub(2) / 3);
         let title_width = if artist_width > 0 { names_width - artist_width - 2 } else { names_width };
 
@@ -341,12 +340,10 @@ impl Tui {
 
                 // Name part: artist and title columns
                 let names = if artist_width > 0 {
-                    format!("{:<aw$}  {:<tw$}",
-                            truncate_str(&track.artist, artist_width),
-                            truncate_str(&track.title, title_width),
-                            aw = artist_width, tw = title_width)
+                    format!("{}  {}", fit_str(&track.artist, artist_width),
+                            fit_str(&track.title, title_width))
                 } else {
-                    format!("{:<tw$}", truncate_str(&track.title, title_width), tw = title_width)
+                    fit_str(&track.title, title_width)
                 };
                 attron(name_attr);
                 addstr(&format!("{}{}{}  ", playing_marker, selected_marker, names));
@@ -385,7 +382,7 @@ impl Tui {
         } else {
             "> ".to_string()
         };
-        let cmd_padded = format!("{:<width$}", truncate_str(&cmd_str, cols as usize), width = cols as usize);
+        let cmd_padded = fit_str(&cmd_str, cols.max(0) as usize);
         addstr(&cmd_padded);
         attroff(A_REVERSE());
     }
@@ -396,7 +393,7 @@ impl Tui {
     fn box_line(&self, left: &str, right: &str, title: &str, inner: usize, on_right: bool) -> String {
         let b = self.border;
         let framed = format!("{} {} {}", b.title_left, title, b.title_right);
-        let len = framed.chars().count();
+        let len = framed.width();
         if len + 2 > inner {
             return format!("{left}{}{right}", b.horiz.repeat(inner));
         }
@@ -419,8 +416,8 @@ impl Tui {
     /// starting at the `scroll`-th key.
     pub fn draw_help(&self, scroll: usize) {
         let b = self.border;
-        let key_w = KEYS.iter().map(|(k, _)| k.chars().count()).max().unwrap_or(0);
-        let desc_w = KEYS.iter().map(|(_, d)| d.chars().count()).max().unwrap_or(0);
+        let key_w = KEYS.iter().map(|(k, _)| k.width()).max().unwrap_or(0);
+        let desc_w = KEYS.iter().map(|(_, d)| d.width()).max().unwrap_or(0);
         // " key  desc " inside the borders
         let inner = (key_w + desc_w + 4).min((self.cols - 2).max(0) as usize);
         let visible = KEYS.len().min(self.help_visible_lines());
@@ -442,12 +439,12 @@ impl Tui {
             mvaddstr(y, x0, b.vert);
             attroff(COLOR_PAIR(CP_BORDER));
             let key_cell = truncate_str(&format!(" {key:<key_w$}  "), inner);
-            let desc_room = inner.saturating_sub(key_cell.chars().count() + 1);
+            let desc_room = inner.saturating_sub(key_cell.width() + 1);
             attron(COLOR_PAIR(CP_TIMES) | A_BOLD());
             addstr(&key_cell);
             attroff(COLOR_PAIR(CP_TIMES) | A_BOLD());
             attron(COLOR_PAIR(CP_FILENAMES));
-            addstr(&format!("{:<desc_room$} ", truncate_str(desc, desc_room)));
+            addstr(&format!("{} ", fit_str(desc, desc_room)));
             attroff(COLOR_PAIR(CP_FILENAMES));
             attron(COLOR_PAIR(CP_BORDER));
             addstr(b.vert);
@@ -501,13 +498,24 @@ fn scrollbar_thumb(total: usize, height: usize, offset: usize) -> Option<std::op
     Some(start..start + size)
 }
 
-fn truncate_str(s: &str, max_chars: usize) -> String {
-    let chars: Vec<char> = s.chars().collect();
-    if chars.len() <= max_chars {
-        s.to_string()
-    } else {
-        chars[..max_chars].iter().collect()
-    }
+/// Longest prefix of `s` that fits in `max_width` terminal cells.
+fn truncate_str(s: &str, max_width: usize) -> String {
+    let mut width = 0;
+    s.chars()
+        .take_while(|c| {
+            width += c.width().unwrap_or(0);
+            width <= max_width
+        })
+        .collect()
+}
+
+/// `s` truncated or padded with spaces to exactly `width` terminal cells.
+/// A wide character that would straddle the edge is replaced by padding.
+fn fit_str(s: &str, width: usize) -> String {
+    let mut fitted = truncate_str(s, width);
+    let used = fitted.width();
+    fitted.push_str(&" ".repeat(width - used));
+    fitted
 }
 
 pub fn border_chars(config: &Config) -> &'static BorderChars {
