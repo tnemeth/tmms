@@ -269,13 +269,14 @@ impl Tui {
 
         // Playlist separator (row 4), showing the cursor position in the
         // visible list and the active genre filter if any
-        let mut playlist_title = "≣".to_string();
+        let mut parts = Vec::new();
         if let Some(pos) = filtered.iter().position(|&i| i == cursor) {
-            playlist_title.push_str(&format!(" {}/{}", pos + 1, filtered.len()));
+            parts.push(format!("{}/{}", pos + 1, filtered.len()));
         }
         if !genre_filter.is_empty() {
-            playlist_title.push_str(&format!(" · genre: {}", genre_filter));
+            parts.push(format!("genre: {}", genre_filter));
         }
+        let playlist_title = format!("≣ {}", parts.join(" · ")).trim_end().to_string();
         attron(COLOR_PAIR(CP_BORDER));
         self.draw_hline(4, self.border.mid_left, self.border.horiz, self.border.mid_right, Some(&playlist_title), None, None, None);
         attroff(COLOR_PAIR(CP_BORDER));
