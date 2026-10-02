@@ -1,7 +1,7 @@
 # tmms configuration file
 # Copy to ~/.config/tmms/config.toml
 
-# Border style: "double" (╔═╗) or "single" (┌─┐)
+# Border style: "double" (╔═╗), "single" (┌─┐) or "rounded" (╭─╮)
 border_style = "double"
 
 # Progress bar cell: one character, one column wide (default "🬋").

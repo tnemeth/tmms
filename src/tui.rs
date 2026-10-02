@@ -44,6 +44,12 @@ pub const BORDER_SINGLE: BorderChars = BorderChars {
     title_left: "┤", title_right: "├",
 };
 
+pub const BORDER_ROUNDED: BorderChars = BorderChars {
+    top_left: "╭", top_right: "╮",
+    bot_left: "╰", bot_right: "╯",
+    ..BORDER_SINGLE
+};
+
 pub fn init_ncurses(config: &Config) {
     // Enable UTF-8 locale support before initscr
     setlocale(LcCategory::all, "");
@@ -562,9 +568,9 @@ fn fit_str(s: &str, width: usize) -> String {
 }
 
 pub fn border_chars(config: &Config) -> &'static BorderChars {
-    if config.border_style.to_lowercase() == "single" {
-        &BORDER_SINGLE
-    } else {
-        &BORDER_DOUBLE
+    match config.border_style.to_lowercase().as_str() {
+        "single" => &BORDER_SINGLE,
+        "rounded" => &BORDER_ROUNDED,
+        _ => &BORDER_DOUBLE,
     }
 }
