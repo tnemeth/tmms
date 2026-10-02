@@ -385,7 +385,7 @@ positions in the filtered view; `reset_to_first_visible()` moves the cursor
 back onto a visible track after a filter change.
 
 The playlist separator shows the cursor position in the visible list and the
-active genre, if any: `♫ 12/240 · genre: rock`. When the visible list is
+active genre, if any: `≣ 12/240 · genre: rock`. When the visible list is
 longer than the screen, a `┃` thumb on the right border shows where the view
 is.
 

@@ -253,7 +253,7 @@ impl Tui {
 
         // Playlist separator (row 4), showing the cursor position in the
         // visible list and the active genre filter if any
-        let mut playlist_title = "♫".to_string();
+        let mut playlist_title = "≣".to_string();
         if let Some(pos) = filtered.iter().position(|&i| i == cursor) {
             playlist_title.push_str(&format!(" {}/{}", pos + 1, filtered.len()));
         }
