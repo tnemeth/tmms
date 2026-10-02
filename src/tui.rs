@@ -159,6 +159,7 @@ impl Tui {
         time_pos: f64,
         duration: f64,
         paused: bool,
+        show_remaining: bool,
         selected: &std::collections::HashSet<usize>,
         command_line: &str,
         filtered: &[usize],
@@ -189,7 +190,14 @@ impl Tui {
             "■"
         };
 
-        let time_str = format!("{} / {}", fmt_time(time_pos), fmt_time(duration));
+        let shown_time = if !show_remaining {
+            fmt_time(time_pos)
+        } else if duration > 0.0 && time_pos.is_finite() {
+            format!("-{}", fmt_time((duration - time_pos).max(0.0)))
+        } else {
+            fmt_time(-1.0)
+        };
+        let time_str = format!("{} / {}", shown_time, fmt_time(duration));
 
         // Top border line (row 0)
         attron(COLOR_PAIR(CP_BORDER));

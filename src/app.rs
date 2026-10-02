@@ -16,6 +16,7 @@ pub struct App {
     pub time_pos: f64,
     pub duration: f64,
     pub paused: bool,
+    pub show_remaining: bool,
     pub selected: HashSet<usize>,
     pub config: Config,
     pub search_mode: bool,
@@ -58,6 +59,7 @@ impl App {
             time_pos: 0.0,
             duration: 0.0,
             paused: false,
+            show_remaining: false,
             selected: HashSet::new(),
             config,
             search_mode: false,
@@ -397,6 +399,7 @@ impl App {
             self.time_pos,
             self.duration,
             self.paused,
+            self.show_remaining,
             &self.selected,
             cmd_line,
             &self.filtered_indices(),
@@ -504,6 +507,10 @@ impl App {
                     self.cursor = 0;
                     self.scroll_offset = 0;
                     self.status_message = "Playlist randomized".to_string();
+                }
+                // m: toggle elapsed / remaining time
+                x if x == 'm' as i32 => {
+                    self.show_remaining = !self.show_remaining;
                 }
                 // a: sort by artist
                 x if x == 'a' as i32 => {

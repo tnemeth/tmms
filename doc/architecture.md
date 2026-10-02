@@ -61,6 +61,7 @@ classDiagram
         +f64 time_pos
         +f64 duration
         +bool paused
+        +bool show_remaining
         +HashSet~usize~ selected
         +Config config
         +bool search_mode
@@ -336,6 +337,7 @@ flowchart TD
 | `↑` / `↓` | normal / search | Move cursor up / down |
 | `PgUp` / `PgDn` | normal / search | Move cursor one page up / down |
 | `←` / `→` | normal | Rewind / fast-forward 5 s |
+| `m` | normal | Toggle elapsed / remaining time in the top border |
 | `/` | normal | Enter search (filter playlist in place) |
 | `g` | normal | Filter by genre; empty input lifts the filter. Combines with `/` |
 | `ESC` | search / command | Cancel, restore full list |
