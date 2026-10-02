@@ -226,25 +226,28 @@ impl Tui {
         addstr(self.border.vert);
         attroff(COLOR_PAIR(CP_BORDER));
 
-        // Progress bar line (row 3): " 🬋🬋🬋🬋🬋🬋 " — played part in CP_TIMES,
-        // remaining part dimmed in CP_BORDER
+        // Progress bar line (row 3): " 🬋🬋🬋▌🬋🬋 " — played part and playhead
+        // in CP_TIMES, remaining part dimmed in CP_BORDER
         mv(3, 0);
         attron(COLOR_PAIR(CP_BORDER));
         addstr(self.border.vert);
         attroff(COLOR_PAIR(CP_BORDER));
         let inner = (cols - 2).max(0) as usize;
         let bar_width = inner.saturating_sub(2);
-        let played = if current_index.is_some() {
-            progress_cells(time_pos, duration, bar_width)
-        } else {
-            0
+        let halves = current_index.and_then(|_| progress_halves(time_pos, duration, bar_width));
+        // The playhead sits on the last played half cell: the left half of
+        // its cell, or the right half after a played left half.
+        let (played, head) = match halves {
+            Some(h) => ((h - 1) / 2, Some(if h % 2 == 1 { PLAYHEAD_LEFT } else { PLAYHEAD_RIGHT })),
+            None => (0, None),
         };
         addstr(if inner > 0 { " " } else { "" });
         attron(COLOR_PAIR(CP_TIMES) | A_BOLD());
         addstr(&PROGRESS_CHAR.repeat(played));
+        addstr(head.unwrap_or(""));
         attroff(COLOR_PAIR(CP_TIMES) | A_BOLD());
         attron(COLOR_PAIR(CP_BORDER) | A_DIM());
-        addstr(&PROGRESS_CHAR.repeat(bar_width - played));
+        addstr(&PROGRESS_CHAR.repeat(bar_width - played - usize::from(head.is_some())));
         attroff(COLOR_PAIR(CP_BORDER) | A_DIM());
         addstr(if inner > 1 { " " } else { "" });
         attron(COLOR_PAIR(CP_BORDER));
@@ -437,14 +440,21 @@ fn fmt_time(secs: f64) -> String {
 }
 
 const PROGRESS_CHAR: &str = "🬋";
+/// Playhead on the left half of a cell
+const PLAYHEAD_LEFT: &str = "▌";
+/// Playhead on the right half of a cell, its left half played
+const PLAYHEAD_RIGHT: &str = "🬫";
 
-/// Number of `width` cells covered by `pos` out of `total` (0 if unknown).
-fn progress_cells(pos: f64, total: f64, width: usize) -> usize {
-    if total.is_nan() || total <= 0.0 || !pos.is_finite() {
-        return 0;
+/// Number of half cells, out of `2 * width`, covered by `pos` out of
+/// `total`: at least 1 so that the playhead shows from the start. None if
+/// the duration is unknown or there is no room.
+fn progress_halves(pos: f64, total: f64, width: usize) -> Option<usize> {
+    if total.is_nan() || total <= 0.0 || !pos.is_finite() || width == 0 {
+        return None;
     }
+    let halves = 2 * width;
     let ratio = (pos / total).clamp(0.0, 1.0);
-    ((ratio * width as f64).round() as usize).min(width)
+    Some(((ratio * halves as f64).round() as usize).clamp(1, halves))
 }
 
 const SCROLL_THUMB: &str = "┃";
