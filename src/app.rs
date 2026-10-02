@@ -26,6 +26,8 @@ pub struct App {
     pub command_buffer: String,
     pub command_action: CommandAction,
     pub status_message: String,
+    pub help_open: bool,
+    pub help_scroll: usize,
     pub playlist_path: Option<PathBuf>,
     pub player: Player,
     pub tui: Tui,
@@ -66,6 +68,8 @@ impl App {
             command_buffer: String::new(),
             command_action: CommandAction::None,
             status_message: String::new(),
+            help_open: false,
+            help_scroll: 0,
             playlist_path: None,
             player,
             tui,
@@ -262,7 +266,7 @@ impl App {
     fn move_cursor_page_up(&mut self) {
         let indices = self.filtered_indices();
         if indices.is_empty() { return; }
-        let page = self.playlist_height().max(1);
+        let page = self.tui.help_visible_lines().max(1);
         let pos = indices.iter().position(|&i| i == self.cursor).unwrap_or(0);
         let new_pos = pos.saturating_sub(page);
         self.cursor = indices[new_pos];
@@ -272,7 +276,7 @@ impl App {
     fn move_cursor_page_down(&mut self) {
         let indices = self.filtered_indices();
         if indices.is_empty() { return; }
-        let page = self.playlist_height().max(1);
+        let page = self.tui.help_visible_lines().max(1);
         let pos = indices.iter().position(|&i| i == self.cursor).unwrap_or(0);
         let new_pos = (pos + page).min(indices.len() - 1);
         self.cursor = indices[new_pos];
@@ -383,7 +387,7 @@ impl App {
         } else if !self.status_message.is_empty() {
             self.status_message.as_str()
         } else {
-            "> "
+            "> h/? help"
         };
         self.tui.draw(
             &self.tracks,
@@ -401,6 +405,10 @@ impl App {
             &self.command_prompt,
             &self.command_buffer,
         );
+        if self.help_open {
+            self.tui.draw_help(self.help_scroll);
+        }
+        refresh();
     }
 
     pub fn run(&mut self) {
@@ -438,6 +446,11 @@ impl App {
                 continue;
             }
 
+            if self.help_open {
+                self.handle_help_input(ch);
+                continue;
+            }
+
             if self.command_mode {
                 self.handle_command_input(ch);
                 continue;
@@ -454,6 +467,11 @@ impl App {
                     self.save_state();
                     self.player.quit();
                     break;
+                }
+                // h or ?: key help
+                x if x == 'h' as i32 || x == '?' as i32 => {
+                    self.help_open = true;
+                    self.help_scroll = 0;
                 }
                 // /: search
                 x if x == '/' as i32 => {
@@ -604,6 +622,29 @@ impl App {
                 self.status_message = format!("mpv error: {msg}");
             }
             PlayerEvent::PropertyResponse { .. } => {}
+        }
+    }
+
+    /// Keys while the help overlay is shown: scroll it or close it.
+    /// Playback goes on meanwhile.
+    fn handle_help_input(&mut self, ch: i32) {
+        let page = self.tui.help_visible_lines().max(1);
+        let max = self.tui.help_max_scroll();
+        match ch {
+            x if x == 'h' as i32 || x == '?' as i32 || x == 'q' as i32 || x == 27 => {
+                self.help_open = false;
+            }
+            KEY_UP => self.help_scroll = self.help_scroll.saturating_sub(1),
+            KEY_DOWN => self.help_scroll = (self.help_scroll + 1).min(max),
+            KEY_PPAGE => self.help_scroll = self.help_scroll.saturating_sub(page),
+            KEY_NPAGE => self.help_scroll = (self.help_scroll + page).min(max),
+            KEY_RESIZE => {
+                crate::tui::reinit_ncurses(&self.config);
+                self.tui.resize();
+                self.clamp_scroll();
+                self.help_scroll = self.help_scroll.min(self.tui.help_max_scroll());
+            }
+            _ => {}
         }
     }
 

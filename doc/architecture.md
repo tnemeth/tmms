@@ -71,6 +71,8 @@ classDiagram
         +String command_buffer
         +CommandAction command_action
         +String status_message
+        +bool help_open
+        +usize help_scroll
         +Option~PathBuf~ playlist_path
         +Player player
         +Tui tui
@@ -94,6 +96,7 @@ classDiagram
         -process_command()
         -save_state()
         -handle_player_event(PlayerEvent, bool)
+        -handle_help_input(i32)
         -handle_command_input(i32)
         -handle_search_input(i32)
     }
@@ -147,6 +150,9 @@ classDiagram
         +new(Config) Tui
         +resize()
         +draw(tracks, current_index, cursor, ...)
+        +draw_help(scroll)
+        +help_max_scroll() usize
+        +help_visible_lines() usize
         -draw_hline(y, left, fill, right, ...)
     }
 
@@ -219,6 +225,7 @@ graph TD
     app --> tui
 
     tui --> config
+    tui --> keys
     player -.->|"JSON IPC\n(Unix socket)"| mpv[(mpv process)]
     player -.->|"resolved at runtime"| sock[("$XDG_RUNTIME_DIR or $TMPDIR\n/tmms-mpv.sock")]
 
@@ -272,14 +279,16 @@ flowchart TD
     EndFile -- yes --> Advance[advance_track\nplay next or stop]
     EndFile -- no --> Poll[poll_time_pos\nfire-and-forget IPC]
     Advance --> Poll
-    Poll --> Draw[tui.draw\nerase + repaint]
+    Poll --> Draw[tui.draw\nerase + repaint\n+ help overlay if open\nrefresh]
     Draw --> Key[getch\nhalfdelay 500 ms]
     Key --> Err{ERR\ntimeout?}
     Err -- yes --> Start
     Err -- no --> Mode{Mode?}
+    Mode -- help --> HelpInput[handle_help_input\nscroll / close]
     Mode -- command --> CmdInput[handle_command_input\nbuffer chars / Enter / ESC]
     Mode -- search --> SearchInput[handle_search_input\nnav keys / ESC]
     Mode -- normal --> NormalKey[match key\nsee keymap below]
+    HelpInput --> Start
     CmdInput --> Start
     SearchInput --> Start
     NormalKey --> Start
@@ -317,6 +326,9 @@ flowchart TD
 | Key | Mode | Action |
 |---|---|---|
 | `q` | normal | Save state, quit mpv, exit |
+| `h` / `?` | normal | Show the key help overlay; playback goes on |
+| `↑` `↓` `PgUp` `PgDn` | help | Scroll the key list |
+| `h` / `?` / `q` / `ESC` | help | Close the key help |
 | `p` / `Space` | normal | Play/pause toggle; if stopped, play at cursor |
 | `Enter` | normal | Play track at cursor |
 | `n` | normal | Next track |

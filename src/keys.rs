@@ -1,6 +1,7 @@
 /// Key bindings, as shown by `tmms --help` and by the in-app help overlay.
 pub const KEYS: &[(&str, &str)] = &[
     ("q",           "quit, saving the session"),
+    ("h, ?",        "show this key list"),
     ("p, Space",    "play/pause; play the track at the cursor when stopped"),
     ("Enter",       "play the track at the cursor"),
     ("n, b",        "next / previous track"),

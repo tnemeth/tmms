@@ -1,5 +1,6 @@
 use ncurses::*;
 use crate::config::{Config, color_to_ncurses};
+use crate::keys::KEYS;
 use crate::playlist::Track;
 
 // Color pair IDs
@@ -360,8 +361,76 @@ impl Tui {
         let cmd_padded = format!("{:<width$}", truncate_str(&cmd_str, cols as usize), width = cols as usize);
         addstr(&cmd_padded);
         attroff(A_REVERSE());
+    }
 
-        refresh();
+    /// One horizontal box border, `inner` cells wide between the corners, with
+    /// `title` framed one cell from the left edge (or the right edge if
+    /// `on_right`). The title is dropped when it does not fit.
+    fn box_line(&self, left: &str, right: &str, title: &str, inner: usize, on_right: bool) -> String {
+        let b = self.border;
+        let framed = format!("{} {} {}", b.title_left, title, b.title_right);
+        let len = framed.chars().count();
+        if len + 2 > inner {
+            return format!("{left}{}{right}", b.horiz.repeat(inner));
+        }
+        let (before, after) = if on_right { (inner - len - 1, 1) } else { (1, inner - len - 1) };
+        format!("{left}{}{framed}{}{right}", b.horiz.repeat(before), b.horiz.repeat(after))
+    }
+
+    /// Number of key lines the help overlay can show at once.
+    pub fn help_visible_lines(&self) -> usize {
+        // Keep the command line free; 2 rows for the box borders.
+        (self.rows - 3).max(0) as usize
+    }
+
+    /// Largest useful scroll offset for the help overlay.
+    pub fn help_max_scroll(&self) -> usize {
+        KEYS.len().saturating_sub(self.help_visible_lines())
+    }
+
+    /// Draw the key help as a centered box over the current screen,
+    /// starting at the `scroll`-th key.
+    pub fn draw_help(&self, scroll: usize) {
+        let b = self.border;
+        let key_w = KEYS.iter().map(|(k, _)| k.chars().count()).max().unwrap_or(0);
+        let desc_w = KEYS.iter().map(|(_, d)| d.chars().count()).max().unwrap_or(0);
+        // " key  desc " inside the borders
+        let inner = (key_w + desc_w + 4).min((self.cols - 2).max(0) as usize);
+        let visible = KEYS.len().min(self.help_visible_lines());
+        if inner < 4 || visible == 0 {
+            return;
+        }
+        let scroll = scroll.min(self.help_max_scroll());
+        let x0 = (self.cols - inner as i32 - 2) / 2;
+        let y0 = ((self.rows - 1) - visible as i32 - 2).max(0) / 2;
+
+        let footer = if visible < KEYS.len() { "↑↓ scroll · h/? close" } else { "h/? close" };
+        attron(COLOR_PAIR(CP_BORDER));
+        mvaddstr(y0, x0, &self.box_line(b.top_left, b.top_right, "Keys", inner, false));
+        attroff(COLOR_PAIR(CP_BORDER));
+
+        for (row, (key, desc)) in KEYS.iter().skip(scroll).take(visible).enumerate() {
+            let y = y0 + 1 + row as i32;
+            attron(COLOR_PAIR(CP_BORDER));
+            mvaddstr(y, x0, b.vert);
+            attroff(COLOR_PAIR(CP_BORDER));
+            let key_cell = truncate_str(&format!(" {key:<key_w$}  "), inner);
+            let desc_room = inner.saturating_sub(key_cell.chars().count() + 1);
+            attron(COLOR_PAIR(CP_TIMES) | A_BOLD());
+            addstr(&key_cell);
+            attroff(COLOR_PAIR(CP_TIMES) | A_BOLD());
+            attron(COLOR_PAIR(CP_FILENAMES));
+            addstr(&format!("{:<desc_room$} ", truncate_str(desc, desc_room)));
+            attroff(COLOR_PAIR(CP_FILENAMES));
+            attron(COLOR_PAIR(CP_BORDER));
+            addstr(b.vert);
+            attroff(COLOR_PAIR(CP_BORDER));
+        }
+
+        attron(COLOR_PAIR(CP_BORDER));
+        mvaddstr(y0 + 1 + visible as i32, x0,
+                 &self.box_line(b.bot_left, b.bot_right, footer, inner, true));
+        attroff(COLOR_PAIR(CP_BORDER));
     }
 }
 
