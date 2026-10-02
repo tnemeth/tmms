@@ -23,6 +23,7 @@ tmms/
 │   └── config.toml     Default configuration file (shipped with the binary)
 └── src/
     ├── main.rs         Entry point, signal handlers, panic hook
+    ├── keys.rs         Key binding list, shared by --help and the help overlay
     ├── app.rs          Central application state and main event loop
     ├── tui.rs          ncurses rendering (layout, colors, drawing)
     ├── player.rs       mpv process lifecycle and IPC communication
@@ -43,6 +44,7 @@ tmms/
 | `player` | Resolve the socket path, spawn mpv, maintain the Unix socket connection, send IPC commands, relay events and failures via channel |
 | `playlist` | `Track` struct, load m3u / scan directory / load single file, parallel tag reading, save m3u, sort, shuffle |
 | `config` | `Config` + `ColorsConfig` structs, TOML parsing, color name → ncurses constant |
+| `keys` | `KEYS` table of `(key, description)` pairs, printed by `--help` and drawn by the help overlay |
 | `state` | `State` struct, JSON serialize/deserialize to `~/.config/tmms/state.json` |
 
 ---
@@ -207,6 +209,7 @@ classDiagram
 graph TD
     main --> app
     main --> config
+    main --> keys
     main --> tui
 
     app --> config
@@ -232,7 +235,7 @@ graph TD
 ```mermaid
 flowchart TD
     A([main]) --> A2{parse_args}
-    A2 -- "-h / --help" --> A3[print HELP to stdout\nexit 0]
+    A2 -- "-h / --help" --> A3[print_help: usage +\nkeys::KEYS to stdout\nexit 0]
     A2 -- unknown flag --> A4[message on stderr\nexit 2]
     A2 -- ok --> B[Install panic hook\ncalls endwin on crash]
     B --> C[Install SIGINT/SIGTERM handler\nsets INTERRUPTED flag]

@@ -1,5 +1,6 @@
 mod app;
 mod config;
+mod keys;
 mod player;
 mod playlist;
 mod state;
@@ -10,7 +11,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 
 pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
-const HELP: &str = "\
+const HELP_HEAD: &str = "\
 tmms — terminal music player
 
 USAGE:
@@ -24,26 +25,21 @@ OPTIONS:
     -h, --help       print this help and exit
 
 KEYS:
-    q                quit, saving the session
-    p, Space         play/pause; play the track at the cursor when stopped
-    Enter            play the track at the cursor
-    n, b             next / previous track
-    Up, Down         move the cursor
-    PgUp, PgDn       move the cursor one page
-    Left, Right      rewind / fast-forward 5 s
-    /                search titles (ESC restores the full list)
-    g                filter by genre (empty input lifts the filter)
-    l                load a playlist, a directory or a single file
-    s                save the playlist as .m3u
-    i                insert a file, directory or playlist at the cursor
-    r                shuffle the playlist
-    a, t             sort by artist / by title
-    +, -             select / unselect the track at the cursor
+";
 
+const HELP_TAIL: &str = "
 FILES:
     ~/.config/tmms/config.toml    colors and border style
     ~/.config/tmms/state.json     last session: playlist, track, position
 ";
+
+fn print_help() {
+    print!("{HELP_HEAD}");
+    for (key, desc) in keys::KEYS {
+        println!("    {key:<16} {desc}");
+    }
+    print!("{HELP_TAIL}");
+}
 
 /// What the command line asked for.
 enum Invocation {
@@ -81,7 +77,7 @@ fn main() {
     let initial_path = match parse_args(std::env::args().skip(1)) {
         Invocation::Run(path) => path,
         Invocation::Help => {
-            print!("{HELP}");
+            print_help();
             return;
         }
         Invocation::Error(message) => {
