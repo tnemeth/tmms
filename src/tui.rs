@@ -111,53 +111,42 @@ impl Tui {
     }
 
     /// Draw a horizontal border line using addstr (works correctly with UTF-8).
-    /// `right_title_color`: if Some, the text inside the right ╡…╞ is drawn in that color pair.
+    /// `title_color` / `right_title_color`: if Some, the text inside the
+    /// matching ╡…╞ is drawn in that color pair.
     #[allow(clippy::too_many_arguments)]
     fn draw_hline(&self, y: i32, left: &str, fill: &str, right: &str,
-                  title: Option<&str>, right_title: Option<&str>,
-                  right_title_color: Option<i16>) {
+                  title: Option<&str>, title_color: Option<i16>,
+                  right_title: Option<&str>, right_title_color: Option<i16>) {
         let cols = self.cols as usize;
         mv(y, 0);
-        let b = self.border;
-        let title_str = title.map(|t| format!("{} {} {}", b.title_left, t, b.title_right)).unwrap_or_default();
-        let rt_content = right_title.unwrap_or("");
-        let rt_full = if rt_content.is_empty() {
-            String::new()
-        } else {
-            format!("{} {} {}", b.title_left, rt_content, b.title_right)
-        };
+        let framed_len = |t: Option<&str>| t.filter(|t| !t.is_empty())
+            .map_or(0, |t| t.chars().count() + 4);
         let inner = cols.saturating_sub(2);
-        let left_len = title_str.chars().count();
-        let right_len = rt_full.chars().count();
-        let fill_count = inner.saturating_sub(left_len + right_len);
+        let fill_count = inner.saturating_sub(framed_len(title) + framed_len(right_title));
 
-        // Left part: corner + left title + fill
-        let mut left_part = String::new();
-        left_part.push_str(left);
-        left_part.push_str(&title_str);
-        for _ in 0..fill_count { left_part.push_str(fill); }
-        addstr(&left_part);
-
-        // Right title: optionally in a different color
-        if !rt_full.is_empty() {
-            if let Some(cp) = right_title_color {
-                // border chars (╡ … ╞) stay in current (border) color
-                let delim_left  = format!("{} ", b.title_left);
-                let delim_right = format!(" {}", b.title_right);
-                addstr(&delim_left);
-                attroff(COLOR_PAIR(CP_BORDER));
-                attron(COLOR_PAIR(cp));
-                addstr(rt_content);
-                attroff(COLOR_PAIR(cp));
-                attron(COLOR_PAIR(CP_BORDER));
-                addstr(&delim_right);
-            } else {
-                addstr(&rt_full);
-            }
-        }
-
-        // Right corner
+        addstr(left);
+        self.draw_framed(title, title_color);
+        addstr(&fill.repeat(fill_count));
+        self.draw_framed(right_title, right_title_color);
         addstr(right);
+    }
+
+    /// Draw "╡ text ╞" in the current (border) color, the text itself in
+    /// `color` if given. Nothing is drawn for a missing or empty text.
+    fn draw_framed(&self, text: Option<&str>, color: Option<i16>) {
+        let Some(text) = text.filter(|t| !t.is_empty()) else { return };
+        let b = self.border;
+        addstr(&format!("{} ", b.title_left));
+        if let Some(cp) = color {
+            attroff(COLOR_PAIR(CP_BORDER));
+            attron(COLOR_PAIR(cp));
+            addstr(text);
+            attroff(COLOR_PAIR(cp));
+            attron(COLOR_PAIR(CP_BORDER));
+        } else {
+            addstr(text);
+        }
+        addstr(&format!(" {}", b.title_right));
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -195,9 +184,9 @@ impl Tui {
         };
 
         let status_text = if current_index.is_some() {
-            if paused { "||" } else { ">" }
+            if paused { "Ⅱ" } else { "▶" }
         } else {
-            "[]"
+            "■"
         };
 
         let time_str = format!("{} / {}", fmt_time(time_pos), fmt_time(duration));
@@ -205,7 +194,7 @@ impl Tui {
         // Top border line (row 0)
         attron(COLOR_PAIR(CP_BORDER));
         self.draw_hline(0, self.border.top_left, self.border.horiz, self.border.top_right,
-            Some(status_text), Some(&time_str), Some(CP_TIMES));
+            Some(status_text), Some(CP_STATUS), Some(&time_str), Some(CP_TIMES));
         attroff(COLOR_PAIR(CP_BORDER));
 
         // Blank line (row 1)
@@ -269,7 +258,7 @@ impl Tui {
             format!("♫ genre: {}", genre_filter)
         };
         attron(COLOR_PAIR(CP_BORDER));
-        self.draw_hline(4, self.border.mid_left, self.border.horiz, self.border.mid_right, Some(&playlist_title), None, None);
+        self.draw_hline(4, self.border.mid_left, self.border.horiz, self.border.mid_right, Some(&playlist_title), None, None, None);
         attroff(COLOR_PAIR(CP_BORDER));
 
         // === Playlist area ===
@@ -345,7 +334,7 @@ impl Tui {
 
         // Bottom border
         attron(COLOR_PAIR(CP_BORDER));
-        self.draw_hline(rows - 2, self.border.bot_left, self.border.horiz, self.border.bot_right, None, None, None);
+        self.draw_hline(rows - 2, self.border.bot_left, self.border.horiz, self.border.bot_right, None, None, None, None);
         attroff(COLOR_PAIR(CP_BORDER));
 
         // Command line — genuine video-inverse of terminal default colors

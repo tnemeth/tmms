@@ -15,7 +15,7 @@ border_style = "double"
 # Aliases: gray/grey = light_black, bright_* = light_*
 
 border      = "cyan"         # box borders
-status      = "yellow"       # ▶ / ⏸ / ■ status symbol
+status      = "yellow"       # ▶ / Ⅱ / ■ status symbol
 now_playing = "light_green"  # currently playing track title
 times       = "light_white"  # elapsed / total time display
 filenames   = "white"        # playlist track names
