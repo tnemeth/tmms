@@ -156,7 +156,8 @@ classDiagram
         +i32 cols
         +BorderChars border
         +String progress_char
-        +str playhead_right
+        +Option~str~ playhead_right
+        +Option~str~ half_cell
         +new(Config) Tui
         +resize()
         +draw(tracks, current_index, cursor, ...)
@@ -187,6 +188,7 @@ classDiagram
         +ColorsConfig colors
         +String border_style
         +String progress_char
+        +bool progress_playhead
     }
 
     class ColorsConfig {

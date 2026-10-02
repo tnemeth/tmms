@@ -8,6 +8,10 @@ border_style = "double"
 # Examples: "━", "─", "■". The playhead keeps a half-cell resolution.
 # progress_char = "━"
 
+# Mark the playback position with a full-height playhead (▌) on the bar
+# (default true).
+# progress_playhead = false
+
 [colors]
 # Dark (standard) colors:
 #   black, red, green, yellow, blue, magenta, cyan, white

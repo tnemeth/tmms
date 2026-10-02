@@ -97,8 +97,11 @@ pub struct Tui {
     pub cols: i32,
     pub border: &'static BorderChars,
     /// Progress bar cell, and the playhead drawn on the right half of a cell
+    /// (None: no playhead)
     pub progress_char: String,
-    pub playhead_right: &'static str,
+    pub playhead_right: Option<&'static str>,
+    /// Played left half of a cell, when there is no playhead
+    pub half_cell: Option<&'static str>,
 }
 
 impl Tui {
@@ -115,13 +118,13 @@ impl Tui {
         } else {
             default_progress_char()
         };
-        // 🬫 extends the default 🬋 cell; other cells get a plain half block
-        let playhead_right = if progress_char == default_progress_char() {
-            PLAYHEAD_RIGHT
-        } else {
-            PLAYHEAD_RIGHT_PLAIN
-        };
-        Tui { rows, cols, border, progress_char, playhead_right }
+        // 🬫 and 🬃 extend the default 🬋 cell; other cells get a plain half
+        // block as playhead, and no half cell
+        let default_cell = progress_char == default_progress_char();
+        let playhead_right = config.progress_playhead
+            .then_some(if default_cell { PLAYHEAD_RIGHT } else { PLAYHEAD_RIGHT_PLAIN });
+        let half_cell = default_cell.then_some(HALF_CELL);
+        Tui { rows, cols, border, progress_char, playhead_right, half_cell }
     }
 
     pub fn resize(&mut self) {
@@ -280,18 +283,24 @@ impl Tui {
         let bar_width = inner.saturating_sub(2);
         let halves = current_index.and_then(|_| progress_halves(time_pos, duration, bar_width));
         // The playhead sits on the last played half cell: the left half of
-        // its cell, or the right half after a played left half.
-        let (played, head) = match halves {
-            Some(h) => ((h - 1) / 2, Some(if h % 2 == 1 { PLAYHEAD_LEFT } else { self.playhead_right })),
-            None => (0, None),
+        // its cell, or the right half after a played left half. Without it,
+        // an odd half is drawn as a half cell when the bar cell has one.
+        let (played, tip) = match (halves, self.playhead_right) {
+            (None, _) => (0, None),
+            (Some(h), Some(right)) => {
+                // Shown from the start of playback
+                let h = h.max(1);
+                ((h - 1) / 2, Some(if h % 2 == 1 { PLAYHEAD_LEFT } else { right }))
+            }
+            (Some(h), None) => (h / 2, self.half_cell.filter(|_| h % 2 == 1)),
         };
         addstr(if inner > 0 { " " } else { "" });
         attron(COLOR_PAIR(CP_PROGRESS) | A_BOLD());
         addstr(&self.progress_char.repeat(played));
-        addstr(head.unwrap_or(""));
+        addstr(tip.unwrap_or(""));
         attroff(COLOR_PAIR(CP_PROGRESS) | A_BOLD());
         attron(COLOR_PAIR(CP_PROGRESS_BG) | A_DIM());
-        addstr(&self.progress_char.repeat(bar_width - played - usize::from(head.is_some())));
+        addstr(&self.progress_char.repeat(bar_width - played - usize::from(tip.is_some())));
         attroff(COLOR_PAIR(CP_PROGRESS_BG) | A_DIM());
         addstr(if inner > 1 { " " } else { "" });
         attron(COLOR_PAIR(CP_BORDER));
@@ -504,17 +513,18 @@ const PLAYHEAD_LEFT: &str = "▌";
 const PLAYHEAD_RIGHT: &str = "🬫";
 /// Playhead on the right half of a cell, for any other bar cell
 const PLAYHEAD_RIGHT_PLAIN: &str = "▐";
+/// Left half of a 🬋 cell, for a bar without playhead
+const HALF_CELL: &str = "🬃";
 
 /// Number of half cells, out of `2 * width`, covered by `pos` out of
-/// `total`: at least 1 so that the playhead shows from the start. None if
-/// the duration is unknown or there is no room.
+/// `total`. None if the duration is unknown or there is no room.
 fn progress_halves(pos: f64, total: f64, width: usize) -> Option<usize> {
     if total.is_nan() || total <= 0.0 || !pos.is_finite() || width == 0 {
         return None;
     }
     let halves = 2 * width;
     let ratio = (pos / total).clamp(0.0, 1.0);
-    Some(((ratio * halves as f64).round() as usize).clamp(1, halves))
+    Some(((ratio * halves as f64).round() as usize).min(halves))
 }
 
 const SCROLL_THUMB: &str = "┃";

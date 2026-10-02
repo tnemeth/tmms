@@ -55,10 +55,14 @@ pub struct Config {
     /// Cell of the progress bar; must be one character, one column wide
     #[serde(default = "default_progress_char")]
     pub progress_char: String,
+    /// Mark the playback position with a full-height playhead
+    #[serde(default = "default_progress_playhead")]
+    pub progress_playhead: bool,
 }
 
 fn default_border_style() -> String { "double".to_string() }
 pub fn default_progress_char() -> String { "🬋".to_string() }
+fn default_progress_playhead() -> bool { true }
 
 impl Default for Config {
     fn default() -> Self {
@@ -66,6 +70,7 @@ impl Default for Config {
             colors: ColorsConfig::default(),
             border_style: default_border_style(),
             progress_char: default_progress_char(),
+            progress_playhead: default_progress_playhead(),
         }
     }
 }
