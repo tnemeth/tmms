@@ -63,6 +63,7 @@ classDiagram
         +bool paused
         +bool show_remaining
         +Option~f64~ volume
+        +RepeatMode repeat
         +HashSet~usize~ selected
         +Config config
         +bool search_mode
@@ -84,6 +85,7 @@ classDiagram
         +load_playlist_from(PathBuf)
         -play_track(usize)
         -advance_track()
+        -is_playable(usize) bool
         -next_track_index() Option~usize~
         -prev_track_index() Option~usize~
         -move_cursor_up()
@@ -197,6 +199,15 @@ classDiagram
         +Option~usize~ current_index
         +Option~f64~ time_position
         +Vec~usize~ selected_indices
+        +RepeatMode repeat
+    }
+
+    class RepeatMode {
+        <<enumeration>>
+        Off
+        Track
+        List
+        +next() RepeatMode
     }
 
     App *-- Player : owns
@@ -210,6 +221,7 @@ classDiagram
     Config *-- ColorsConfig : owns
     State --> App : loaded into on startup
     App --> State : saved on quit
+    App --> RepeatMode : uses
 ```
 
 ---
@@ -231,6 +243,7 @@ graph TD
 
     tui --> config
     tui --> keys
+    tui --> state
     player -.->|"JSON IPC\n(Unix socket)"| mpv[(mpv process)]
     player -.->|"resolved at runtime"| sock[("$XDG_RUNTIME_DIR or $TMPDIR\n/tmms-mpv.sock")]
 
@@ -344,6 +357,7 @@ flowchart TD
 | `←` / `→` | normal | Rewind / fast-forward 5 s |
 | `m` | normal | Toggle elapsed / remaining time in the top border |
 | `9` / `0` | normal | Volume down / up by 2 %, shown in the top border |
+| `L` | normal | Cycle repeat mode: off → track (`⟳1`) → playlist (`⟳`) |
 | `/` | normal | Enter search (filter playlist in place) |
 | `g` | normal | Filter by genre; empty input lifts the filter. Combines with `/` |
 | `ESC` | search / command | Cancel, restore full list |
@@ -406,7 +420,7 @@ Two files are written to `$XDG_CONFIG_HOME/tmms/` (defaults to `~/.config/tmms/`
 | File | Format | Content |
 |---|---|---|
 | `config.toml` | TOML | UI colors and border style |
-| `state.json` | JSON | Last playlist path, current track index, playback position, selected indices |
+| `state.json` | JSON | Last playlist path, current track index, playback position, selected indices, repeat mode |
 
 State is saved on every clean exit (`q`, SIGINT, SIGTERM) and on panic via the
 panic hook.

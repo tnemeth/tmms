@@ -3,12 +3,38 @@ use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 
+/// What happens at the end of a track.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum RepeatMode {
+    /// Play the next track; stop after the last one
+    #[default]
+    Off,
+    /// Play the same track again
+    Track,
+    /// Play the next track; go back to the first after the last one
+    List,
+}
+
+impl RepeatMode {
+    pub fn next(self) -> Self {
+        match self {
+            RepeatMode::Off => RepeatMode::Track,
+            RepeatMode::Track => RepeatMode::List,
+            RepeatMode::List => RepeatMode::Off,
+        }
+    }
+}
+
 #[derive(Debug, Serialize, Deserialize, Default)]
 pub struct State {
     pub playlist_path: Option<String>,
     pub current_index: Option<usize>,
     pub time_position: Option<f64>,
     pub selected_indices: Vec<usize>,
+    // Missing from state files written before repeat modes existed
+    #[serde(default)]
+    pub repeat: RepeatMode,
 }
 
 fn state_path() -> PathBuf {
@@ -43,6 +69,7 @@ pub fn save_state(
     current_index: Option<usize>,
     time_position: Option<f64>,
     selected: &HashSet<usize>,
+    repeat: RepeatMode,
 ) {
     let path = state_path();
     if let Some(parent) = path.parent() {
@@ -57,6 +84,7 @@ pub fn save_state(
             v.sort();
             v
         },
+        repeat,
     };
     if let Ok(json) = serde_json::to_string_pretty(&state) {
         let _ = fs::write(&path, json);

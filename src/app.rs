@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use crate::config::Config;
 use crate::player::{Player, PlayerEvent};
 use crate::playlist::{self, Track};
-use crate::state;
+use crate::state::{self, RepeatMode};
 use crate::tui::Tui;
 
 pub struct App {
@@ -18,6 +18,7 @@ pub struct App {
     pub paused: bool,
     pub show_remaining: bool,
     pub volume: Option<f64>,
+    pub repeat: RepeatMode,
     pub selected: HashSet<usize>,
     pub config: Config,
     pub search_mode: bool,
@@ -65,6 +66,7 @@ impl App {
             paused: false,
             show_remaining: false,
             volume: None,
+            repeat: RepeatMode::Off,
             selected: HashSet::new(),
             config,
             search_mode: false,
@@ -82,21 +84,21 @@ impl App {
             tui,
         };
 
-        // Load initial path or restore state
+        // Load initial path or restore state. The repeat mode is restored
+        // either way.
+        let saved = state::load_state();
+        app.repeat = saved.repeat;
         if let Some(path) = initial_path {
             app.load_playlist_from(&path);
-        } else {
-            let saved = state::load_state();
-            if let Some(pp) = saved.playlist_path {
-                let pb = PathBuf::from(pp);
-                if pb.exists() {
-                    app.load_playlist_from(&pb);
-                    app.current_index = saved.current_index;
-                    if let Some(idx) = app.current_index {
-                        app.cursor = idx;
-                    }
-                    app.selected = saved.selected_indices.into_iter().collect();
+        } else if let Some(pp) = saved.playlist_path {
+            let pb = PathBuf::from(pp);
+            if pb.exists() {
+                app.load_playlist_from(&pb);
+                app.current_index = saved.current_index;
+                if let Some(idx) = app.current_index {
+                    app.cursor = idx;
                 }
+                app.selected = saved.selected_indices.into_iter().collect();
             }
         }
 
@@ -127,47 +129,43 @@ impl App {
         }
     }
 
-    fn next_track_index(&self) -> Option<usize> {
-        let current = self.current_index?;
-        let has_selection = !self.selected.is_empty();
-        let start = current + 1;
-        if has_selection {
-            // Find next selected track after current
-            for i in start..self.tracks.len() {
-                if self.selected.contains(&i) {
-                    return Some(i);
-                }
-            }
-            None
-        } else {
-            if start < self.tracks.len() {
-                Some(start)
-            } else {
-                None
-            }
-        }
+    /// Whether `n`, `b` and the end of a track may land on track `i`: when
+    /// some tracks are selected, only those are played.
+    fn is_playable(&self, i: usize) -> bool {
+        self.selected.is_empty() || self.selected.contains(&i)
     }
 
+    /// Next playable track after the current one; in list repeat mode, wraps
+    /// around to the first one.
+    fn next_track_index(&self) -> Option<usize> {
+        let current = self.current_index?;
+        (current + 1..self.tracks.len())
+            .find(|&i| self.is_playable(i))
+            .or_else(|| {
+                (self.repeat == RepeatMode::List)
+                    .then(|| (0..=current).find(|&i| self.is_playable(i)))
+                    .flatten()
+            })
+    }
+
+    /// Previous playable track before the current one; in list repeat mode,
+    /// wraps around to the last one.
     fn prev_track_index(&self) -> Option<usize> {
         let current = self.current_index?;
-        if current == 0 {
-            return None;
-        }
-        let has_selection = !self.selected.is_empty();
-        if has_selection {
-            for i in (0..current).rev() {
-                if self.selected.contains(&i) {
-                    return Some(i);
-                }
-            }
-            None
-        } else {
-            Some(current - 1)
-        }
+        (0..current)
+            .rev()
+            .find(|&i| self.is_playable(i))
+            .or_else(|| {
+                (self.repeat == RepeatMode::List)
+                    .then(|| (current..self.tracks.len()).rev().find(|&i| self.is_playable(i)))
+                    .flatten()
+            })
     }
 
     fn advance_track(&mut self) {
-        if let Some(next) = self.next_track_index() {
+        if let (RepeatMode::Track, Some(current)) = (self.repeat, self.current_index) {
+            self.play_track(current);
+        } else if let Some(next) = self.next_track_index() {
             self.play_track(next);
         } else {
             self.current_index = None;
@@ -384,6 +382,7 @@ impl App {
             self.current_index,
             Some(self.time_pos),
             &self.selected,
+            self.repeat,
         );
     }
 
@@ -407,6 +406,7 @@ impl App {
             self.paused,
             self.show_remaining,
             self.volume,
+            self.repeat,
             &self.selected,
             cmd_line,
             &self.filtered_indices(),
@@ -529,6 +529,16 @@ impl App {
                 }
                 x if x == '0' as i32 => {
                     self.player.add_volume(VOLUME_STEP);
+                }
+                // L: cycle repeat mode
+                x if x == 'L' as i32 => {
+                    self.repeat = self.repeat.next();
+                    self.status_message = match self.repeat {
+                        RepeatMode::Off => "Repeat off",
+                        RepeatMode::Track => "Repeat track",
+                        RepeatMode::List => "Repeat playlist",
+                    }
+                    .to_string();
                 }
                 // m: toggle elapsed / remaining time
                 x if x == 'm' as i32 => {

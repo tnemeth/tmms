@@ -3,6 +3,7 @@ use crate::config::{Config, color_to_ncurses};
 use crate::keys::KEYS;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::playlist::Track;
+use crate::state::RepeatMode;
 
 // Color pair IDs
 pub const CP_BORDER: i16 = 1;
@@ -162,6 +163,7 @@ impl Tui {
         paused: bool,
         show_remaining: bool,
         volume: Option<f64>,
+        repeat: RepeatMode,
         selected: &std::collections::HashSet<usize>,
         command_line: &str,
         filtered: &[usize],
@@ -186,10 +188,15 @@ impl Tui {
             String::new()
         };
 
-        let status_text = if current_index.is_some() {
+        let status_symbol = if current_index.is_some() {
             if paused { "Ⅱ" } else { "▶" }
         } else {
             "■"
+        };
+        let status_text = match repeat {
+            RepeatMode::Off => status_symbol.to_string(),
+            RepeatMode::Track => format!("{status_symbol} ⟳1"),
+            RepeatMode::List => format!("{status_symbol} ⟳"),
         };
 
         let shown_time = if !show_remaining {
@@ -207,7 +214,7 @@ impl Tui {
         // Top border line (row 0)
         attron(COLOR_PAIR(CP_BORDER));
         self.draw_hline(0, self.border.top_left, self.border.horiz, self.border.top_right,
-            Some(status_text), Some(CP_STATUS), Some(&time_str), Some(CP_TIMES));
+            Some(&status_text), Some(CP_STATUS), Some(&time_str), Some(CP_TIMES));
         attroff(COLOR_PAIR(CP_BORDER));
 
         // Position of the playing track in the playlist (row 1)
