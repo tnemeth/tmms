@@ -172,7 +172,7 @@ impl App {
 
     fn playlist_height(&self) -> usize {
         let rows = self.tui.rows;
-        // top border(1) + blank(1) + now playing(1) + blank(1) + separator(1) + bottom border(1) + command(1) = 7
+        // top border(1) + position(1) + now playing(1) + progress(1) + separator(1) + bottom border(1) + command(1) = 7
         (rows - 7).max(0) as usize
     }
 

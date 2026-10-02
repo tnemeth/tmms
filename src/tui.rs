@@ -205,14 +205,20 @@ impl Tui {
             Some(status_text), Some(CP_STATUS), Some(&time_str), Some(CP_TIMES));
         attroff(COLOR_PAIR(CP_BORDER));
 
-        // Blank line (row 1)
+        // Position of the playing track in the playlist (row 1)
         mv(1, 0);
         attron(COLOR_PAIR(CP_BORDER));
         addstr(self.border.vert);
         attroff(COLOR_PAIR(CP_BORDER));
-        attron(COLOR_PAIR(CP_NOW_PLAYING));
-        addstr(&format!("{:<width$}", "", width = (cols - 2).max(0) as usize));
-        attroff(COLOR_PAIR(CP_NOW_PLAYING));
+        let position = current_index
+            .filter(|&idx| idx < tracks.len())
+            .map(|idx| format!("{}/{}", idx + 1, tracks.len()))
+            .unwrap_or_default();
+        let width = (cols - 2).max(0) as usize;
+        attron(COLOR_PAIR(CP_TIMES));
+        addstr(&format!(" {:<w$}", truncate_str(&position, width.saturating_sub(1)),
+                        w = width.saturating_sub(1)));
+        attroff(COLOR_PAIR(CP_TIMES));
         attron(COLOR_PAIR(CP_BORDER));
         addstr(self.border.vert);
         attroff(COLOR_PAIR(CP_BORDER));
@@ -276,7 +282,7 @@ impl Tui {
         attroff(COLOR_PAIR(CP_BORDER));
 
         // === Playlist area ===
-        // rows: 0=top border, 1=blank, 2=now playing, 3=blank, 4=separator,
+        // rows: 0=top border, 1=position, 2=now playing, 3=progress, 4=separator,
         //       5..rows-3=tracks, rows-2=bottom border, rows-1=command line
         let playlist_top = 5;
         let playlist_bottom = rows - 2; // exclusive
