@@ -7,6 +7,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("n, b",        "next / previous track"),
     ("Up, Down",    "move the cursor"),
     ("PgUp, PgDn",  "move the cursor one page"),
+    ("j",           "jump to the playing track"),
     ("Left, Right", "rewind / fast-forward 5 s"),
     ("m",           "show elapsed / remaining time"),
     ("+, -",        "volume up / down"),

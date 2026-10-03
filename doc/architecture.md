@@ -97,6 +97,7 @@ classDiagram
         -move_cursor_page_up()
         -move_cursor_page_down()
         -clamp_scroll()
+        -jump_to_playing()
         -filtered_indices() Vec~usize~
         -reset_to_first_visible()
         -enter_command_mode(str, CommandAction)
@@ -475,6 +476,7 @@ Every symbol comes from the theme's glyphs, every color from its color roles.
 | `↑` / `↓` | normal / search | Move cursor up / down |
 | `PgUp` / `PgDn` | normal / search | Move cursor one page up / down |
 | `←` / `→` | normal | Rewind / fast-forward 5 s |
+| `j` | normal / search | Move the cursor to the playing track, centered in the list; a message if nothing plays or the track is filtered out |
 | `m` | normal | Toggle elapsed / remaining time in the top border |
 | `+` / `-` | normal | Volume up / down by 2 %, shown in the top border |
 | `l` | normal | Cycle repeat mode: off → track (`⟳1`) → playlist (`⟳`) |

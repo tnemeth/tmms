@@ -317,6 +317,21 @@ impl App {
         }
     }
 
+    /// Put the cursor on the playing track, centered in the list view.
+    fn jump_to_playing(&mut self) {
+        let Some(idx) = self.current_index else {
+            self.info("Nothing playing");
+            return;
+        };
+        let Some(pos) = self.filtered_indices().iter().position(|&i| i == idx) else {
+            self.info("Playing track hidden by the filter");
+            return;
+        };
+        self.cursor = idx;
+        self.scroll_offset = pos.saturating_sub(self.playlist_height() / 2);
+        self.clamp_scroll();
+    }
+
     fn cursor_filtered_pos(&self) -> usize {
         self.filtered_indices()
             .iter()
@@ -670,6 +685,8 @@ impl App {
                         RepeatMode::List => "Repeat playlist",
                     });
                 }
+                // j: jump to the playing track
+                x if x == 'j' as i32 => self.jump_to_playing(),
                 // m: toggle elapsed / remaining time
                 x if x == 'm' as i32 => {
                     self.show_remaining = !self.show_remaining;
@@ -894,6 +911,7 @@ impl App {
             KEY_DOWN => self.move_cursor_down(),
             KEY_PPAGE => self.move_cursor_page_up(),
             KEY_NPAGE => self.move_cursor_page_down(),
+            x if x == 'j' as i32 => self.jump_to_playing(),
             KEY_ENTER | 10 | 13 => {
                 let idx = self.cursor.min(self.tracks.len().saturating_sub(1));
                 if !self.tracks.is_empty() {
