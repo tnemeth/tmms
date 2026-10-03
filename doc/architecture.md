@@ -286,7 +286,7 @@ flowchart TD
     K --> W
     L --> W
     W --> N{Socket appeared?\npolled every 10 ms, 2 s max,\naborts early if mpv exited}
-    N -- no --> ERR[tx: Error\nshown as 'mpv error: …'\nin the status line]
+    N -- no --> ERR[tx: Error\nshown as 'mpv: …'\nin the status line]
     N -- yes --> Q[UnixStream::connect\n10 retries, 100 ms apart]
     Q -- fail --> ERR
     Q -- ok --> O[tx: Connected\nspawn reader thread]
@@ -497,7 +497,7 @@ mpv is started with `--really-quiet` and both stdio streams redirected to
 `/dev/null`, so nothing it prints ever reaches the user. `player` therefore
 reports its own failures as `PlayerEvent::Error(String)` on the existing
 channel, and `app::handle_player_event` shows them in the status line prefixed
-with `mpv error:`. The reported cases are:
+with `mpv:`. The reported cases are:
 
 - mpv could not be started at all (binary missing);
 - mpv exited immediately after being started;

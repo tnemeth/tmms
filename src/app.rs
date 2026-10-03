@@ -346,7 +346,7 @@ impl App {
                 let path = PathBuf::from(&input);
                 if path.exists() {
                     self.load_playlist_from(&path);
-                    self.status_message = format!("Loaded: {}", input);
+                    self.status_message = format!("Loaded {}", file_name(&path));
                 } else {
                     self.status_message = format!("Path not found: {}", input);
                 }
@@ -354,7 +354,7 @@ impl App {
             CommandAction::SavePlaylist => {
                 let path = PathBuf::from(&input);
                 match playlist::save_m3u(&path, &self.tracks) {
-                    Ok(_) => self.status_message = format!("Saved: {}", input),
+                    Ok(_) => self.status_message = format!("Saved {}", file_name(&path)),
                     Err(e) => self.status_message = format!("Error: {}", e),
                 }
             }
@@ -373,7 +373,8 @@ impl App {
                             self.current_index = Some(ci + count);
                         }
                     }
-                    self.status_message = format!("Inserted {} track(s)", count);
+                    self.status_message = format!(
+                        "Inserted {} track{}", count, if count == 1 { "" } else { "s" });
                 } else {
                     self.status_message = format!("Path not found: {}", input);
                 }
@@ -527,19 +528,19 @@ impl App {
                 }
                 // s: save playlist
                 x if x == 's' as i32 => {
-                    self.enter_command_mode("Save playlist to: ", CommandAction::SavePlaylist);
+                    self.enter_command_mode("Save: ", CommandAction::SavePlaylist);
                 }
                 // l: load playlist
                 x if x == 'l' as i32 => {
-                    self.enter_command_mode("Load playlist from: ", CommandAction::LoadPlaylist);
+                    self.enter_command_mode("Load: ", CommandAction::LoadPlaylist);
                 }
-                // r: randomize
+                // r: shuffle
                 x if x == 'r' as i32 => {
                     playlist::randomize(&mut self.tracks);
                     self.current_index = None;
                     self.cursor = 0;
                     self.scroll_offset = 0;
-                    self.status_message = "Playlist randomized".to_string();
+                    self.status_message = "Playlist shuffled".to_string();
                 }
                 // L: cycle repeat mode
                 x if x == 'L' as i32 => {
@@ -571,11 +572,11 @@ impl App {
                 }
                 // g: filter by genre
                 x if x == 'g' as i32 => {
-                    self.enter_command_mode("genre: ", CommandAction::GenreFilter);
+                    self.enter_command_mode("Genre: ", CommandAction::GenreFilter);
                 }
                 // i: insert at cursor
                 x if x == 'i' as i32 => {
-                    self.enter_command_mode("Insert file/dir: ", CommandAction::InsertFile);
+                    self.enter_command_mode("Insert: ", CommandAction::InsertFile);
                 }
                 // + / -: volume up / down
                 x if x == '+' as i32 => {
@@ -683,7 +684,7 @@ impl App {
                 self.status_message = "mpv disconnected".to_string();
             }
             PlayerEvent::Error(msg) => {
-                self.status_message = format!("mpv error: {msg}");
+                self.status_message = format!("mpv: {msg}");
             }
             PlayerEvent::PropertyResponse { .. } => {}
         }
@@ -783,4 +784,12 @@ impl App {
             _ => {}
         }
     }
+}
+
+/// Last component of `path` for messages, or the whole path if it has none
+/// (such as "/").
+fn file_name(path: &Path) -> String {
+    path.file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.display().to_string())
 }
