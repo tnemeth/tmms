@@ -29,11 +29,17 @@ pub const BANDS: usize = 64;
 const LOW_HZ: f64 = 40.0;
 const HIGH_HZ: f64 = 16_000.0;
 /// Levels from FLOOR_DB to CEILING_DB, in dB relative to a full-scale sine,
-/// span the whole height. Measured on a varied sample of music: the loudest
-/// band of a frame is around -24 dB (median) to -13 dB (9 frames out of 10),
-/// a band at large around -46 dB (median) to -27 dB.
+/// span the whole height. Measured on a varied sample of 12 tracks with band
+/// energies and the tilt below, the loudest band of a frame reaches the upper
+/// half (red by default) in 65 % of frames, and 12 % of all bands do.
 const FLOOR_DB: f32 = -48.0;
 const CEILING_DB: f32 = -12.0;
+/// Each band is lifted by this many dB per octave above `TILT_PIVOT_HZ` (and
+/// lowered below). Band energies already show pink noise flat; music has
+/// still less energy in the highs: on the same sample, lows, mids and highs
+/// average 76, 54 and 27 (of 255) untilted, 55, 52 and 39 with this tilt.
+const TILT_DB_PER_OCTAVE: f64 = 1.5;
+const TILT_PIVOT_HZ: f64 = 1000.0;
 
 /// The analysis of a track: `BANDS` levels (0 to 255) per frame.
 #[derive(Debug, Clone)]
@@ -208,8 +214,9 @@ impl Drop for Analysis {
 pub struct Analyzer {
     fft: Arc<dyn Fft<f32>>,
     hann: Vec<f32>,
-    /// FFT bin range [start, end) of each band
+    /// FFT bin range [start, end) of each band, and its tilt in dB
     bands: Vec<(usize, usize)>,
+    tilts: Vec<f32>,
     /// Samples not yet consumed by a full window
     pending: Vec<f32>,
     hop: usize,
@@ -229,6 +236,7 @@ impl Analyzer {
             fft,
             hann,
             bands: band_bins(spectrum.sample_rate),
+            tilts: band_tilts(spectrum.sample_rate),
             pending: Vec::new(),
             hop: spectrum.hop,
             buffer: vec![Complex::default(); WINDOW],
@@ -252,20 +260,38 @@ impl Analyzer {
         self.pending.drain(..start.min(self.pending.len()));
     }
 
-    /// Band levels of the FFT now in `buffer`: the strongest bin of each band,
-    /// in dB relative to a full-scale sine, mapped from `FLOOR_DB`..`CEILING_DB`
-    /// to 0..255.
+    /// Band levels of the FFT now in `buffer`: the energy of each band (the
+    /// sum of its bins' power), in dB relative to a full-scale sine, tilted,
+    /// mapped from `FLOOR_DB`..`CEILING_DB` to 0..255.
     fn levels(&self) -> [u8; BANDS] {
-        // A full-scale sine peaks at WINDOW / 4 with a Hann window
-        let full_scale = WINDOW as f32 / 4.0;
+        // A full-scale sine peaks at WINDOW / 4 with a Hann window, its power
+        // spread over 1.5 bins (the window's equivalent noise bandwidth)
+        let full_scale = (WINDOW as f32 / 4.0).powi(2) * 1.5;
         let mut levels = [0; BANDS];
-        for (level, &(start, end)) in levels.iter_mut().zip(&self.bands) {
-            let peak = self.buffer[start..end].iter().map(|c| c.norm()).fold(0.0, f32::max);
-            let db = 20.0 * (peak / full_scale).max(1e-9).log10();
+        for ((level, &(start, end)), tilt) in levels.iter_mut().zip(&self.bands).zip(&self.tilts) {
+            let energy: f32 = self.buffer[start..end].iter().map(|c| c.norm_sqr()).sum();
+            let db = 10.0 * (energy / full_scale).max(1e-12).log10() + tilt;
             *level = ((db - FLOOR_DB) / (CEILING_DB - FLOOR_DB) * 255.0).clamp(0.0, 255.0) as u8;
         }
         levels
     }
+}
+
+/// Frequency of the edge `i` (0 to `BANDS`) between the logarithmic bands.
+fn band_edge_hz(i: usize, sample_rate: u32) -> f64 {
+    let high = HIGH_HZ.min(f64::from(sample_rate) / 2.0);
+    LOW_HZ * (high / LOW_HZ).powf(i as f64 / BANDS as f64)
+}
+
+/// The tilt of each band, in dB: `TILT_DB_PER_OCTAVE` per octave from
+/// `TILT_PIVOT_HZ` to the band's center.
+fn band_tilts(sample_rate: u32) -> Vec<f32> {
+    (0..BANDS)
+        .map(|i| {
+            let center = (band_edge_hz(i, sample_rate) * band_edge_hz(i + 1, sample_rate)).sqrt();
+            (TILT_DB_PER_OCTAVE * (center / TILT_PIVOT_HZ).log2()) as f32
+        })
+        .collect()
 }
 
 /// FFT bin range [start, end) of each of the `BANDS` logarithmic bands from
@@ -274,10 +300,8 @@ impl Analyzer {
 fn band_bins(sample_rate: u32) -> Vec<(usize, usize)> {
     let bin_hz = f64::from(sample_rate) / WINDOW as f64;
     let last_bin = WINDOW / 2;
-    let high = HIGH_HZ.min(f64::from(sample_rate) / 2.0);
     let edge = |i: usize| {
-        let hz = LOW_HZ * (high / LOW_HZ).powf(i as f64 / BANDS as f64);
-        ((hz / bin_hz).round() as usize).clamp(1, last_bin)
+        ((band_edge_hz(i, sample_rate) / bin_hz).round() as usize).clamp(1, last_bin)
     };
     (0..BANDS)
         .map(|i| {
@@ -460,6 +484,15 @@ mod tests {
         band_bins(rate).iter().position(|&(s, e)| (s..e).contains(&bin)).unwrap()
     }
 
+    /// The loudest band is one whose bins hold `hz` (low bands narrower than
+    /// a bin share it)
+    fn assert_loudest_holds(levels: &[u8], hz: f64, rate: u32, what: &str) {
+        let bin = (hz / (f64::from(rate) / WINDOW as f64)).round() as usize;
+        let loudest = (0..BANDS).max_by_key(|&b| levels[b]).unwrap();
+        let (start, end) = band_bins(rate)[loudest];
+        assert!((start..end).contains(&bin), "{what}: loudest band {loudest} {levels:?}");
+    }
+
     fn analyze(samples: &[f32], rate: u32) -> Spectrum {
         let mut spectrum = Spectrum::new(rate);
         let mut analyzer = Analyzer::new(&spectrum);
@@ -500,10 +533,7 @@ mod tests {
         for hz in [100.0, 1000.0, 8000.0] {
             let spectrum = analyze(&sine(hz as f32, 0.8, 1.0, rate), rate);
             let levels = spectrum.at(0.5).unwrap();
-            // Low bands narrower than a bin share it: the tone's band is at
-            // the top, maybe with neighbors
-            let top = *levels.iter().max().unwrap();
-            assert_eq!(levels[band_of(hz, rate)], top, "{hz} Hz: {levels:?}");
+            assert_loudest_holds(levels, hz, rate, &format!("{hz} Hz"));
             // Far from the tone, close to nothing
             let far = if hz < 1000.0 { BANDS - 1 } else { 0 };
             assert!(levels[far] < 40, "{hz} Hz: band {far} at {}", levels[far]);
@@ -547,7 +577,6 @@ mod tests {
         }
         let dir = std::env::temp_dir().join(format!("tmms-spectrum-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let band = band_of(1000.0, 44_100);
         for (ext, codec) in [("mp3", "libmp3lame"), ("flac", "flac"), ("ogg", "libvorbis"),
                              ("wav", "pcm_s16le"), ("m4a", "aac")] {
             let path = dir.join(format!("tone.{ext}"));
@@ -566,7 +595,7 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{ext}: {e}"));
             assert!(spectrum.frames() > 40, "{ext}: {} frames", spectrum.frames());
             let levels = spectrum.at(1.0).unwrap();
-            assert_eq!(levels[band], *levels.iter().max().unwrap(), "{ext}: {levels:?}");
+            assert_loudest_holds(levels, 1000.0, 44_100, ext);
             // A cancelled analysis stops before the first packet
             let cancelled = analyze_file(&path, &AtomicBool::new(true), |_| {}).unwrap();
             assert_eq!(cancelled.frames(), 0, "{ext}: not cancelled");
@@ -630,7 +659,6 @@ mod tests {
         }
         let dir = std::env::temp_dir().join(format!("tmms-spectrum-{}-ffmpeg", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
-        let band = band_of(1000.0, 44_100);
         for (ext, codec) in [("opus", "libopus"), ("wma", "wmav2")] {
             let path = dir.join(format!("tone.{ext}"));
             let made = std::process::Command::new("ffmpeg")
@@ -650,7 +678,7 @@ mod tests {
                 .unwrap_or_else(|e| panic!("{ext}: {e}"));
             assert!(spectrum.frames() > 40, "{ext}: {} frames", spectrum.frames());
             let levels = spectrum.at(1.0).unwrap();
-            assert_eq!(levels[band], *levels.iter().max().unwrap(), "{ext}: {levels:?}");
+            assert_loudest_holds(levels, 1000.0, 44_100, ext);
             // Without ffmpeg, both reasons are reported
             let missing = analyze_with_fallback(&path, &AtomicBool::new(false), &mut |_| {},
                                                 "tmms-no-such-program");
@@ -699,6 +727,42 @@ mod tests {
         }
         assert!(!bars.update(&[0.0], 0.1));
         assert_eq!((bars.heights[0], bars.peaks[0]), (0.0, 0.0));
+    }
+
+    /// Pink noise, whose energy falls with frequency like music's, has the
+    /// same energy in every logarithmic band: lows and highs differ only by
+    /// the tilt.
+    #[test]
+    fn pink_noise_is_flat_but_for_the_tilt() {
+        let path = std::env::temp_dir().join(format!("tmms-spectrum-{}-pink.wav", std::process::id()));
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-nostdin", "-loglevel", "error", "-y", "-f", "lavfi",
+                   "-i", "anoisesrc=color=pink:duration=4:sample_rate=44100:amplitude=0.5"])
+            .arg(&path)
+            .status()
+            .is_ok_and(|s| s.success());
+        if !made {
+            eprintln!("ffmpeg not found: skipped");
+            return;
+        }
+        let spectrum = analyze_file(&path, &AtomicBool::new(false), |_| {}).unwrap();
+        let _ = std::fs::remove_file(&path);
+        // Average level of the bands within [low, high) Hz over all frames,
+        // without their tilt (in levels: 255 for CEILING_DB - FLOOR_DB)
+        let tilts = band_tilts(44_100);
+        let per_db = 255.0 / f64::from(CEILING_DB - FLOOR_DB);
+        let untilted = |low: f64, high: f64| {
+            let bands: Vec<usize> = (0..BANDS)
+                .filter(|&b| band_edge_hz(b, 44_100) >= low && band_edge_hz(b + 1, 44_100) <= high)
+                .collect();
+            let sum: f64 = (0..spectrum.frames())
+                .flat_map(|f| bands.iter().map(move |&b| (f, b)))
+                .map(|(f, b)| f64::from(spectrum.levels[f * BANDS + b]) - f64::from(tilts[b]) * per_db)
+                .sum();
+            sum / (spectrum.frames() * bands.len()) as f64
+        };
+        let (lows, highs) = (untilted(100.0, 200.0), untilted(5000.0, 10_000.0));
+        assert!((lows - highs).abs() < 25.0, "not flat: lows {lows:.0}, highs {highs:.0}");
     }
 
     #[test]
