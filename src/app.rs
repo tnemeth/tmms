@@ -137,17 +137,21 @@ impl App {
         // either way.
         let saved = state::load_state();
         app.repeat = saved.repeat;
+        // A path given on the command line, or else the last session, or
+        // else the library of config.toml
         if let Some(path) = initial_path {
             app.load_playlist_from(&path);
-        } else if let Some(pp) = saved.playlist_path {
-            let pb = PathBuf::from(pp);
-            if pb.exists() {
+        } else {
+            let session = saved.playlist_path.map(PathBuf::from).filter(|p| p.exists());
+            if let Some(pb) = session {
                 app.load_playlist_from(&pb);
                 app.current_index = saved.current_index;
                 if let Some(idx) = app.current_index {
                     app.cursor = idx;
                 }
                 app.selected = saved.selected_indices.into_iter().collect();
+            } else if let Some(library) = app.config.library.clone() {
+                app.load_playlist_from(&library);
             }
         }
 

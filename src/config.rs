@@ -152,6 +152,9 @@ pub struct Config {
     pub progress_char: String,
     /// Seconds before a non-error message leaves the status line (0: never)
     pub message_timeout: u64,
+    /// Music loaded at startup when no path is given and there is no last
+    /// session to resume: a directory, a playlist or a single file
+    pub library: Option<PathBuf>,
     /// Mark the playback position with a full-height playhead
     pub progress_playhead: bool,
 }
@@ -170,6 +173,7 @@ impl Default for Config {
             progress_char: default_progress_char(),
             progress_playhead: default_progress_playhead(),
             message_timeout: default_message_timeout(),
+            library: None,
         }
     }
 }
@@ -181,10 +185,21 @@ impl Config {
     pub fn apply(&mut self, table: &Table, source: Source, errors: &mut Vec<String>) {
         for (key, value) in table {
             match key.as_str() {
-                "theme" | "message_timeout" if source == Source::Theme => {
+                "theme" | "message_timeout" | "library" if source == Source::Theme => {
                     errors.push(format!("'{key}' is not a theme setting"));
                 }
                 "theme" => {}
+                "library" => match value.as_str() {
+                    Some(path) => {
+                        let path = expand_home(path);
+                        if path.exists() {
+                            self.library = Some(path);
+                        } else {
+                            errors.push(format!("{key}: not found: {}", path.display()));
+                        }
+                    }
+                    None => errors.push(format!("{key}: expected a path")),
+                },
                 "border_style" => match value.as_str() {
                     Some(style @ ("double" | "single" | "rounded" | "ascii")) => {
                         self.border_style = style.to_string();
@@ -311,6 +326,15 @@ fn dirs_config() -> PathBuf {
         let mut home = dirs_home();
         home.push(".config");
         home
+    }
+}
+
+/// `path` with a leading "~" standing for the home directory.
+fn expand_home(path: &str) -> PathBuf {
+    match path.strip_prefix('~') {
+        Some("") => dirs_home(),
+        Some(rest) if rest.starts_with('/') => dirs_home().join(&rest[1..]),
+        _ => PathBuf::from(path),
     }
 }
 

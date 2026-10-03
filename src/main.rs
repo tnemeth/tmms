@@ -19,7 +19,8 @@ USAGE:
 
 ARGS:
     PATH             directory to scan, .m3u playlist or single audio file
-                     (default: the playlist of the last session)
+                     (default: the playlist of the last session, or else
+                     the library set in config.toml)
 
 OPTIONS:
     -h, --help       print this help and exit
@@ -74,14 +75,18 @@ fn parse_args(args: impl Iterator<Item = String>) -> Invocation {
 /// Load the configuration as tmms would, print what was found and the
 /// problems, one per line. Exit status: 0 if none, 1 otherwise.
 fn check_config() -> i32 {
-    let (_, report) = config::load_config();
+    let (config, report) = config::load_config();
     let path = config::config_path();
     if report.config_found {
-        println!("config: {}", path.display());
+        println!("config:  {}", path.display());
     } else {
-        println!("config: {} (not found, defaults apply)", path.display());
+        println!("config:  {} (not found, defaults apply)", path.display());
     }
-    println!("theme:  {}", report.theme.as_deref().unwrap_or("none"));
+    println!("theme:   {}", report.theme.as_deref().unwrap_or("none"));
+    match &config.library {
+        Some(library) => println!("library: {}", library.display()),
+        None => println!("library: none"),
+    }
     if report.problems.is_empty() {
         println!("no problem found");
         return 0;

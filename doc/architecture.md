@@ -252,6 +252,7 @@ classDiagram
         +String progress_char
         +bool progress_playhead
         +u64 message_timeout
+        +Option~PathBuf~ library
     }
 
     class ColorsConfig {
@@ -363,7 +364,7 @@ flowchart TD
     G -- no --> I[state::load_state\nrestore last session]
     I --> J{saved path\nexists?}
     J -- yes --> K[load_playlist_from\nrestore cursor & selection]
-    J -- no --> L[empty playlist]
+    J -- no --> L[library of config.toml\nif set, else empty playlist]
     H --> W[Player::wait_ready]
     K --> W
     L --> W
@@ -498,7 +499,7 @@ tmms [OPTIONS] [PATH]
 
 | Argument | Effect |
 |---|---|
-| `PATH` | Directory to scan, `.m3u` playlist or single audio file. Without it, the playlist of the last session is restored |
+| `PATH` | Directory to scan, `.m3u` playlist or single audio file. Without it, the playlist of the last session is restored, or else, if there is none (or it no longer exists), the `library` set in `config.toml` is loaded |
 | `-h`, `--help` | Print usage and the keymap on stdout, exit 0 |
 | `--check-config` | Load `config.toml` and its theme as tmms would, print the config path, the theme in use and where it comes from, then each problem found; exit 0 if none, 1 otherwise. Neither ncurses nor mpv is started |
 
@@ -540,7 +541,7 @@ and themes are read from there:
 
 | File | Format | Content |
 |---|---|---|
-| `config.toml` | TOML | Theme, UI colors, border style, glyphs, progress bar, message timeout |
+| `config.toml` | TOML | Theme, UI colors, border style, glyphs, progress bar, message timeout, default library |
 | `themes/<name>.toml` | TOML | Appearance only (border style, progress bar, `[colors]`, `[glyphs]`); read, never written |
 | `state.json` | JSON | Last playlist path, current track index, playback position, selected indices, repeat mode |
 

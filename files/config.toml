@@ -8,6 +8,11 @@
 # it.
 # theme = "name"
 
+# Music loaded at startup when no path is given and there is no last session
+# to resume: a directory, an .m3u playlist or a single file ("~" stands for
+# the home directory).
+# library = "~/Music"
+
 # Border style: "double" (╔═╗), "single" (┌─┐), "rounded" (╭─╮) or "ascii" (+-+)
 border_style = "rounded"
 
