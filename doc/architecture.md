@@ -156,7 +156,7 @@ classDiagram
         +i32 cols
         +BorderChars border
         +String progress_char
-        +Option~str~ playhead_right
+        +bool playhead
         +new(Config) Tui
         +resize()
         +draw(tracks, current_index, cursor, ...)

@@ -102,10 +102,9 @@ pub struct Tui {
     pub rows: i32,
     pub cols: i32,
     pub border: &'static BorderChars,
-    /// Progress bar cell, and the playhead drawn on the right half of a cell
-    /// (None: no playhead)
+    /// Progress bar cell, and whether a playhead marks the position
     pub progress_char: String,
-    pub playhead_right: Option<&'static str>,
+    pub playhead: bool,
 }
 
 impl Tui {
@@ -122,11 +121,10 @@ impl Tui {
         } else {
             default_progress_char()
         };
-        // 🬫 extends the default 🬋 cell; other cells get a plain half block
-        let default_cell = progress_char == default_progress_char();
-        let playhead_right = config.progress_playhead
-            .then_some(if default_cell { PLAYHEAD_RIGHT } else { PLAYHEAD_RIGHT_PLAIN });
-        Tui { rows, cols, border, progress_char, playhead_right }
+        // The playhead glyphs (▌, 🬫) only match the default 🬋 cell: any other
+        // cell goes without playhead
+        let playhead = config.progress_playhead && progress_char == default_progress_char();
+        Tui { rows, cols, border, progress_char, playhead }
     }
 
     pub fn resize(&mut self) {
@@ -287,14 +285,14 @@ impl Tui {
         // The playhead sits on the last played half cell: the left half of
         // its cell, or the right half after a played left half. Without it,
         // the bar only counts whole played cells.
-        let (played, tip) = match (halves, self.playhead_right) {
-            (None, _) => (0, None),
-            (Some(h), Some(right)) => {
+        let (played, tip) = match halves {
+            None => (0, None),
+            Some(h) if self.playhead => {
                 // Shown from the start of playback
                 let h = h.max(1);
-                ((h - 1) / 2, Some(if h % 2 == 1 { PLAYHEAD_LEFT } else { right }))
+                ((h - 1) / 2, Some(if h % 2 == 1 { PLAYHEAD_LEFT } else { PLAYHEAD_RIGHT }))
             }
-            (Some(h), None) => (h / 2, None),
+            Some(h) => (h / 2, None),
         };
         addstr(if inner > 0 { " " } else { "" });
         attron(COLOR_PAIR(CP_PROGRESS) | A_BOLD());
@@ -511,10 +509,8 @@ fn fmt_time(secs: f64) -> String {
 
 /// Playhead on the left half of a cell
 const PLAYHEAD_LEFT: &str = "▌";
-/// Playhead on the right half of a cell, its left half played (🬋 bar)
+/// Playhead on the right half of a cell, its left half played
 const PLAYHEAD_RIGHT: &str = "🬫";
-/// Playhead on the right half of a cell, for any other bar cell
-const PLAYHEAD_RIGHT_PLAIN: &str = "▐";
 
 /// Number of half cells, out of `2 * width`, covered by `pos` out of
 /// `total`. None if the duration is unknown or there is no room.

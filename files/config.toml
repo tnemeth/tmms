@@ -5,11 +5,13 @@
 border_style = "double"
 
 # Progress bar cell: one character, one column wide (default "🬋").
-# Examples: "━", "─", "■". The playhead keeps a half-cell resolution.
+# Examples: "━", "─", "■". A bar made of any other character than the
+# default one has no playhead and advances by whole cells.
 # progress_char = "━"
 
-# Mark the playback position with a full-height playhead (▌) on the bar
-# (default true).
+# Mark the playback position with a full-height playhead (▌), at a half-cell
+# resolution; otherwise the bar advances by whole cells (default true).
+# Only applies to the default "🬋" bar.
 # progress_playhead = false
 
 [colors]
