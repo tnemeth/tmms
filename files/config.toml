@@ -2,7 +2,7 @@
 # Copy to ~/.config/tmms/config.toml
 
 # Border style: "double" (╔═╗), "single" (┌─┐) or "rounded" (╭─╮)
-border_style = "double"
+border_style = "rounded"
 
 # Progress bar cell: one character, one column wide (default "▬").
 # Only color and intensity show the progress: played part in `progress`,
@@ -12,7 +12,7 @@ border_style = "double"
 
 # With progress_char = "🬋" only: mark the playback position with a
 # full-height playhead (▌), at a half-cell resolution (default true).
-# progress_playhead = false
+progress_playhead = false
 
 # Seconds before a confirmation or warning leaves the status line; errors stay
 # until the next key press (default 4, 0 to keep messages until replaced).
