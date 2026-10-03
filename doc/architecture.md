@@ -521,8 +521,9 @@ the analyzer is on screen, each loop turn (`App::update_spectrum`):
    at once and falls by one full height per second; its peak stays 0.5 s
    above it, then falls too;
 3. draws each bar cell with the `spectrum` glyphs (sub-levels of a cell,
-   `▁…█` by default), colored by its height (`spectrum_low`, `spectrum_mid`,
-   `spectrum_high`), and the peaks with `spectrum_peak`.
+   `▁…█` by default), colored by the height of the cell's middle in the
+   analyzer (`spectrum_low` below a quarter, `spectrum_mid` below half,
+   `spectrum_high` above), and the peaks with `spectrum_peak`.
 
 The key wait drops from 500 ms to a frame (`spectrum_fps`, 25 by default)
 while the analyzer is on screen and something moves (playing, or bars

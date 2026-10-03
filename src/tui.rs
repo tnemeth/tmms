@@ -721,7 +721,10 @@ impl Tui {
         let cells = &self.glyphs.spectrum;
         let steps = cells.len().max(1);
         let total = (rows * steps) as f32;
-        let zone = self.roles.spectrum[(level * 3 / rows.max(1)).min(2)];
+        // Color by the height of the cell's middle: low below a quarter of
+        // the analyzer, mid below half, high above
+        let middle = (level as f32 + 0.5) / rows.max(1) as f32;
+        let zone = self.roles.spectrum[if middle < 0.25 { 0 } else if middle < 0.5 { 1 } else { 2 }];
         let mut spans = vec![Span::plain(" ")];
         let mut used = 1;
         for (i, (&height, &peak)) in heights.iter().zip(peaks).enumerate() {
