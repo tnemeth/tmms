@@ -1,5 +1,5 @@
 # tmms configuration file
-# Copy to ~/.config/tmms/config.toml
+# Copy to ~/.config/tmms/config.toml; check it with `tmms --check-config`
 
 # Theme: ~/.config/tmms/themes/<name>.toml, or a built-in theme ("ascii":
 # plain ASCII characters only, for limited fonts). A theme holds

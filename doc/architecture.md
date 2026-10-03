@@ -40,7 +40,7 @@ tmms/
 
 | Module | Responsibility |
 |---|---|
-| `main` | Parse the command line (`-h`/`--help`, optional path), install panic hook and signal handlers, init ncurses, run the app, cleanup |
+| `main` | Parse the command line (`-h`/`--help`, `--check-config`, optional path), install panic hook and signal handlers, init ncurses, run the app, cleanup |
 | `app` | Own all runtime state (`App`), run the event loop, dispatch keystrokes, drive player and TUI |
 | `tui` | Stateless rendering: takes a `View` of the app state and paints the ncurses screen each frame. Each piece of the screen (status, time, volume, position, title, progress bar, list info, track rows, status line) is a widget function returning text or `Span`s (text + attributes) for a given width; `draw` lays them out |
 | `player` | Resolve the socket path, spawn mpv, maintain the Unix socket connection, send IPC commands, relay events and failures via channel |
@@ -338,6 +338,7 @@ graph TD
 flowchart TD
     A([main]) --> A2{parse_args}
     A2 -- "-h / --help" --> A3[print_help: usage +\nkeys::KEYS to stdout\nexit 0]
+    A2 -- "--check-config" --> A5[load_config, print the\nconfig, theme and problems\nexit 0 / 1]
     A2 -- unknown flag --> A4[message on stderr\nexit 2]
     A2 -- ok --> B[Install panic hook\ncalls endwin on crash]
     B --> C[Install SIGINT/SIGTERM handler\nsets INTERRUPTED flag]
@@ -487,6 +488,7 @@ tmms [OPTIONS] [PATH]
 |---|---|
 | `PATH` | Directory to scan, `.m3u` playlist or single audio file. Without it, the playlist of the last session is restored |
 | `-h`, `--help` | Print usage and the keymap on stdout, exit 0 |
+| `--check-config` | Load `config.toml` and its theme as tmms would, print the config path, the theme in use and where it comes from, then each problem found; exit 0 if none, 1 otherwise. Neither ncurses nor mpv is started |
 
 Parsing happens in `main` **before** ncurses is initialized, so help text
 reaches a normal terminal. An unknown flag or a second positional argument is

@@ -23,6 +23,8 @@ ARGS:
 
 OPTIONS:
     -h, --help       print this help and exit
+    --check-config   check config.toml and its theme, print the problems
+                     found and exit (status 1 if any)
 
 KEYS:
 ";
@@ -45,6 +47,7 @@ fn print_help() {
 enum Invocation {
     Run(Option<PathBuf>),
     Help,
+    CheckConfig,
     Error(String),
 }
 
@@ -53,6 +56,7 @@ fn parse_args(args: impl Iterator<Item = String>) -> Invocation {
     for arg in args {
         match arg.as_str() {
             "-h" | "--help" => return Invocation::Help,
+            "--check-config" => return Invocation::CheckConfig,
             flag if flag.starts_with('-') => {
                 return Invocation::Error(format!("unknown option '{flag}'"));
             }
@@ -65,6 +69,29 @@ fn parse_args(args: impl Iterator<Item = String>) -> Invocation {
         }
     }
     Invocation::Run(path)
+}
+
+/// Load the configuration as tmms would, print what was found and the
+/// problems, one per line. Exit status: 0 if none, 1 otherwise.
+fn check_config() -> i32 {
+    let (_, report) = config::load_config();
+    let path = config::config_path();
+    if report.config_found {
+        println!("config: {}", path.display());
+    } else {
+        println!("config: {} (not found, defaults apply)", path.display());
+    }
+    println!("theme:  {}", report.theme.as_deref().unwrap_or("none"));
+    if report.problems.is_empty() {
+        println!("no problem found");
+        return 0;
+    }
+    for (source, problems) in &report.problems {
+        for problem in problems {
+            println!("{source}: {problem}");
+        }
+    }
+    1
 }
 
 extern "C" fn handle_signal(_: libc::c_int) {
@@ -80,6 +107,7 @@ fn main() {
             print_help();
             return;
         }
+        Invocation::CheckConfig => std::process::exit(check_config()),
         Invocation::Error(message) => {
             eprintln!("tmms: {message}");
             eprintln!("Try 'tmms --help' for more information.");
@@ -99,10 +127,10 @@ fn main() {
         libc::signal(libc::SIGTERM, handle_signal as *const () as libc::sighandler_t);
     }
 
-    let (config, config_errors) = config::load_config();
+    let (config, config_report) = config::load_config();
     crate::tui::init_ncurses(&config);
 
-    let mut application = app::App::new(config.clone(), initial_path, config_errors);
+    let mut application = app::App::new(config.clone(), initial_path, config_report.summary());
     application.run();
 
     crate::tui::cleanup_ncurses();

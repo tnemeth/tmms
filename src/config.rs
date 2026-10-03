@@ -327,19 +327,43 @@ const BUILTIN_THEMES: &[(&str, &str)] = &[
     ("ascii", include_str!("../themes/ascii.toml")),
 ];
 
+/// What loading the configuration found.
+#[derive(Debug, Default)]
+pub struct ConfigReport {
+    /// Whether `config.toml` exists
+    pub config_found: bool,
+    /// The theme in use and where it came from: "perso (/path/perso.toml)"
+    pub theme: Option<String>,
+    /// Problems, by file: ("config.toml", [...]), ("theme perso", [...])
+    pub problems: Vec<(String, Vec<String>)>,
+}
+
+impl ConfigReport {
+    /// One line per file with problems: "theme x: problem; problem"
+    pub fn summary(&self) -> Vec<String> {
+        self.problems.iter()
+            .map(|(source, problems)| format!("{source}: {}", problems.join("; ")))
+            .collect()
+    }
+}
+
 /// The configuration: the defaults, then the theme named by `theme` in
-/// `config.toml` if any, then `config.toml` itself. Also returns the problems
-/// found, as one line per file (the other settings of a file still apply).
-pub fn load_config() -> (Config, Vec<String>) {
+/// `config.toml` if any, then `config.toml` itself. Also reports what was
+/// found, problems included (the other settings of a file still apply).
+pub fn load_config() -> (Config, ConfigReport) {
     let mut config = Config::default();
-    let mut report = Vec::new();
+    let mut report = ConfigReport::default();
     let mut errors = Vec::new();
     let table = match fs::read_to_string(config_path()) {
-        Ok(content) => content.parse::<Table>()
-            .map_err(|e| errors.push(toml_error(&content, &e)))
-            .ok(),
+        Ok(content) => {
+            report.config_found = true;
+            content.parse::<Table>()
+                .map_err(|e| errors.push(toml_error(&content, &e)))
+                .ok()
+        }
         Err(e) if e.kind() == ErrorKind::NotFound => None,
         Err(e) => {
+            report.config_found = true;
             errors.push(e.to_string());
             None
         }
@@ -350,11 +374,14 @@ pub fn load_config() -> (Config, Vec<String>) {
             Some(Some(name)) => {
                 let mut theme_errors = Vec::new();
                 match load_theme(name) {
-                    Ok(theme) => config.apply(&theme, Source::Theme, &mut theme_errors),
+                    Ok((theme, origin)) => {
+                        report.theme = Some(format!("{name} ({origin})"));
+                        config.apply(&theme, Source::Theme, &mut theme_errors);
+                    }
                     Err(e) => theme_errors.push(e),
                 }
                 if !theme_errors.is_empty() {
-                    report.push(format!("theme {name}: {}", theme_errors.join("; ")));
+                    report.problems.push((format!("theme {name}"), theme_errors));
                 }
             }
             Some(None) => errors.push("theme: expected a theme name".to_string()),
@@ -363,29 +390,31 @@ pub fn load_config() -> (Config, Vec<String>) {
         config.apply(&table, Source::Config, &mut errors);
     }
     if !errors.is_empty() {
-        report.push(format!("config.toml: {}", errors.join("; ")));
+        report.problems.push(("config.toml".to_string(), errors));
     }
     (config, report)
 }
 
 /// The settings of theme `name`: `themes/<name>.toml` in the config
-/// directory, or else the built-in theme of that name.
-fn load_theme(name: &str) -> Result<Table, String> {
+/// directory, or else the built-in theme of that name; with where they came
+/// from (the file path, or "built-in").
+fn load_theme(name: &str) -> Result<(Table, String), String> {
     if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
         return Err("invalid theme name".to_string());
     }
     let path = themes_dir().join(format!("{name}.toml"));
-    let content = match fs::read_to_string(&path) {
-        Ok(content) => content,
+    let (content, origin) = match fs::read_to_string(&path) {
+        Ok(content) => (content, path.display().to_string()),
         Err(e) if e.kind() == ErrorKind::NotFound => {
             match BUILTIN_THEMES.iter().find(|(n, _)| *n == name) {
-                Some((_, content)) => content.to_string(),
+                Some((_, content)) => (content.to_string(), "built-in".to_string()),
                 None => return Err("not found".to_string()),
             }
         }
         Err(e) => return Err(e.to_string()),
     };
-    content.parse::<Table>().map_err(|e| toml_error(&content, &e))
+    let table = content.parse::<Table>().map_err(|e| toml_error(&content, &e))?;
+    Ok((table, origin))
 }
 
 /// Directory of the user's themes
