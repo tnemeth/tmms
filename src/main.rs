@@ -26,6 +26,7 @@ ARGS:
 
 OPTIONS:
     -h, --help       print this help and exit
+    -v, --version    print the version, git branch, commit and state, and exit
     --check-config   check config.toml and its theme, print the problems
                      found and exit (status 1 if any)
     --make-theme NAME #RRGGBB
@@ -54,6 +55,7 @@ fn print_help() {
 enum Invocation {
     Run(Option<PathBuf>),
     Help,
+    Version,
     CheckConfig,
     MakeTheme(String, String),
     Error(String),
@@ -64,6 +66,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Invocation {
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => return Invocation::Help,
+            "-v" | "--version" => return Invocation::Version,
             "--check-config" => return Invocation::CheckConfig,
             "--make-theme" => {
                 return match (args.next(), args.next()) {
@@ -83,6 +86,15 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Invocation {
         }
     }
     Invocation::Run(path)
+}
+
+/// "tmms 0.1 (master, 39c67e5, clean)": the version on two digits, then the
+/// git branch, commit and working tree state of the sources it was built
+/// from (recorded by build.rs).
+fn version() -> String {
+    format!("tmms {}.{} ({}, {}, {})",
+            env!("CARGO_PKG_VERSION_MAJOR"), env!("CARGO_PKG_VERSION_MINOR"),
+            env!("TMMS_GIT_BRANCH"), env!("TMMS_GIT_COMMIT"), env!("TMMS_GIT_STATE"))
 }
 
 /// Load the configuration as tmms would, print what was found and the
@@ -145,6 +157,10 @@ fn main() {
         Invocation::Run(path) => path,
         Invocation::Help => {
             print_help();
+            return;
+        }
+        Invocation::Version => {
+            println!("{}", version());
             return;
         }
         Invocation::CheckConfig => std::process::exit(check_config()),

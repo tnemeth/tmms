@@ -18,6 +18,7 @@ binary works on desktop Linux and on Android/Termux — see
 ```
 tmms/
 ├── Cargo.toml          External dependencies
+├── build.rs            Records the git branch, commit and state for --version
 ├── Makefile            Build / install / uninstall / clean (keeps the release binary) / mrproper (removes everything generated) targets
 ├── files/              Laid out like ~/.config/tmms/, ready to copy there
 │   ├── config.toml     Default configuration file (shipped with the binary)
@@ -577,6 +578,7 @@ tmms [OPTIONS] [PATH]
 |---|---|
 | `PATH` | Directory to scan, `.m3u` playlist or single audio file. Without it, the playlist of the last session is restored, or else, if there is none (or it no longer exists), the `library` set in `config.toml` is loaded |
 | `-h`, `--help` | Print usage and the keymap on stdout, exit 0 |
+| `-v`, `--version` | Print `tmms 0.1 (branch, commit, clean\|dirty)`: the version on two digits (`Cargo.toml` keeps a three-part one), then the git branch, short commit and state of the tracked files when built, recorded by `build.rs` (`unknown` without git), exit 0 |
 | `--make-theme NAME #RRGGBB` | Write `colors/NAME.toml` in the config directory, a monochrome color theme laid out like the built-in ones, in shades of the given color: half mixed with white, the color, 80 % and 45 % of it (`config::make_theme`). Never overwrites a file; warns when two shades fall on the same of the 256 colors. Exit 0 if written, 1 otherwise |
 | `--check-config` | Load `config.toml` and its themes as tmms would, print the config path, the style and color themes in use (for a cycle, the one of the next launch, without moving it) and where they come from, then each problem found; exit 0 if none, 1 otherwise. Neither ncurses nor mpv is started |
 
