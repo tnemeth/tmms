@@ -43,7 +43,9 @@ progress_playhead = false
 #   light_blue, light_magenta, light_cyan, light_white
 #
 # Aliases: gray/grey = light_black, bright_* = light_*
-# Also: color0 … color255 (256-color terminals), default (the terminal's own)
+# Also: color0 … color255 (256-color terminals), "#RRGGBB" (the nearest of the
+# 256 colors), default (the terminal's own). On a terminal with fewer colors,
+# the others fall back on the nearest basic one.
 #
 # Each role takes either a color name, which only sets the text color, or a
 # table that redefines the whole style (unset fields: no color, attribute off):

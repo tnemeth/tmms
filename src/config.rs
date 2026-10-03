@@ -470,17 +470,72 @@ fn toml_error(content: &str, e: &toml::de::Error) -> String {
 }
 
 /// ncurses color number of a style color: -1 (the terminal's own) when unset
-/// or unknown (names are checked when the config is loaded).
+/// or unknown (names are checked when the config is loaded). A color beyond
+/// what the terminal has (`COLORS`, 8 or 16 on some) falls back on the
+/// nearest of its basic ones.
 pub fn color_to_ncurses(name: Option<&str>) -> i16 {
-    name.and_then(parse_color).unwrap_or(-1)
+    let color = name.and_then(parse_color).unwrap_or(-1);
+    let available = ncurses::COLORS().clamp(8, 256) as usize;
+    if color >= 0 && color as usize >= available {
+        nearest_color(palette_rgb(color as usize), 0..available.min(16)) as i16
+    } else {
+        color
+    }
+}
+
+/// The usual RGB value of a color of the 256-color xterm palette: the 16
+/// basic colors (terminals may differ), a 6x6x6 cube, then 24 grays.
+fn palette_rgb(index: usize) -> (u8, u8, u8) {
+    const BASIC: [(u8, u8, u8); 16] = [
+        (0, 0, 0), (205, 0, 0), (0, 205, 0), (205, 205, 0),
+        (0, 0, 238), (205, 0, 205), (0, 205, 205), (229, 229, 229),
+        (127, 127, 127), (255, 0, 0), (0, 255, 0), (255, 255, 0),
+        (92, 92, 255), (255, 0, 255), (0, 255, 255), (255, 255, 255),
+    ];
+    const CUBE: [u8; 6] = [0, 95, 135, 175, 215, 255];
+    match index {
+        0..=15 => BASIC[index],
+        16..=231 => {
+            let n = index - 16;
+            (CUBE[n / 36], CUBE[(n / 6) % 6], CUBE[n % 6])
+        }
+        _ => {
+            let v = (8 + 10 * (index.min(255) - 232)) as u8;
+            (v, v, v)
+        }
+    }
+}
+
+/// The color of `candidates` nearest to `rgb`.
+fn nearest_color(rgb: (u8, u8, u8), candidates: std::ops::Range<usize>) -> usize {
+    let distance = |i: usize| {
+        let (r, g, b) = palette_rgb(i);
+        let d = |a: u8, b: u8| (i32::from(a) - i32::from(b)).pow(2);
+        d(r, rgb.0) + d(g, rgb.1) + d(b, rgb.2)
+    };
+    candidates.min_by_key(|&i| distance(i)).unwrap_or(0)
 }
 
 /// ncurses color number of a color name: the 16 names below, "colorN" for
-/// 0 <= N <= 255 (on 256-color terminals), or "default" (-1).
+/// 0 <= N <= 255 (on 256-color terminals), "#RRGGBB" for the nearest of
+/// colors 16 to 255 (the basic 16 vary between terminals; a colored shade
+/// only among the non-gray ones), or "default" (-1).
 pub fn parse_color(name: &str) -> Option<i16> {
     let name = name.to_lowercase();
     if let Some(n) = name.strip_prefix("color") {
         return n.parse::<i16>().ok().filter(|n| (0..=255).contains(n));
+    }
+    if let Some(hex) = name.strip_prefix('#') {
+        if hex.len() != 6 || !hex.chars().all(|c| c.is_ascii_hexdigit()) {
+            return None;
+        }
+        let channel = |i: usize| u8::from_str_radix(&hex[i..i + 2], 16).ok();
+        let rgb = (channel(0)?, channel(2)?, channel(4)?);
+        // A clearly colored shade keeps its hue among the 6x6x6 cube rather
+        // than falling on a slightly nearer gray
+        let spread = rgb.0.max(rgb.1).max(rgb.2) - rgb.0.min(rgb.1).min(rgb.2);
+        let candidates = if spread >= 32 { 16..232 } else { 16..256 };
+        return Some(nearest_color(rgb, candidates) as i16);
     }
     Some(match name.as_str() {
         "default"        => -1,
