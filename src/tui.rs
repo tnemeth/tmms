@@ -426,6 +426,10 @@ impl Tui {
         let cmd_padded = fit_str(&cmd_str, cols.max(0) as usize);
         addstr(&cmd_padded);
         attroff(A_REVERSE());
+        // The cursor, visible while typing, goes right after the text
+        if command_mode {
+            mv(rows - 1, cmd_str.width() as i32);
+        }
     }
 
     /// One horizontal box border, `inner` cells wide between the corners, with
