@@ -28,8 +28,12 @@ pub const BANDS: usize = 64;
 /// Frequency range covered by the bands
 const LOW_HZ: f64 = 40.0;
 const HIGH_HZ: f64 = 16_000.0;
-/// Levels below this, in dB relative to a full-scale sine, show as 0
-const FLOOR_DB: f32 = -60.0;
+/// Levels from FLOOR_DB to CEILING_DB, in dB relative to a full-scale sine,
+/// span the whole height. Measured on a varied sample of music: the loudest
+/// band of a frame is around -24 dB (median) to -13 dB (9 frames out of 10),
+/// a band at large around -46 dB (median) to -27 dB.
+const FLOOR_DB: f32 = -48.0;
+const CEILING_DB: f32 = -12.0;
 
 /// The analysis of a track: `BANDS` levels (0 to 255) per frame.
 #[derive(Debug, Clone)]
@@ -249,8 +253,8 @@ impl Analyzer {
     }
 
     /// Band levels of the FFT now in `buffer`: the strongest bin of each band,
-    /// in dB relative to a full-scale sine, mapped from `FLOOR_DB`..0 to
-    /// 0..255.
+    /// in dB relative to a full-scale sine, mapped from `FLOOR_DB`..`CEILING_DB`
+    /// to 0..255.
     fn levels(&self) -> [u8; BANDS] {
         // A full-scale sine peaks at WINDOW / 4 with a Hann window
         let full_scale = WINDOW as f32 / 4.0;
@@ -258,7 +262,7 @@ impl Analyzer {
         for (level, &(start, end)) in levels.iter_mut().zip(&self.bands) {
             let peak = self.buffer[start..end].iter().map(|c| c.norm()).fold(0.0, f32::max);
             let db = 20.0 * (peak / full_scale).max(1e-9).log10();
-            *level = ((db - FLOOR_DB) / -FLOOR_DB * 255.0).clamp(0.0, 255.0) as u8;
+            *level = ((db - FLOOR_DB) / (CEILING_DB - FLOOR_DB) * 255.0).clamp(0.0, 255.0) as u8;
         }
         levels
     }
