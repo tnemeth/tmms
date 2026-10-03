@@ -1,0 +1,17 @@
+# tmms built-in theme "white": white, in shades of gray, in shades of a single
+# color, from the brightest (playing track) to the dimmest (borders).
+# Select it with `theme = "white"` in config.toml. Best on a dark terminal with
+# 256 colors; on fewer, each shade falls back on the nearest basic color.
+
+[colors]
+now_playing = { fg = "#FFFFFF", bold = true }
+selected    = { fg = "#FFFFFF", underline = true }
+status      = { fg = "#E4E4E4", bold = true }
+times       = "#E4E4E4"
+progress    = { fg = "#E4E4E4", bold = true }
+filenames   = "#BCBCBC"
+status_line = "#BCBCBC"
+border      = "#6C6C6C"
+progress_bg = "#6C6C6C"
+cursor      = { fg = "#000000", bg = "#E4E4E4" }
+error       = { fg = "#FFFFFF", bold = true, reverse = true }

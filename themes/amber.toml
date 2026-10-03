@@ -1,0 +1,17 @@
+# tmms built-in theme "amber": amber, like an old amber monitor, in shades of a single
+# color, from the brightest (playing track) to the dimmest (borders).
+# Select it with `theme = "amber"` in config.toml. Best on a dark terminal with
+# 256 colors; on fewer, each shade falls back on the nearest basic color.
+
+[colors]
+now_playing = { fg = "#FFD75F", bold = true }
+selected    = { fg = "#FFD75F", underline = true }
+status      = { fg = "#FFB000", bold = true }
+times       = "#FFB000"
+progress    = { fg = "#FFB000", bold = true }
+filenames   = "#D78700"
+status_line = "#D78700"
+border      = "#875F00"
+progress_bg = "#875F00"
+cursor      = { fg = "#000000", bg = "#FFB000" }
+error       = { fg = "#FFD75F", bold = true, reverse = true }

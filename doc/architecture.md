@@ -21,8 +21,9 @@ tmms/
 ├── Makefile            Build / install / uninstall / clean targets
 ├── files/
 │   └── config.toml     Default configuration file (shipped with the binary)
-├── themes/
-│   └── ascii.toml      Built-in theme, embedded in the binary: plain ASCII only
+├── themes/             Built-in themes, embedded in the binary
+│   ├── ascii.toml      Plain ASCII only
+│   └── amber.toml …    Monochrome: amber, green, cyan, blue, violet, white
 └── src/
     ├── main.rs         Entry point, signal handlers, panic hook
     ├── keys.rs         Key binding list, shared by --help and the help overlay

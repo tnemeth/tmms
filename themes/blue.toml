@@ -1,0 +1,17 @@
+# tmms built-in theme "blue": blue (#3399FF), in shades of a single
+# color, from the brightest (playing track) to the dimmest (borders).
+# Select it with `theme = "blue"` in config.toml. Best on a dark terminal with
+# 256 colors; on fewer, each shade falls back on the nearest basic color.
+
+[colors]
+now_playing = { fg = "#AFD7FF", bold = true }
+selected    = { fg = "#AFD7FF", underline = true }
+status      = { fg = "#3399FF", bold = true }
+times       = "#3399FF"
+progress    = { fg = "#3399FF", bold = true }
+filenames   = "#0087D7"
+status_line = "#0087D7"
+border      = "#005F87"
+progress_bg = "#005F87"
+cursor      = { fg = "#000000", bg = "#3399FF" }
+error       = { fg = "#AFD7FF", bold = true, reverse = true }

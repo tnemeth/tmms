@@ -1,0 +1,17 @@
+# tmms built-in theme "green": green, like an old green phosphor monitor, in shades of a single
+# color, from the brightest (playing track) to the dimmest (borders).
+# Select it with `theme = "green"` in config.toml. Best on a dark terminal with
+# 256 colors; on fewer, each shade falls back on the nearest basic color.
+
+[colors]
+now_playing = { fg = "#AFFFAF", bold = true }
+selected    = { fg = "#AFFFAF", underline = true }
+status      = { fg = "#33FF33", bold = true }
+times       = "#33FF33"
+progress    = { fg = "#33FF33", bold = true }
+filenames   = "#00D700"
+status_line = "#00D700"
+border      = "#008700"
+progress_bg = "#008700"
+cursor      = { fg = "#000000", bg = "#33FF33" }
+error       = { fg = "#AFFFAF", bold = true, reverse = true }

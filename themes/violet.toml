@@ -1,0 +1,17 @@
+# tmms built-in theme "violet": violet (#8B5CF6), in shades of a single
+# color, from the brightest (playing track) to the dimmest (borders).
+# Select it with `theme = "violet"` in config.toml. Best on a dark terminal with
+# 256 colors; on fewer, each shade falls back on the nearest basic color.
+
+[colors]
+now_playing = { fg = "#D7AFFF", bold = true }
+selected    = { fg = "#D7AFFF", underline = true }
+status      = { fg = "#8B5CF6", bold = true }
+times       = "#8B5CF6"
+progress    = { fg = "#8B5CF6", bold = true }
+filenames   = "#875FD7"
+status_line = "#875FD7"
+border      = "#5F00AF"
+progress_bg = "#5F00AF"
+cursor      = { fg = "#000000", bg = "#8B5CF6" }
+error       = { fg = "#D7AFFF", bold = true, reverse = true }

@@ -1,0 +1,17 @@
+# tmms built-in theme "cyan": cyan, in shades of a single
+# color, from the brightest (playing track) to the dimmest (borders).
+# Select it with `theme = "cyan"` in config.toml. Best on a dark terminal with
+# 256 colors; on fewer, each shade falls back on the nearest basic color.
+
+[colors]
+now_playing = { fg = "#AFFFFF", bold = true }
+selected    = { fg = "#AFFFFF", underline = true }
+status      = { fg = "#33FFFF", bold = true }
+times       = "#33FFFF"
+progress    = { fg = "#33FFFF", bold = true }
+filenames   = "#00D7D7"
+status_line = "#00D7D7"
+border      = "#008787"
+progress_bg = "#008787"
+cursor      = { fg = "#000000", bg = "#33FFFF" }
+error       = { fg = "#AFFFFF", bold = true, reverse = true }

@@ -358,6 +358,12 @@ fn dirs_home() -> PathBuf {
 /// Themes shipped in the binary, found after the user's own themes.
 const BUILTIN_THEMES: &[(&str, &str)] = &[
     ("ascii", include_str!("../themes/ascii.toml")),
+    ("amber", include_str!("../themes/amber.toml")),
+    ("green", include_str!("../themes/green.toml")),
+    ("cyan", include_str!("../themes/cyan.toml")),
+    ("blue", include_str!("../themes/blue.toml")),
+    ("white", include_str!("../themes/white.toml")),
+    ("violet", include_str!("../themes/violet.toml")),
 ];
 
 /// What loading the configuration found.

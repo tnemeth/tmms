@@ -1,9 +1,10 @@
 # tmms configuration file
 # Copy to ~/.config/tmms/config.toml; check it with `tmms --check-config`
 
-# Theme: ~/.config/tmms/themes/<name>.toml, or a built-in theme ("ascii":
-# plain ASCII characters only, for limited fonts). A theme holds
-# the appearance settings below (border_style, progress_char,
+# Theme: ~/.config/tmms/themes/<name>.toml, or a built-in theme: "ascii"
+# (plain ASCII characters only, for limited fonts), or the monochrome "amber",
+# "green", "cyan", "blue", "violet" and "white" (best with 256 colors). A theme
+# holds the appearance settings below (border_style, progress_char,
 # progress_playhead, [colors], [glyphs]); the settings of this file apply over
 # it.
 # theme = "name"
