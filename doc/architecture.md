@@ -42,7 +42,7 @@ tmms/
 
 | Module | Responsibility |
 |---|---|
-| `main` | Parse the command line (`-h`/`--help`, `--check-config`, optional path), install panic hook and signal handlers, init ncurses, run the app, cleanup |
+| `main` | Parse the command line (`-h`/`--help`, `--check-config`, `--make-theme`, optional path), install panic hook and signal handlers, init ncurses, run the app, cleanup |
 | `app` | Own all runtime state (`App`), run the event loop, dispatch keystrokes, drive player and TUI |
 | `tui` | Stateless rendering: takes a `View` of the app state and paints the ncurses screen each frame. Each piece of the screen (status, time, volume, position, title, progress bar, list info, track rows, status line) is a widget function returning text or `Span`s (text + attributes) for a given width; `draw` lays them out |
 | `player` | Resolve the socket path, spawn mpv, maintain the Unix socket connection, send IPC commands, relay events and failures via channel |
@@ -517,6 +517,7 @@ tmms [OPTIONS] [PATH]
 |---|---|
 | `PATH` | Directory to scan, `.m3u` playlist or single audio file. Without it, the playlist of the last session is restored, or else, if there is none (or it no longer exists), the `library` set in `config.toml` is loaded |
 | `-h`, `--help` | Print usage and the keymap on stdout, exit 0 |
+| `--make-theme NAME #RRGGBB` | Write `themes/NAME.toml` in the config directory, a monochrome theme laid out like the built-in ones, in shades of the given color: half mixed with white, the color, 80 % and 45 % of it (`config::make_theme`). Never overwrites a file; warns when two shades fall on the same of the 256 colors. Exit 0 if written, 1 otherwise |
 | `--check-config` | Load `config.toml` and its theme as tmms would, print the config path, the theme in use and where it comes from, then each problem found; exit 0 if none, 1 otherwise. Neither ncurses nor mpv is started |
 
 Parsing happens in `main` **before** ncurses is initialized, so help text

@@ -3,10 +3,11 @@
 
 # Theme: ~/.config/tmms/themes/<name>.toml, or a built-in theme: "ascii"
 # (plain ASCII characters only, for limited fonts), or the monochrome "amber",
-# "green", "cyan", "blue", "violet" and "white" (best with 256 colors). A theme
-# holds the appearance settings below (border_style, progress_char,
-# progress_playhead, [colors], [glyphs]); the settings of this file apply over
-# it.
+# "green", "cyan", "blue", "violet" and "white" (best with 256 colors).
+# `tmms --make-theme NAME "#RRGGBB"` writes a monochrome theme in shades of any
+# color to ~/.config/tmms/themes/NAME.toml. A theme holds the appearance
+# settings below (border_style, progress_char, progress_playhead, [colors],
+# [glyphs]); the settings of this file apply over it.
 # theme = "name"
 
 # Music loaded at startup when no path is given and there is no last session

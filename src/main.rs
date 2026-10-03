@@ -27,6 +27,9 @@ OPTIONS:
     -h, --help       print this help and exit
     --check-config   check config.toml and its theme, print the problems
                      found and exit (status 1 if any)
+    --make-theme NAME #RRGGBB
+                     write themes/NAME.toml, a monochrome theme in shades
+                     of the given color, and exit
 
 KEYS:
 ";
@@ -50,15 +53,22 @@ enum Invocation {
     Run(Option<PathBuf>),
     Help,
     CheckConfig,
+    MakeTheme(String, String),
     Error(String),
 }
 
-fn parse_args(args: impl Iterator<Item = String>) -> Invocation {
+fn parse_args(mut args: impl Iterator<Item = String>) -> Invocation {
     let mut path: Option<PathBuf> = None;
-    for arg in args {
+    while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => return Invocation::Help,
             "--check-config" => return Invocation::CheckConfig,
+            "--make-theme" => {
+                return match (args.next(), args.next()) {
+                    (Some(name), Some(color)) => Invocation::MakeTheme(name, color),
+                    _ => Invocation::Error("--make-theme expects a name and a #RRGGBB color".into()),
+                };
+            }
             flag if flag.starts_with('-') => {
                 return Invocation::Error(format!("unknown option '{flag}'"));
             }
@@ -100,6 +110,26 @@ fn check_config() -> i32 {
     1
 }
 
+/// Write a monochrome theme in shades of `color` and tell how to use it.
+/// Exit status: 0 if written, 1 otherwise.
+fn make_theme(name: &str, color: &str) -> i32 {
+    match config::make_theme(name, color) {
+        Ok(made) => {
+            println!("wrote {}", made.path.display());
+            println!("shades: {}", made.shades.join(" "));
+            if made.merged_shades {
+                println!("note: some shades fall on the same of the 256 terminal colors");
+            }
+            println!("select it with: theme = \"{name}\"");
+            0
+        }
+        Err(e) => {
+            eprintln!("tmms: {e}");
+            1
+        }
+    }
+}
+
 extern "C" fn handle_signal(_: libc::c_int) {
     INTERRUPTED.store(true, Ordering::SeqCst);
 }
@@ -114,6 +144,7 @@ fn main() {
             return;
         }
         Invocation::CheckConfig => std::process::exit(check_config()),
+        Invocation::MakeTheme(name, color) => std::process::exit(make_theme(&name, &color)),
         Invocation::Error(message) => {
             eprintln!("tmms: {message}");
             eprintln!("Try 'tmms --help' for more information.");

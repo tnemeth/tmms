@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
@@ -438,7 +439,7 @@ pub fn load_config() -> (Config, ConfigReport) {
 /// directory, or else the built-in theme of that name; with where they came
 /// from (the file path, or "built-in").
 fn load_theme(name: &str) -> Result<(Table, String), String> {
-    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
+    if !valid_theme_name(name) {
         return Err("invalid theme name".to_string());
     }
     let path = themes_dir().join(format!("{name}.toml"));
@@ -454,6 +455,73 @@ fn load_theme(name: &str) -> Result<(Table, String), String> {
     };
     let table = content.parse::<Table>().map_err(|e| toml_error(&content, &e))?;
     Ok((table, origin))
+}
+
+/// A theme name is a file name: letters, digits, "-" and "_" only.
+fn valid_theme_name(name: &str) -> bool {
+    !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_')
+}
+
+/// What `make_theme` wrote.
+pub struct MadeTheme {
+    pub path: PathBuf,
+    /// The shades, brightest first
+    pub shades: [String; 4],
+    /// Whether two shades fall on the same color of the 256-color palette
+    pub merged_shades: bool,
+}
+
+/// Write `themes/<name>.toml`, a monochrome theme in shades of `base`
+/// (`#RRGGBB`), laid out like the built-in ones: the base mixed half with
+/// white for the playing track, the base itself, then 80 % and 45 % of it.
+/// An existing file is never overwritten.
+pub fn make_theme(name: &str, base: &str) -> Result<MadeTheme, String> {
+    if !valid_theme_name(name) {
+        return Err(format!("invalid theme name '{name}': use letters, digits, - and _"));
+    }
+    let hex = base.strip_prefix('#')
+        .filter(|h| h.len() == 6 && h.chars().all(|c| c.is_ascii_hexdigit()))
+        .ok_or_else(|| format!("invalid color '{base}': expected #RRGGBB"))?;
+    let channel = |i: usize| f64::from(u8::from_str_radix(&hex[i..i + 2], 16).unwrap_or(0));
+    let rgb = [channel(0), channel(2), channel(4)];
+    let shade = |f: &dyn Fn(f64) -> f64| {
+        let [r, g, b] = rgb.map(|c| f(c).round().clamp(0.0, 255.0) as u8);
+        format!("#{r:02X}{g:02X}{b:02X}")
+    };
+    let shades = [
+        shade(&|c| (c + 255.0) / 2.0),
+        shade(&|c| c),
+        shade(&|c| c * 0.8),
+        shade(&|c| c * 0.45),
+    ];
+    let palette: HashSet<Option<i16>> = shades.iter().map(|s| parse_color(s)).collect();
+    let path = themes_dir().join(format!("{name}.toml"));
+    if path.exists() {
+        return Err(format!("{} already exists", path.display()));
+    }
+    let [l0, l1, l2, l4] = &shades;
+    let content = format!(r##"# tmms theme "{name}": made by `tmms --make-theme {name} {base}`, in shades
+# of a single color, from the brightest (playing track) to the dimmest
+# (borders). Select it with `theme = "{name}"` in config.toml. Best on a dark
+# terminal with 256 colors; on fewer, each shade falls back on the nearest
+# basic color.
+
+[colors]
+now_playing = {{ fg = "{l0}", bold = true }}
+selected    = {{ fg = "{l0}", underline = true }}
+status      = {{ fg = "{l1}", bold = true }}
+times       = "{l1}"
+progress    = {{ fg = "{l1}", bold = true }}
+filenames   = "{l2}"
+status_line = "{l2}"
+border      = "{l4}"
+progress_bg = "{l4}"
+cursor      = {{ fg = "#000000", bg = "{l1}" }}
+error       = {{ fg = "{l0}", bold = true, reverse = true }}
+"##);
+    fs::create_dir_all(themes_dir()).map_err(|e| e.to_string())?;
+    fs::write(&path, content).map_err(|e| e.to_string())?;
+    Ok(MadeTheme { path, merged_shades: palette.len() < shades.len(), shades })
 }
 
 /// Directory of the user's themes
