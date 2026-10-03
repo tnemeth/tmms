@@ -1,0 +1,202 @@
+.TH TMMS 1 "October 2026" "tmms 0.1" "User Commands"
+.SH NAME
+tmms \- terminal music player driving mpv
+.SH SYNOPSIS
+.B tmms
+.RI [ PATH ]
+.br
+.B tmms
+.B \-\-check\-config
+.br
+.B tmms
+.B \-\-make\-theme
+.I NAME
+.I #RRGGBB
+.br
+.B tmms
+.BR \-h " | " \-\-help " | " \-v " | " \-\-version
+.SH DESCRIPTION
+.B tmms
+plays music in a terminal, in the style of xmms: a header with the
+playback state, time, title, progress bar and volume; the playlist below;
+a status line in the bottom border; and, on demand, a spectrum analyzer.
+Playback is done by
+.BR mpv (1),
+which
+.B tmms
+starts and drives through its IPC socket.
+.PP
+.I PATH
+is a directory to scan (recursively), an
+.B .m3u
+playlist or a single audio file. Without it, the playlist of the last
+session is restored (track, position, selection, repeat mode, volume), or
+else the
+.B library
+set in the configuration is loaded.
+.PP
+The loaded directory or playlist is watched: tracks added, removed or
+retagged are merged into the playlist while it plays.
+.SH OPTIONS
+.TP
+.BR \-h ", " \-\-help
+Print the usage and the key list, and exit.
+.TP
+.BR \-v ", " \-\-version
+Print the version, then the git branch, commit and state (clean or dirty)
+of the sources it was built from, and exit.
+.TP
+.B \-\-check\-config
+Load the configuration and its themes as
+.B tmms
+would, print the configuration file, the style and color themes in use
+and where they come from, the library, then each problem found, and exit.
+The exit status is 1 if a problem was found.
+.TP
+.BI \-\-make\-theme " NAME #RRGGBB"
+Write
+.IR ~/.config/tmms/colors/NAME.toml ,
+a monochrome color theme in shades of the given color, and exit. An
+existing file is never overwritten.
+.SH KEYS
+.TP 14
+.B q
+Quit, saving the session.
+.TP
+.BR h ", " ?
+Show the key list.
+.TP
+.B Enter
+Play the track at the cursor; play/pause it if it is playing.
+.TP
+.B p
+Play/pause; play the track at the cursor when stopped.
+.TP
+.BR n ", " b
+Next / previous track.
+.TP
+.BR Up ", " Down
+Move the cursor.
+.TP
+.BR PgUp ", " PgDn
+Move the cursor one page.
+.TP
+.B j
+Jump to the playing track.
+.TP
+.BR Left ", " Right
+Rewind / fast-forward 5 seconds.
+.TP
+.B m
+Show elapsed / remaining time.
+.TP
+.BR + ", " \-
+Volume up / down.
+.TP
+.B l
+Cycle the repeat mode: off, track, playlist.
+.TP
+.B /
+Search titles; ESC restores the full list.
+.TP
+.B g
+Filter by genre: pick one in the list of the playlist's genres, or type
+part of one; "(all genres)" lifts the filter.
+.TP
+.B G
+Show / hide the genre column.
+.TP
+.B v
+Show / hide the spectrum analyzer.
+.TP
+.B L
+Load a playlist, a directory or a single file.
+.TP
+.B S
+Save the playlist as .m3u.
+.TP
+.B i
+Insert a file, directory or playlist at the cursor.
+.TP
+.B r
+Shuffle the playlist.
+.TP
+.B s
+Sort by artist, title, album, genre or year (a key picks the order).
+.TP
+.B Space
+Select / unselect the track at the cursor, and move down. When tracks are
+selected, only those are played.
+.SH CONFIGURATION
+The configuration is read from
+.IR ~/.config/tmms/config.toml .
+An unknown or invalid setting is reported at startup and skipped; the
+others still apply. The file shipped with
+.B tmms
+describes every setting; the main ones are:
+.TP
+.BI style_theme " = name"
+The shapes: border style, progress bar and symbols, from
+.I ~/.config/tmms/styles/name.toml
+or the built-in
+.BR ascii .
+.TP
+.BI color_theme " = name \fRor\fP [name, ...]"
+The colors, from
+.I ~/.config/tmms/colors/name.toml
+or one of the built-in monochrome
+.BR amber ", " green ", " cyan ", " blue ", " violet " and " white .
+With a list, the next theme is used at each launch.
+.TP
+.BI library " = path"
+Music loaded when there is no session to resume.
+.TP
+.BI spectrum " = true\fR|\fPfalse"
+Show the spectrum analyzer at startup; also
+.BR spectrum_height ", " spectrum_bar_width ", " spectrum_fps
+and
+.BR spectrum_offset .
+.TP
+.BI watch_playlist " = true\fR|\fPfalse"
+Follow the changes of the loaded directory or playlist.
+.PP
+Settings apply in this order: defaults, style theme, color theme, then
+.IR config.toml .
+Colors are names, \fBcolor0\fP to \fBcolor255\fP, or \fB#RRGGBB\fP (the
+nearest of the terminal's 256 colors).
+.SH FILES
+.TP
+.I ~/.config/tmms/config.toml
+The configuration.
+.TP
+.I ~/.config/tmms/styles/*.toml
+Style themes.
+.TP
+.I ~/.config/tmms/colors/*.toml
+Color themes.
+.TP
+.I ~/.config/tmms/state.json
+The last session, written on exit.
+.SH ENVIRONMENT
+.TP
+.B XDG_CONFIG_HOME
+Directory of the configuration, instead of
+.IR ~/.config .
+.TP
+.BR XDG_RUNTIME_DIR ", " TMPDIR
+Directory of the mpv IPC socket, the first one set (else
+.IR /tmp ).
+.SH EXIT STATUS
+0 on success; 1 when
+.B \-\-check\-config
+found a problem or
+.B \-\-make\-theme
+could not write the theme; 2 for an invalid command line.
+.SH NOTES
+The spectrum analyzer decodes the playing track itself: MP3, FLAC, Ogg
+Vorbis, WAV, AAC and ALAC directly, other formats (Opus, WMA) through
+.BR ffmpeg (1)
+when it is installed.
+.SH SEE ALSO
+.BR mpv (1),
+.BR ffmpeg (1)

@@ -19,10 +19,12 @@ detect_env() {
     if [ -n "${TERMUX_VERSION:-}" ] || [ -d "/data/data/com.termux" ]; then
         ENV="termux"
         INSTALL_DIR="$HOME/bin"
+        MAN_DIR="${PREFIX:-/data/data/com.termux/files/usr}/share/man/man1"
         SUDO=""
     else
         ENV="debian"
         INSTALL_DIR="/usr/local/bin"
+        MAN_DIR="/usr/local/share/man/man1"
         SUDO="sudo"
     fi
 }
@@ -94,6 +96,8 @@ install_files() {
     echo "→ Installing binary to $INSTALL_DIR/$BINARY_NAME..."
     mkdir -p "$INSTALL_DIR"
     $SUDO install -m 755 "$SCRIPT_DIR/target/release/$BINARY_NAME" "$INSTALL_DIR/$BINARY_NAME"
+    echo "→ Installing manual page to $MAN_DIR/$BINARY_NAME.1..."
+    $SUDO install -D -m 644 "$SCRIPT_DIR/files/tmms.1" "$MAN_DIR/$BINARY_NAME.1"
 
     # Install default config (only if none exists yet)
     if [ ! -f "$CONFIG_DIR/config.toml" ]; then
@@ -108,6 +112,7 @@ install_files() {
     echo "✓ tmms installed successfully!"
     echo "  Binary : $INSTALL_DIR/$BINARY_NAME"
     echo "  Config : $CONFIG_DIR/config.toml"
+    echo "  Manual : man $BINARY_NAME"
     echo ""
     echo "  Usage  : tmms /path/to/music/dir"
     echo "           tmms playlist.m3u"
@@ -119,7 +124,7 @@ install_files() {
 uninstall() {
     detect_env
     echo "→ Removing $INSTALL_DIR/$BINARY_NAME..."
-    $SUDO rm -f "$INSTALL_DIR/$BINARY_NAME"
+    $SUDO rm -f "$INSTALL_DIR/$BINARY_NAME" "$MAN_DIR/$BINARY_NAME.1"
     echo "→ Config kept at $CONFIG_DIR (remove manually if desired)"
     echo "✓ Uninstalled."
 }
