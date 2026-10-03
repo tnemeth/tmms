@@ -6,6 +6,8 @@
 use rustfft::num_complex::Complex;
 use rustfft::{Fft, FftPlanner};
 use std::fs::File;
+use std::io::Read;
+use std::process::{Command, Stdio};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -221,14 +223,47 @@ fn band_bins(sample_rate: u32) -> Vec<(usize, usize)> {
 }
 
 /// Decode the audio file at `path` and analyze it, calling `progress` with
-/// the spectrum so far after each decoded packet, until done or `cancel` is
+/// the spectrum so far after each decoded chunk, until done or `cancel` is
 /// set. Returns the whole spectrum.
+///
+/// Files that symphonia cannot open (Opus, WMA…) are decoded by the
+/// `ffmpeg` command instead, when it is installed.
 pub fn analyze_file(
     path: &Path,
     cancel: &AtomicBool,
     mut progress: impl FnMut(&Spectrum),
 ) -> Result<Spectrum, String> {
-    let file = File::open(path).map_err(|e| e.to_string())?;
+    analyze_with_fallback(path, cancel, &mut progress, "ffmpeg")
+}
+
+fn analyze_with_fallback(
+    path: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(&Spectrum),
+    ffmpeg: &str,
+) -> Result<Spectrum, String> {
+    match analyze_with_symphonia(path, cancel, progress) {
+        Ok(spectrum) => Ok(spectrum),
+        Err(Failure::Unsupported(e)) => analyze_with_ffmpeg(ffmpeg, path, cancel, progress)
+            .map_err(|f| format!("{e}; {f}")),
+        Err(Failure::Failed(e)) => Err(e),
+    }
+}
+
+/// Why symphonia did not analyze a file: it cannot open it at all (another
+/// decoder may), or it failed on the way.
+enum Failure {
+    Unsupported(String),
+    Failed(String),
+}
+
+fn analyze_with_symphonia(
+    path: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(&Spectrum),
+) -> Result<Spectrum, Failure> {
+    let unsupported = |e: String| Failure::Unsupported(e);
+    let file = File::open(path).map_err(|e| Failure::Failed(e.to_string()))?;
     let stream = MediaSourceStream::new(Box::new(file), Default::default());
     let mut hint = Hint::new();
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
@@ -236,16 +271,17 @@ pub fn analyze_file(
     }
     let probed = symphonia::default::get_probe()
         .format(&hint, stream, &FormatOptions::default(), &MetadataOptions::default())
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| unsupported(e.to_string()))?;
     let mut format = probed.format;
     let track = format.tracks().iter()
         .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
-        .ok_or("no audio track")?;
+        .ok_or_else(|| unsupported("no audio track".into()))?;
     let track_id = track.id;
-    let sample_rate = track.codec_params.sample_rate.ok_or("unknown sample rate")?;
+    let sample_rate = track.codec_params.sample_rate
+        .ok_or_else(|| unsupported("unknown sample rate".into()))?;
     let mut decoder = symphonia::default::get_codecs()
         .make(&track.codec_params, &DecoderOptions::default())
-        .map_err(|e| e.to_string())?;
+        .map_err(|e| unsupported(e.to_string()))?;
 
     let mut spectrum = Spectrum::new(sample_rate);
     let mut analyzer = Analyzer::new(&spectrum);
@@ -256,7 +292,7 @@ pub fn analyze_file(
             Ok(packet) => packet,
             // The end of the stream
             Err(SymphoniaError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(Failure::Failed(e.to_string())),
         };
         if packet.track_id() != track_id {
             continue;
@@ -265,7 +301,7 @@ pub fn analyze_file(
             Ok(decoded) => decoded,
             // A damaged packet is skipped, as players do
             Err(SymphoniaError::DecodeError(_)) => continue,
-            Err(e) => return Err(e.to_string()),
+            Err(e) => return Err(Failure::Failed(e.to_string())),
         };
         let buffer = samples.get_or_insert_with(|| {
             SampleBuffer::new(decoded.capacity() as u64, *decoded.spec())
@@ -280,6 +316,64 @@ pub fn analyze_file(
             .map(|frame| frame.iter().sum::<f32>() / channels as f32));
         analyzer.push(&mono, &mut spectrum);
         progress(&spectrum);
+    }
+    Ok(spectrum)
+}
+
+/// Decode `path` with the `program` command (ffmpeg) to mono 32-bit float
+/// samples at `FFMPEG_RATE` on its output, and analyze them as they come.
+fn analyze_with_ffmpeg(
+    program: &str,
+    path: &Path,
+    cancel: &AtomicBool,
+    progress: &mut dyn FnMut(&Spectrum),
+) -> Result<Spectrum, String> {
+    const FFMPEG_RATE: u32 = 44_100;
+    let mut child = Command::new(program)
+        .args(["-nostdin", "-loglevel", "error", "-i"])
+        .arg(path)
+        .args(["-vn", "-f", "f32le", "-ac", "1", "-ar", &FFMPEG_RATE.to_string(), "-"])
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| match e.kind() {
+            std::io::ErrorKind::NotFound => format!("{program} not found"),
+            _ => format!("{program}: {e}"),
+        })?;
+    let mut output = child.stdout.take().ok_or("no output from ffmpeg")?;
+    let mut spectrum = Spectrum::new(FFMPEG_RATE);
+    let mut analyzer = Analyzer::new(&spectrum);
+    let mut bytes = vec![0u8; 16 * 1024];
+    // Bytes of a sample split between two reads
+    let mut pending: Vec<u8> = Vec::new();
+    let mut samples = Vec::new();
+    loop {
+        if cancel.load(Ordering::Relaxed) {
+            let _ = child.kill();
+            break;
+        }
+        let read = match output.read(&mut bytes) {
+            Ok(0) => break,
+            Ok(read) => read,
+            Err(e) if e.kind() == std::io::ErrorKind::Interrupted => continue,
+            Err(e) => {
+                let _ = child.kill();
+                return Err(format!("{program}: {e}"));
+            }
+        };
+        pending.extend_from_slice(&bytes[..read]);
+        let whole = pending.len() / 4 * 4;
+        samples.clear();
+        samples.extend(pending[..whole].chunks_exact(4)
+            .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]])));
+        pending.drain(..whole);
+        analyzer.push(&samples, &mut spectrum);
+        progress(&spectrum);
+    }
+    let status = child.wait().map_err(|e| format!("{program}: {e}"))?;
+    if !status.success() && !cancel.load(Ordering::Relaxed) && spectrum.frames() == 0 {
+        return Err(format!("{program} could not decode the file"));
     }
     Ok(spectrum)
 }
@@ -460,6 +554,45 @@ mod tests {
         }
         assert!(matches!(analysis.state(), AnalysisState::Failed(_)));
         assert!(analysis.with_spectrum(|s| s.is_none()));
+    }
+
+    /// Formats symphonia does not read, decoded through ffmpeg
+    #[test]
+    fn ffmpeg_decodes_the_other_formats() {
+        if std::process::Command::new("ffmpeg").arg("-version").output().is_err() {
+            eprintln!("ffmpeg not found: skipped");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("tmms-spectrum-{}-ffmpeg", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let band = band_of(1000.0, 44_100);
+        for (ext, codec) in [("opus", "libopus"), ("wma", "wmav2")] {
+            let path = dir.join(format!("tone.{ext}"));
+            let made = std::process::Command::new("ffmpeg")
+                .args(["-nostdin", "-loglevel", "error", "-y", "-f", "lavfi",
+                       "-i", "sine=frequency=1000:duration=2:sample_rate=48000",
+                       "-ac", "2", "-c:a", codec])
+                .arg(&path)
+                .status()
+                .is_ok_and(|s| s.success());
+            if !made {
+                eprintln!("{ext}: ffmpeg has no {codec} encoder, skipped");
+                continue;
+            }
+            assert!(matches!(analyze_with_symphonia(&path, &AtomicBool::new(false), &mut |_| {}),
+                             Err(Failure::Unsupported(_))), "{ext}: symphonia reads it");
+            let spectrum = analyze_file(&path, &AtomicBool::new(false), |_| {})
+                .unwrap_or_else(|e| panic!("{ext}: {e}"));
+            assert!(spectrum.frames() > 40, "{ext}: {} frames", spectrum.frames());
+            let levels = spectrum.at(1.0).unwrap();
+            assert_eq!(levels[band], *levels.iter().max().unwrap(), "{ext}: {levels:?}");
+            // Without ffmpeg, both reasons are reported
+            let missing = analyze_with_fallback(&path, &AtomicBool::new(false), &mut |_| {},
+                                                "tmms-no-such-program");
+            let error = missing.unwrap_err();
+            assert!(error.contains("tmms-no-such-program not found"), "{ext}: {error}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
