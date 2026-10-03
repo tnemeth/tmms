@@ -90,6 +90,9 @@ classDiagram
         +usize help_scroll
         +Option~PathBuf~ playlist_path
         +Option~SourceState~ source
+        +Option~Analysis~ analysis, next_analysis
+        +bool show_spectrum
+        +SpectrumBars spectrum_bars
         +Player player
         +Tui tui
         +new(Config, Option~PathBuf~) App
@@ -109,6 +112,10 @@ classDiagram
         -clamp_scroll()
         -jump_to_playing()
         -sync_with_source()
+        -analyze(Path)
+        -analyze_ahead()
+        -update_spectrum()
+        -playback_time() f64
         -filtered_indices() Vec~usize~
         -reset_to_first_visible()
         -enter_command_mode(str, CommandAction)
@@ -214,6 +221,10 @@ classDiagram
         -progress_bar(View, width) Vec~Span~
         +draw_help(scroll)
         -draw_picker(title, items, selected)
+        -spectrum_row(heights, peaks, level, rows, width)
+        +spectrum_rows(shown) usize
+        +playlist_rows(spectrum_shown) usize
+        +spectrum_bar_count() usize
         +help_max_scroll() usize
         +help_visible_lines() usize
         -draw_hline(y, left, fill, right, ...)
@@ -270,6 +281,10 @@ classDiagram
         +Vec~String~ color_theme
         +Option~usize~ colors_index
         +bool watch_playlist
+        +bool spectrum
+        +usize spectrum_height, spectrum_bar_width
+        +u32 spectrum_fps
+        +i64 spectrum_offset
     }
 
     class ColorsConfig {
@@ -277,6 +292,7 @@ classDiagram
         +Style times, filenames, selected
         +Style error, progress, progress_bg
         +Style cursor, status_line
+        +Style spectrum_low, spectrum_mid, spectrum_high, spectrum_peak
     }
 
     class GlyphsConfig {
@@ -284,6 +300,7 @@ classDiagram
         +String repeat_track, repeat_list
         +String volume, separator
         +String playing, selected, scroll_thumb, arrows
+        +String spectrum, spectrum_peak
     }
 
     class Style {
@@ -460,7 +477,10 @@ flowchart TD
 │ ▶   01:23 │ Artist - Title (04:56)                       │  row 1
 │ ⟳1   7/89 │ ▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬ 🔊 70% │  row 2
 ├───────────┴──────────────────────────────────────────────┤  row 3
-│>  Artist     Title                                 04:56 │  rows 4 …
+│      ▂▂ ▄▄▅      ▔                                       │  rows 4 … (v)
+│ ▃▃▅▆▇█████▇▅▄▃▂  ▆▃▂                                     │
+├──────────────────────────────────────────────────────────┤
+│>  Artist     Title                                 04:56 │  then the list
 │  +Artist     Title                                 03:12 ┃
 ╰┤ Repeat track ├─────────────────────────┤ artist · rock ├╯  last row
 ```
@@ -472,6 +492,10 @@ flowchart TD
 - **Header, right panel** (`title_cell`, `bar_cell`): title of the playing
   track and its duration; progress bar and volume. The duration and the
   volume are left out when they do not fit.
+- **Spectrum analyzer** (`spectrum_row`), shown with `v`: `spectrum_height`
+  rows of bars (see *Spectrum Analyzer*) and a separator. With only 4 list
+  rows left (9 screen rows), it covers them; on a smaller screen it is
+  hidden (`Tui::spectrum_rows`, `Tui::playlist_rows`).
 - **Playlist**: one row per visible track (`track_row`), the scrollbar thumb
   on the right border.
 - **Bottom border** (`draw_bottom_border`): the status line on the left (see
@@ -479,6 +503,32 @@ flowchart TD
 
 Every symbol comes from the glyphs of the style theme, every color from the
 color roles of the color theme.
+
+---
+
+## Spectrum Analyzer
+
+The playing track is analyzed in the background (`spectrum::Analysis`, see
+the `spectrum` module), and the one that will follow once it is done
+(`App::analyze_ahead`), so that its spectrum is ready when it starts. While
+the analyzer is on screen, each loop turn (`App::update_spectrum`):
+
+1. takes the frame of the analysis at the playback position
+   (`App::playback_time`, extrapolated between two answers of mpv, shifted by
+   `spectrum_offset`), its 64 bands spread over as many bars as the width
+   allows (`spectrum::bars_from_bands`, `spectrum_bar_width` 1 or 2);
+2. moves the shown bars towards it (`spectrum::SpectrumBars`): a bar rises
+   at once and falls by one full height per second; its peak stays 0.5 s
+   above it, then falls too;
+3. draws each bar cell with the `spectrum` glyphs (sub-levels of a cell,
+   `▁…█` by default), colored by its height (`spectrum_low`, `spectrum_mid`,
+   `spectrum_high`), and the peaks with `spectrum_peak`.
+
+The key wait drops from 500 ms to a frame (`spectrum_fps`, 25 by default)
+while the analyzer is on screen and something moves (playing, or bars
+falling), and the position is asked to mpv at most 5 times a second. A track
+that cannot be analyzed (unknown format and no `ffmpeg`) leaves the analyzer
+empty, reported once as `No spectrum: …`.
 
 ---
 
@@ -499,6 +549,7 @@ color roles of the color theme.
 | `←` / `→` | normal | Rewind / fast-forward 5 s |
 | `j` | normal / search | Move the cursor to the playing track, centered in the list; a message if nothing plays or the track is filtered out |
 | `m` | normal | Toggle elapsed / remaining time in the top border |
+| `v` | normal | Show / hide the spectrum analyzer |
 | `G` | normal | Show / hide the genre column of the playlist (up to a quarter of the room, no wider than the longest genre) |
 | `+` / `-` | normal | Volume up / down by 2 %, shown after the progress bar and kept across sessions |
 | `l` | normal | Cycle repeat mode: off → track (`⟳1`) → playlist (`⟳`) |

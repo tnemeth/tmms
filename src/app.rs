@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::config::Config;
 use crate::player::{Player, PlayerEvent};
 use crate::playlist::{self, SortKey, Track};
-use crate::spectrum::{Analysis, AnalysisState};
+use crate::spectrum::{bars_from_bands, Analysis, AnalysisState, SpectrumBars};
 use crate::state::{self, RepeatMode};
 use crate::tui::{Tui, View};
 use crate::watch::SourceWatcher;
@@ -52,6 +52,17 @@ pub struct App {
     pub analysis: Option<Analysis>,
     /// Analysis of the track that will follow, started ahead
     pub next_analysis: Option<Analysis>,
+    /// Spectrum analyzer shown (the v key toggles it)
+    pub show_spectrum: bool,
+    /// What the analyzer shows, and when it was last moved
+    pub spectrum_bars: SpectrumBars,
+    pub spectrum_at: Instant,
+    /// Whether its bars or peaks are still falling
+    pub spectrum_moving: bool,
+    /// Track whose missing spectrum was already reported
+    pub spectrum_failure: Option<PathBuf>,
+    /// When the playback position was last asked to mpv
+    pub polled_at: Instant,
     pub player: Player,
     pub tui: Tui,
 }
@@ -127,6 +138,7 @@ pub enum CommandAction {
 impl App {
     /// `config_errors`: problems found in the config file, shown at startup.
     pub fn new(config: Config, initial_path: Option<PathBuf>, config_errors: Vec<String>) -> Self {
+        let spectrum_shown = config.spectrum;
         let mut player = Player::new();
         player.spawn();
 
@@ -165,6 +177,12 @@ impl App {
             source: None,
             analysis: None,
             next_analysis: None,
+            show_spectrum: spectrum_shown,
+            spectrum_bars: SpectrumBars::default(),
+            spectrum_at: Instant::now(),
+            spectrum_moving: false,
+            spectrum_failure: None,
+            polled_at: Instant::now(),
             player,
             tui,
         };
@@ -486,9 +504,49 @@ impl App {
     }
 
     fn playlist_height(&self) -> usize {
-        let rows = self.tui.rows;
-        // top border(1) + header(2) + separator(1) + bottom border(1) = 5
-        (rows - 5).max(0) as usize
+        self.tui.playlist_rows(self.show_spectrum)
+    }
+
+    /// Whether the analyzer is on screen (shown, and room enough for it).
+    fn spectrum_on_screen(&self) -> bool {
+        self.tui.spectrum_rows(self.show_spectrum) > 0
+    }
+
+    /// Move the analyzer's bars towards the spectrum at the playback
+    /// position (shifted by `spectrum_offset`); nothing playing or nothing
+    /// analyzed there, they fall. A track without spectrum is reported once.
+    fn update_spectrum(&mut self) {
+        let now = Instant::now();
+        let elapsed = now.duration_since(self.spectrum_at).as_secs_f32();
+        self.spectrum_at = now;
+        if !self.spectrum_on_screen() {
+            return;
+        }
+        let count = self.tui.spectrum_bar_count();
+        let playing_path = self.current_index.and_then(|i| self.tracks.get(i)).map(|t| t.path.clone());
+        let analysis = self.analysis.as_ref().filter(|a| Some(&a.path) == playing_path.as_ref());
+        let time = self.playback_time() + self.config.spectrum_offset as f64 / 1000.0;
+        let targets = analysis
+            .and_then(|a| a.with_spectrum(|s| s.and_then(|s| s.at(time)).map(|b| bars_from_bands(b, count))))
+            .unwrap_or_else(|| vec![0.0; count]);
+        self.spectrum_moving = self.spectrum_bars.update(&targets, elapsed);
+        if let Some(AnalysisState::Failed(e)) = analysis.map(Analysis::state) {
+            if self.spectrum_failure != playing_path {
+                self.spectrum_failure = playing_path;
+                self.info(format!("No spectrum: {e}"));
+            }
+        }
+    }
+
+    /// Wait for a key this long: a frame of the analyzer while it moves,
+    /// else 500 ms.
+    fn key_timeout_ms(&self) -> i32 {
+        let playing = self.current_index.is_some() && !self.paused;
+        if self.spectrum_on_screen() && (playing || self.spectrum_moving) {
+            (1000 / self.config.spectrum_fps.max(1)) as i32
+        } else {
+            500
+        }
     }
 
     fn visible_track_count(&self) -> usize {
@@ -788,6 +846,8 @@ impl App {
             command_buffer: &self.command_buffer,
             picker: picker.as_deref(),
             picker_selected: self.genre_pick,
+            spectrum: self.spectrum_on_screen()
+                .then_some((&self.spectrum_bars.heights[..], &self.spectrum_bars.peaks[..])),
         });
         if self.help_open {
             self.tui.draw_help(self.help_scroll);
@@ -826,12 +886,18 @@ impl App {
                 self.sync_with_source();
             }
 
-            // Poll time position periodically
-            if self.current_index.is_some() {
+            // Poll time position periodically (at most 5 times a second: the
+            // analyzer extrapolates between two answers)
+            if self.current_index.is_some() && self.polled_at.elapsed() >= Duration::from_millis(200) {
                 self.player.poll_time_pos();
+                self.polled_at = Instant::now();
             }
 
+            self.update_spectrum();
             self.draw();
+            if !self.command_mode {
+                timeout(self.key_timeout_ms());
+            }
 
             // Get key (timeout(500) in normal mode, timeout(-1) in command mode).
             // get_wch decodes UTF-8, so a non-ASCII character typed in the
@@ -933,6 +999,11 @@ impl App {
                 // G: show / hide the genre column
                 x if x == 'G' as i32 => {
                     self.show_genre = !self.show_genre;
+                }
+                // v: show / hide the spectrum analyzer
+                x if x == 'v' as i32 => {
+                    self.show_spectrum = !self.show_spectrum;
+                    self.clamp_scroll();
                 }
                 // m: toggle elapsed / remaining time
                 x if x == 'm' as i32 => {

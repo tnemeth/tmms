@@ -74,6 +74,67 @@ impl Spectrum {
     }
 }
 
+/// The levels of `bands` (0 to 255) spread over `count` bars, as fractions
+/// of the full height: each bar takes the loudest of its bands (several bars
+/// share a band when there are more bars than bands).
+pub fn bars_from_bands(bands: &[u8], count: usize) -> Vec<f32> {
+    let n = bands.len();
+    (0..count)
+        .map(|i| {
+            let start = i * n / count;
+            let end = ((i + 1) * n / count).max(start + 1).min(n);
+            bands.get(start..end).and_then(|b| b.iter().max()).map_or(0.0, |&l| f32::from(l) / 255.0)
+        })
+        .collect()
+}
+
+/// Fall speed of the bars and peaks, in full heights per second
+const FALL: f32 = 1.0;
+/// How long a peak stays before falling, in seconds
+const PEAK_HOLD: f32 = 0.5;
+
+/// What the analyzer shows: bars that rise at once and fall slowly, and the
+/// peaks they reached, held a moment above them. Heights are fractions of
+/// the full height.
+#[derive(Debug, Default)]
+pub struct SpectrumBars {
+    pub heights: Vec<f32>,
+    pub peaks: Vec<f32>,
+    /// Time left before each peak falls
+    holds: Vec<f32>,
+}
+
+impl SpectrumBars {
+    /// Move the bars towards `targets` over `elapsed` seconds. Returns
+    /// whether they still move (falling bars or peaks).
+    pub fn update(&mut self, targets: &[f32], elapsed: f32) -> bool {
+        if self.heights.len() != targets.len() {
+            *self = SpectrumBars {
+                heights: vec![0.0; targets.len()],
+                peaks: vec![0.0; targets.len()],
+                holds: vec![0.0; targets.len()],
+            };
+        }
+        let fall = FALL * elapsed;
+        let mut moving = false;
+        for (i, &target) in targets.iter().enumerate() {
+            let height = &mut self.heights[i];
+            *height = if target >= *height { target } else { (*height - fall).max(target) };
+            let (peak, hold) = (&mut self.peaks[i], &mut self.holds[i]);
+            if *height >= *peak {
+                *peak = *height;
+                *hold = PEAK_HOLD;
+            } else if *hold > 0.0 {
+                *hold -= elapsed;
+            } else {
+                *peak = (*peak - fall).max(*height);
+            }
+            moving |= *height > target || *peak > *height;
+        }
+        moving
+    }
+}
+
 /// Where a background analysis is.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AnalysisState {
@@ -593,6 +654,47 @@ mod tests {
             assert!(error.contains("tmms-no-such-program not found"), "{ext}: {error}");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn bars_take_the_loudest_of_their_bands() {
+        let bands: Vec<u8> = (0..BANDS as u8).map(|b| b * 4).collect();
+        let bars = bars_from_bands(&bands, 16);
+        assert_eq!(bars.len(), 16);
+        // Bar i covers bands 4i..4i+4: the loudest is the last
+        assert_eq!(bars[0], f32::from(bands[3]) / 255.0);
+        assert_eq!(bars[15], f32::from(bands[63]) / 255.0);
+        // More bars than bands: each band shows on several bars
+        let wide = bars_from_bands(&bands, 200);
+        assert_eq!(wide.len(), 200);
+        assert_eq!(wide[199], f32::from(bands[63]) / 255.0);
+        assert!(bars_from_bands(&bands, 0).is_empty());
+    }
+
+    #[test]
+    fn bars_rise_at_once_and_fall_slowly_under_their_peaks() {
+        let mut bars = SpectrumBars::default();
+        assert!(!bars.update(&[0.8], 0.04), "nothing to fall yet");
+        assert_eq!(bars.heights[0], 0.8);
+        assert_eq!(bars.peaks[0], 0.8);
+        // The sound stops: the bar falls by FALL per second
+        assert!(bars.update(&[0.0], 0.1));
+        assert!((bars.heights[0] - 0.7).abs() < 1e-6);
+        // The peak holds for PEAK_HOLD, then falls too
+        assert_eq!(bars.peaks[0], 0.8);
+        for _ in 0..4 {
+            bars.update(&[0.0], 0.1);
+        }
+        assert_eq!(bars.peaks[0], 0.8, "still held");
+        bars.update(&[0.0], 0.1);
+        bars.update(&[0.0], 0.1);
+        assert!(bars.peaks[0] < 0.8);
+        // Eventually all still
+        for _ in 0..20 {
+            bars.update(&[0.0], 0.1);
+        }
+        assert!(!bars.update(&[0.0], 0.1));
+        assert_eq!((bars.heights[0], bars.peaks[0]), (0.0, 0.0));
     }
 
     #[test]

@@ -29,6 +29,15 @@
 # added, removed or retagged are merged in (default true).
 # watch_playlist = true
 
+# Spectrum analyzer, under the header (the v key shows / hides it): the
+# frequency bands of the playing track, analyzed ahead (MP3, FLAC, Ogg Vorbis,
+# WAV, AAC, ALAC; other formats through the ffmpeg command when installed).
+# spectrum = false          # shown at startup
+# spectrum_height = 4       # rows, from 1 to 16
+# spectrum_bar_width = 1    # 1: bars side by side; 2: two columns and a gap
+# spectrum_fps = 25         # frames per second while it moves, from 1 to 60
+# spectrum_offset = 0       # shift against the sound, in ms (positive: later)
+
 # Border style: "double" (╔═╗), "single" (┌─┐), "rounded" (╭─╮) or "ascii" (+-+)
 border_style = "rounded"
 
@@ -75,6 +84,10 @@ error       = "red"          # error messages in the bottom border (bold)
 # progress_bg = "cyan"         # remaining part, dimmed (default color: border)
 # cursor      = { reverse = true }       # playlist row under the cursor
 # status_line = { }                     # messages and input in the bottom border
+# spectrum_low  = "green"                # spectrum bars: bottom third,
+# spectrum_mid  = "yellow"               #   middle third,
+# spectrum_high = "red"                  #   top third,
+# spectrum_peak = "white"                #   and the peak marks above them
 
 [glyphs]
 # Symbols drawn on screen (defaults shown):
@@ -89,3 +102,5 @@ error       = "red"          # error messages in the bottom border (bold)
 # selected     = "+"      # playlist row of a selected track
 # scroll_thumb = "┃"      # one character, one column wide
 # arrows       = "↑↓"     # up / down keys, in the help footer
+# spectrum     = "▁▂▃▄▅▆▇█"  # spectrum bar cells, lowest level first
+# spectrum_peak = "▔"     # peak mark above a spectrum bar

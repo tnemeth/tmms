@@ -15,3 +15,7 @@ border      = "#5F00AF"
 progress_bg = "#5F00AF"
 cursor      = { fg = "#000000", bg = "#8B5CF6" }
 error       = { fg = "#D7AFFF", bold = true, reverse = true }
+spectrum_low  = "#875FD7"
+spectrum_mid  = "#8B5CF6"
+spectrum_high = "#D7AFFF"
+spectrum_peak = { fg = "#D7AFFF", bold = true }

@@ -3,7 +3,7 @@ use std::fs;
 use std::io::ErrorKind;
 use std::path::PathBuf;
 use toml::{Table, Value};
-use unicode_width::UnicodeWidthStr;
+use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
 /// How one role of the screen is drawn. Unset colors are the terminal's
 /// own (or, for the progress bar, the `times` / `border` ones).
@@ -42,6 +42,11 @@ pub struct ColorsConfig {
     pub cursor: Style,
     /// Messages and input in the bottom border
     pub status_line: Style,
+    /// Spectrum analyzer: the bottom, middle and top of its bars, and peaks
+    pub spectrum_low: Style,
+    pub spectrum_mid: Style,
+    pub spectrum_high: Style,
+    pub spectrum_peak: Style,
 }
 
 impl Default for ColorsConfig {
@@ -58,6 +63,10 @@ impl Default for ColorsConfig {
             progress_bg: Style { dim: true, ..Style::default() },
             cursor: Style { reverse: true, ..Style::default() },
             status_line: Style::default(),
+            spectrum_low: Style::fg("green"),
+            spectrum_mid: Style::fg("yellow"),
+            spectrum_high: Style::fg("red"),
+            spectrum_peak: Style::fg("white"),
         }
     }
 }
@@ -82,6 +91,11 @@ pub struct GlyphsConfig {
     pub selected: String,
     /// Right border next to the visible part of a long list; one column wide
     pub scroll_thumb: String,
+    /// Spectrum analyzer bar cells, from the lowest level to a full cell;
+    /// each character one column wide
+    pub spectrum: String,
+    /// Mark of a recent peak above a spectrum bar; one column wide
+    pub spectrum_peak: String,
     /// Up and down arrow keys, in the help footer
     pub arrows: String,
 }
@@ -99,6 +113,8 @@ impl Default for GlyphsConfig {
             playing: "> ".into(),
             selected: "+".into(),
             scroll_thumb: "┃".into(),
+            spectrum: "▁▂▃▄▅▆▇█".into(),
+            spectrum_peak: "▔".into(),
             arrows: "↑↓".into(),
         }
     }
@@ -119,15 +135,23 @@ impl GlyphsConfig {
                 "playing" => &mut self.playing,
                 "selected" => &mut self.selected,
                 "scroll_thumb" => &mut self.scroll_thumb,
+                "spectrum" => &mut self.spectrum,
+                "spectrum_peak" => &mut self.spectrum_peak,
                 "arrows" => &mut self.arrows,
                 _ => {
                     errors.push(format!("unknown setting 'glyphs.{key}'"));
                     continue;
                 }
             };
+            let narrow = |g: &str| g.chars().all(|c| c.width() == Some(1));
             match value.as_str() {
-                Some(g) if key == "scroll_thumb" && !(g.chars().count() == 1 && g.width() == 1) => {
+                Some(g) if matches!(key.as_str(), "scroll_thumb" | "spectrum_peak")
+                    && !(g.chars().count() == 1 && narrow(g)) =>
+                {
                     errors.push(format!("glyphs.{key}: expected one character, one column wide"));
+                }
+                Some(g) if key == "spectrum" && (g.is_empty() || !narrow(g)) => {
+                    errors.push(format!("glyphs.{key}: expected characters one column wide"));
                 }
                 Some(g) => *slot = g.to_string(),
                 None => errors.push(format!("glyphs.{key}: expected a string")),
@@ -184,6 +208,17 @@ pub struct Config {
     pub library: Option<PathBuf>,
     /// Follow the changes of the playlist source (m3u file or directory)
     pub watch_playlist: bool,
+    /// Spectrum analyzer shown at startup (the v key toggles it)
+    pub spectrum: bool,
+    /// Rows of the spectrum analyzer
+    pub spectrum_height: usize,
+    /// Columns of a spectrum bar: 1 (bars side by side) or 2 (and a gap)
+    pub spectrum_bar_width: usize,
+    /// Frames per second of the spectrum analyzer while it moves
+    pub spectrum_fps: u32,
+    /// Shift of the spectrum against the sound, in milliseconds (positive:
+    /// show it later)
+    pub spectrum_offset: i64,
     /// Color themes: one, or several to cycle through, one per launch
     pub color_theme: Vec<String>,
     /// Position in `color_theme` of the colors in use, saved to cycle
@@ -208,6 +243,11 @@ impl Default for Config {
             message_timeout: default_message_timeout(),
             library: None,
             watch_playlist: true,
+            spectrum: false,
+            spectrum_height: 4,
+            spectrum_bar_width: 1,
+            spectrum_fps: 25,
+            spectrum_offset: 0,
             color_theme: Vec::new(),
             colors_index: None,
         }
@@ -289,6 +329,26 @@ impl Config {
                         _ => errors.push(format!("{key}: expected a theme name or a list of them")),
                     }
                 }
+                "spectrum" => match value.as_bool() {
+                    Some(b) => self.spectrum = b,
+                    None => errors.push(format!("{key}: expected true or false")),
+                },
+                "spectrum_height" => match value.as_integer() {
+                    Some(n @ 1..=16) => self.spectrum_height = n as usize,
+                    _ => errors.push(format!("{key}: expected a number of rows from 1 to 16")),
+                },
+                "spectrum_bar_width" => match value.as_integer() {
+                    Some(n @ 1..=2) => self.spectrum_bar_width = n as usize,
+                    _ => errors.push(format!("{key}: expected 1 or 2")),
+                },
+                "spectrum_fps" => match value.as_integer() {
+                    Some(n @ 1..=60) => self.spectrum_fps = n as u32,
+                    _ => errors.push(format!("{key}: expected frames per second from 1 to 60")),
+                },
+                "spectrum_offset" => match value.as_integer() {
+                    Some(n) if n.abs() <= 5000 => self.spectrum_offset = n,
+                    _ => errors.push(format!("{key}: expected milliseconds from -5000 to 5000")),
+                },
                 "watch_playlist" => match value.as_bool() {
                     Some(b) => self.watch_playlist = b,
                     None => errors.push(format!("{key}: expected true or false")),
@@ -323,6 +383,10 @@ impl ColorsConfig {
                 "progress_bg" => &mut self.progress_bg,
                 "cursor" => &mut self.cursor,
                 "status_line" => &mut self.status_line,
+                "spectrum_low" => &mut self.spectrum_low,
+                "spectrum_mid" => &mut self.spectrum_mid,
+                "spectrum_high" => &mut self.spectrum_high,
+                "spectrum_peak" => &mut self.spectrum_peak,
                 _ => {
                     errors.push(format!("unknown setting 'colors.{key}'"));
                     continue;
@@ -620,6 +684,10 @@ border      = "{l4}"
 progress_bg = "{l4}"
 cursor      = {{ fg = "#000000", bg = "{l1}" }}
 error       = {{ fg = "{l0}", bold = true, reverse = true }}
+spectrum_low  = "{l2}"
+spectrum_mid  = "{l1}"
+spectrum_high = "{l0}"
+spectrum_peak = {{ fg = "{l0}", bold = true }}
 "##);
     fs::create_dir_all(themes_dir(ThemeKind::Color)).map_err(|e| e.to_string())?;
     fs::write(&path, content).map_err(|e| e.to_string())?;

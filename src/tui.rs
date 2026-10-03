@@ -18,10 +18,14 @@ pub const CP_PROGRESS_BG: i16 = 8;
 pub const CP_ERROR: i16 = 9;
 pub const CP_CURSOR: i16 = 10;
 pub const CP_STATUS_LINE: i16 = 11;
+pub const CP_SPECTRUM_LOW: i16 = 12;
+pub const CP_SPECTRUM_MID: i16 = 13;
+pub const CP_SPECTRUM_HIGH: i16 = 14;
+pub const CP_SPECTRUM_PEAK: i16 = 15;
 
 /// Each color role with its pair ID, the progress bar colors falling back on
 /// the `times` and `border` ones.
-fn role_styles(c: &ColorsConfig) -> [(i16, Style); 11] {
+fn role_styles(c: &ColorsConfig) -> [(i16, Style); 15] {
     let fallback = |style: &Style, colors_of: &Style| Style {
         fg: style.fg.clone().or_else(|| colors_of.fg.clone()),
         bg: style.bg.clone().or_else(|| colors_of.bg.clone()),
@@ -39,6 +43,10 @@ fn role_styles(c: &ColorsConfig) -> [(i16, Style); 11] {
         (CP_ERROR, c.error.clone()),
         (CP_CURSOR, c.cursor.clone()),
         (CP_STATUS_LINE, c.status_line.clone()),
+        (CP_SPECTRUM_LOW, c.spectrum_low.clone()),
+        (CP_SPECTRUM_MID, c.spectrum_mid.clone()),
+        (CP_SPECTRUM_HIGH, c.spectrum_high.clone()),
+        (CP_SPECTRUM_PEAK, c.spectrum_peak.clone()),
     ]
 }
 
@@ -67,6 +75,9 @@ pub struct Roles {
     pub error: attr_t,
     pub cursor: attr_t,
     pub status_line: attr_t,
+    /// Spectrum analyzer: bottom, middle and top of the bars, peaks
+    pub spectrum: [attr_t; 3],
+    pub spectrum_peak: attr_t,
     /// Whether the cursor role has colors of its own
     cursor_colored: bool,
     /// Text attributes of the cursor role, added to the playing track or
@@ -77,11 +88,14 @@ pub struct Roles {
 impl Roles {
     fn new(c: &ColorsConfig) -> Self {
         let [border, status, now_playing, times, filenames, selected, progress,
-             progress_bg, error, cursor, status_line] =
+             progress_bg, error, cursor, status_line, spectrum_low, spectrum_mid,
+             spectrum_high, spectrum_peak] =
             role_styles(c).map(|(pair, style)| COLOR_PAIR(pair) | style_attrs(&style));
         Roles {
             border, status, now_playing, times, filenames, selected, progress,
             progress_bg, error, cursor, status_line,
+            spectrum: [spectrum_low, spectrum_mid, spectrum_high],
+            spectrum_peak,
             cursor_colored: c.cursor.fg.is_some() || c.cursor.bg.is_some(),
             cursor_attrs: style_attrs(&c.cursor),
         }
@@ -152,6 +166,9 @@ pub struct Glyphs {
     pub selected: String,
     /// Right border next to the visible part of a long list
     pub scroll_thumb: String,
+    /// Spectrum bar cells, lowest level first, and the peak mark
+    pub spectrum: Vec<String>,
+    pub spectrum_peak: String,
     /// Up and down arrow keys, in the help footer
     pub arrows: String,
     /// Progress bar cell
@@ -173,6 +190,8 @@ impl Glyphs {
             playing: g.playing.clone(),
             selected: g.selected.clone(),
             scroll_thumb: g.scroll_thumb.clone(),
+            spectrum: g.spectrum.chars().map(String::from).collect(),
+            spectrum_peak: g.spectrum_peak.clone(),
             arrows: g.arrows.clone(),
             progress: config.progress_char.clone(),
         }
@@ -251,6 +270,9 @@ pub struct View<'a> {
     /// entry
     pub picker: Option<&'a [(String, String)]>,
     pub picker_selected: usize,
+    /// The spectrum analyzer, when shown: height and peak of each bar, as
+    /// fractions of the full height
+    pub spectrum: Option<(&'a [f32], &'a [f32])>,
 }
 
 pub struct Tui {
@@ -260,6 +282,9 @@ pub struct Tui {
     pub roles: Roles,
     /// Whether a playhead marks the position on the progress bar
     pub playhead: bool,
+    /// Spectrum analyzer rows wanted, and columns of a bar
+    spectrum_height: usize,
+    spectrum_bar_width: usize,
 }
 
 impl Tui {
@@ -272,7 +297,11 @@ impl Tui {
         // goes without playhead
         let playhead = config.progress_playhead && glyphs.progress == PLAYHEAD_CELL;
         let roles = Roles::new(&config.colors);
-        Tui { rows, cols, glyphs, roles, playhead }
+        Tui {
+            rows, cols, glyphs, roles, playhead,
+            spectrum_height: config.spectrum_height,
+            spectrum_bar_width: config.spectrum_bar_width,
+        }
     }
 
     pub fn resize(&mut self) {
@@ -349,10 +378,25 @@ impl Tui {
             &self.bar_cell(view, right));
         tee_line(3, &b.mid_left, &b.bot_tee, &b.mid_right);
 
+        // Spectrum analyzer, then a separator when the list keeps some rows
+        let spectrum_rows = self.spectrum_rows(view.spectrum.is_some());
+        let playlist_height = self.playlist_rows(view.spectrum.is_some());
+        if let Some((heights, peaks)) = view.spectrum.filter(|_| spectrum_rows > 0) {
+            for row in 0..spectrum_rows {
+                let level = spectrum_rows - 1 - row;
+                let spans = self.spectrum_row(heights, peaks, level, spectrum_rows, inner);
+                self.boxed_row(4 + row as i32, &spans, &b.vert);
+            }
+            if playlist_height > 0 {
+                attron(self.roles.border);
+                mvaddstr(4 + spectrum_rows as i32, 0,
+                         &format!("{}{}{}", b.mid_left, b.horiz.repeat(inner), b.mid_right));
+                attroff(self.roles.border);
+            }
+        }
+
         // === Playlist area ===
-        let playlist_top = 4;
-        let playlist_bottom = self.rows - 1; // exclusive
-        let playlist_height = (playlist_bottom - playlist_top).max(0) as usize;
+        let playlist_top = self.rows - 1 - playlist_height as i32;
         let thumb = scrollbar_thumb(view.filtered.len(), playlist_height, view.scroll_offset);
         let columns = ListColumns::new(view.tracks, inner, &self.glyphs, view.show_genre);
         for row in 0..playlist_height {
@@ -639,6 +683,74 @@ impl Tui {
     }
 
     /// Number of key lines the help overlay can show at once.
+    /// Rows of the spectrum analyzer when `shown`: none on a screen too
+    /// small for the player and 4 list rows; at most those 4 rows, which it
+    /// then covers.
+    pub fn spectrum_rows(&self, shown: bool) -> usize {
+        let list_area = (self.rows - 5).max(0) as usize;
+        if !shown || list_area < 4 {
+            0
+        } else {
+            self.spectrum_height.min(list_area)
+        }
+    }
+
+    /// Rows left to the playlist, below the analyzer and its separator.
+    pub fn playlist_rows(&self, spectrum_shown: bool) -> usize {
+        let list_area = (self.rows - 5).max(0) as usize;
+        let spectrum = self.spectrum_rows(spectrum_shown);
+        let separator = usize::from(spectrum > 0 && list_area > spectrum);
+        list_area - spectrum - separator
+    }
+
+    /// Bars of the spectrum analyzer across the screen: one per column, or
+    /// two columns and a gap each, inside a blank cell on each side.
+    pub fn spectrum_bar_count(&self) -> usize {
+        let room = ((self.cols - 4).max(0)) as usize;
+        match self.spectrum_bar_width {
+            1 => room,
+            _ => (room + 1) / 3,
+        }
+    }
+
+    /// One row of the spectrum analyzer, `level` rows above its bottom (0),
+    /// out of `rows`: each bar's cell for that row, colored by its height in
+    /// the analyzer, or the bar's peak mark above it.
+    fn spectrum_row(&self, heights: &[f32], peaks: &[f32], level: usize, rows: usize,
+                    width: usize) -> Vec<Span> {
+        let cells = &self.glyphs.spectrum;
+        let steps = cells.len().max(1);
+        let total = (rows * steps) as f32;
+        let zone = self.roles.spectrum[(level * 3 / rows.max(1)).min(2)];
+        let mut spans = vec![Span::plain(" ")];
+        let mut used = 1;
+        for (i, (&height, &peak)) in heights.iter().zip(peaks).enumerate() {
+            let filled = (height * total).round() as usize;
+            let fill = filled.saturating_sub(level * steps);
+            let peak_at = (peak * total).round() as usize;
+            let cell = if fill >= steps {
+                Span::new(cells[steps - 1].clone(), zone)
+            } else if fill > 0 {
+                Span::new(cells[fill - 1].clone(), zone)
+            } else if peak_at > filled && peak_at > 0 && (peak_at - 1) / steps == level {
+                Span::new(self.glyphs.spectrum_peak.clone(), self.roles.spectrum_peak)
+            } else {
+                Span::plain(" ")
+            };
+            let repeat = if self.spectrum_bar_width == 1 { 1 } else { 2 };
+            for _ in 0..repeat {
+                spans.push(Span::new(cell.text.clone(), cell.attr));
+            }
+            used += repeat;
+            if repeat == 2 && i + 1 < heights.len() {
+                spans.push(Span::plain(" "));
+                used += 1;
+            }
+        }
+        spans.push(Span::plain(" ".repeat(width.saturating_sub(used))));
+        spans
+    }
+
     pub fn help_visible_lines(&self) -> usize {
         // 2 rows for the box borders
         (self.rows - 2).max(0) as usize

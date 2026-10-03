@@ -3,8 +3,6 @@ mod config;
 mod keys;
 mod player;
 mod playlist;
-// Not used by the app yet: the analysis comes before its display
-#[cfg_attr(not(test), allow(dead_code))]
 mod spectrum;
 mod state;
 mod watch;
