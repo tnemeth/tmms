@@ -635,12 +635,11 @@ impl App {
                     for (i, t) in new_tracks.into_iter().enumerate() {
                         self.tracks.insert(insert_pos + i, t);
                     }
-                    // Adjust current_index
-                    if let Some(ci) = self.current_index {
-                        if ci >= insert_pos {
-                            self.current_index = Some(ci + count);
-                        }
-                    }
+                    // The playing and selected tracks after the insertion
+                    // point move down by the inserted count
+                    let shift = |i: usize| if i >= insert_pos { i + count } else { i };
+                    self.current_index = self.current_index.map(shift);
+                    self.selected = self.selected.iter().map(|&i| shift(i)).collect();
                     // Inserted tracks break any sort order
                     self.sort_order = SortOrder::None;
                     self.info(format!(
