@@ -1,0 +1,350 @@
+//! Frequency analysis of a track: decode it (symphonia), then cut it into
+//! short frames whose spectrum (rustfft) is grouped into logarithmic bands,
+//! each given a level from 0 to 255. Done once per track, ahead of playback;
+//! the display then reads the frame at the playback position.
+
+use rustfft::num_complex::Complex;
+use rustfft::{Fft, FftPlanner};
+use std::fs::File;
+use std::path::Path;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Arc;
+use symphonia::core::audio::SampleBuffer;
+use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
+use symphonia::core::errors::Error as SymphoniaError;
+use symphonia::core::formats::FormatOptions;
+use symphonia::core::io::MediaSourceStream;
+use symphonia::core::meta::MetadataOptions;
+use symphonia::core::probe::Hint;
+
+/// Samples per FFT window (~46 ms at 44.1 kHz)
+const WINDOW: usize = 2048;
+/// Frames per second of analysis
+const FRAME_RATE: f64 = 30.0;
+/// Number of frequency bands of a frame
+pub const BANDS: usize = 64;
+/// Frequency range covered by the bands
+const LOW_HZ: f64 = 40.0;
+const HIGH_HZ: f64 = 16_000.0;
+/// Levels below this, in dB relative to a full-scale sine, show as 0
+const FLOOR_DB: f32 = -60.0;
+
+/// The analysis of a track: `BANDS` levels (0 to 255) per frame.
+#[derive(Debug, Clone)]
+pub struct Spectrum {
+    sample_rate: u32,
+    /// Samples between the starts of two frames
+    hop: usize,
+    levels: Vec<u8>,
+}
+
+impl Spectrum {
+    pub fn new(sample_rate: u32) -> Self {
+        let hop = ((f64::from(sample_rate) / FRAME_RATE).round() as usize).max(1);
+        Spectrum { sample_rate, hop, levels: Vec::new() }
+    }
+
+    pub fn frames(&self) -> usize {
+        self.levels.len() / BANDS
+    }
+
+    /// The band levels at `time` seconds into the track: those of the frame
+    /// whose window is centered nearest to it, if analyzed yet.
+    pub fn at(&self, time: f64) -> Option<&[u8]> {
+        if !time.is_finite() || time < 0.0 {
+            return None;
+        }
+        let center = time * f64::from(self.sample_rate) - (WINDOW / 2) as f64;
+        let frame = (center.max(0.0) / self.hop as f64).round() as usize;
+        self.levels.get(frame * BANDS..(frame + 1) * BANDS)
+    }
+
+    fn push_frame(&mut self, levels: &[u8; BANDS]) {
+        self.levels.extend_from_slice(levels);
+    }
+}
+
+/// Turns mono samples into frames of band levels, as they come.
+pub struct Analyzer {
+    fft: Arc<dyn Fft<f32>>,
+    hann: Vec<f32>,
+    /// FFT bin range [start, end) of each band
+    bands: Vec<(usize, usize)>,
+    /// Samples not yet consumed by a full window
+    pending: Vec<f32>,
+    hop: usize,
+    buffer: Vec<Complex<f32>>,
+}
+
+impl Analyzer {
+    pub fn new(spectrum: &Spectrum) -> Self {
+        let fft = FftPlanner::new().plan_fft_forward(WINDOW);
+        let hann = (0..WINDOW)
+            .map(|i| {
+                let x = std::f32::consts::PI * 2.0 * i as f32 / WINDOW as f32;
+                0.5 - 0.5 * x.cos()
+            })
+            .collect();
+        Analyzer {
+            fft,
+            hann,
+            bands: band_bins(spectrum.sample_rate),
+            pending: Vec::new(),
+            hop: spectrum.hop,
+            buffer: vec![Complex::default(); WINDOW],
+        }
+    }
+
+    /// Analyze `samples` (mono, -1.0 to 1.0) following those given before,
+    /// adding each frame completed to `spectrum`.
+    pub fn push(&mut self, samples: &[f32], spectrum: &mut Spectrum) {
+        self.pending.extend_from_slice(samples);
+        let mut start = 0;
+        while start + WINDOW <= self.pending.len() {
+            let window = &self.pending[start..start + WINDOW];
+            for ((slot, &sample), &weight) in self.buffer.iter_mut().zip(window).zip(&self.hann) {
+                *slot = Complex::new(sample * weight, 0.0);
+            }
+            self.fft.process(&mut self.buffer);
+            spectrum.push_frame(&self.levels());
+            start += self.hop;
+        }
+        self.pending.drain(..start.min(self.pending.len()));
+    }
+
+    /// Band levels of the FFT now in `buffer`: the strongest bin of each band,
+    /// in dB relative to a full-scale sine, mapped from `FLOOR_DB`..0 to
+    /// 0..255.
+    fn levels(&self) -> [u8; BANDS] {
+        // A full-scale sine peaks at WINDOW / 4 with a Hann window
+        let full_scale = WINDOW as f32 / 4.0;
+        let mut levels = [0; BANDS];
+        for (level, &(start, end)) in levels.iter_mut().zip(&self.bands) {
+            let peak = self.buffer[start..end].iter().map(|c| c.norm()).fold(0.0, f32::max);
+            let db = 20.0 * (peak / full_scale).max(1e-9).log10();
+            *level = ((db - FLOOR_DB) / -FLOOR_DB * 255.0).clamp(0.0, 255.0) as u8;
+        }
+        levels
+    }
+}
+
+/// FFT bin range [start, end) of each of the `BANDS` logarithmic bands from
+/// `LOW_HZ` to `HIGH_HZ` (or the Nyquist frequency). Every band gets at least
+/// one bin, so that low bands, narrower than a bin, still show something.
+fn band_bins(sample_rate: u32) -> Vec<(usize, usize)> {
+    let bin_hz = f64::from(sample_rate) / WINDOW as f64;
+    let last_bin = WINDOW / 2;
+    let high = HIGH_HZ.min(f64::from(sample_rate) / 2.0);
+    let edge = |i: usize| {
+        let hz = LOW_HZ * (high / LOW_HZ).powf(i as f64 / BANDS as f64);
+        ((hz / bin_hz).round() as usize).clamp(1, last_bin)
+    };
+    (0..BANDS)
+        .map(|i| {
+            let start = edge(i).min(last_bin - 1);
+            (start, edge(i + 1).max(start + 1))
+        })
+        .collect()
+}
+
+/// Decode the audio file at `path` and analyze it, calling `progress` with
+/// the spectrum so far after each decoded packet, until done or `cancel` is
+/// set. Returns the whole spectrum.
+pub fn analyze_file(
+    path: &Path,
+    cancel: &AtomicBool,
+    mut progress: impl FnMut(&Spectrum),
+) -> Result<Spectrum, String> {
+    let file = File::open(path).map_err(|e| e.to_string())?;
+    let stream = MediaSourceStream::new(Box::new(file), Default::default());
+    let mut hint = Hint::new();
+    if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
+        hint.with_extension(ext);
+    }
+    let probed = symphonia::default::get_probe()
+        .format(&hint, stream, &FormatOptions::default(), &MetadataOptions::default())
+        .map_err(|e| e.to_string())?;
+    let mut format = probed.format;
+    let track = format.tracks().iter()
+        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+        .ok_or("no audio track")?;
+    let track_id = track.id;
+    let sample_rate = track.codec_params.sample_rate.ok_or("unknown sample rate")?;
+    let mut decoder = symphonia::default::get_codecs()
+        .make(&track.codec_params, &DecoderOptions::default())
+        .map_err(|e| e.to_string())?;
+
+    let mut spectrum = Spectrum::new(sample_rate);
+    let mut analyzer = Analyzer::new(&spectrum);
+    let mut samples: Option<SampleBuffer<f32>> = None;
+    let mut mono = Vec::new();
+    while !cancel.load(Ordering::Relaxed) {
+        let packet = match format.next_packet() {
+            Ok(packet) => packet,
+            // The end of the stream
+            Err(SymphoniaError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(e) => return Err(e.to_string()),
+        };
+        if packet.track_id() != track_id {
+            continue;
+        }
+        let decoded = match decoder.decode(&packet) {
+            Ok(decoded) => decoded,
+            // A damaged packet is skipped, as players do
+            Err(SymphoniaError::DecodeError(_)) => continue,
+            Err(e) => return Err(e.to_string()),
+        };
+        let buffer = samples.get_or_insert_with(|| {
+            SampleBuffer::new(decoded.capacity() as u64, *decoded.spec())
+        });
+        if buffer.capacity() < decoded.capacity() * decoded.spec().channels.count() {
+            *buffer = SampleBuffer::new(decoded.capacity() as u64, *decoded.spec());
+        }
+        let channels = decoded.spec().channels.count().max(1);
+        buffer.copy_interleaved_ref(decoded);
+        mono.clear();
+        mono.extend(buffer.samples().chunks(channels)
+            .map(|frame| frame.iter().sum::<f32>() / channels as f32));
+        analyzer.push(&mono, &mut spectrum);
+        progress(&spectrum);
+    }
+    Ok(spectrum)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `seconds` of a sine at `hz` and `amplitude`, sampled at `rate`
+    fn sine(hz: f32, amplitude: f32, seconds: f32, rate: u32) -> Vec<f32> {
+        (0..(seconds * rate as f32) as usize)
+            .map(|i| amplitude * (2.0 * std::f32::consts::PI * hz * i as f32 / rate as f32).sin())
+            .collect()
+    }
+
+    /// Index of the band whose bins contain `hz`
+    fn band_of(hz: f64, rate: u32) -> usize {
+        let bin = (hz / (f64::from(rate) / WINDOW as f64)).round() as usize;
+        band_bins(rate).iter().position(|&(s, e)| (s..e).contains(&bin)).unwrap()
+    }
+
+    fn analyze(samples: &[f32], rate: u32) -> Spectrum {
+        let mut spectrum = Spectrum::new(rate);
+        let mut analyzer = Analyzer::new(&spectrum);
+        // In uneven chunks, as decoders hand them
+        for chunk in samples.chunks(1000) {
+            analyzer.push(chunk, &mut spectrum);
+        }
+        spectrum
+    }
+
+    #[test]
+    fn bands_are_ordered_and_not_empty() {
+        for rate in [22_050, 44_100, 48_000] {
+            let bands = band_bins(rate);
+            assert_eq!(bands.len(), BANDS);
+            for (i, &(start, end)) in bands.iter().enumerate() {
+                assert!(start < end, "band {i} empty at {rate} Hz");
+                assert!(end <= WINDOW / 2 + 1);
+                if i > 0 {
+                    assert!(start >= bands[i - 1].0, "band {i} goes back at {rate} Hz");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn about_thirty_frames_per_second() {
+        let spectrum = analyze(&sine(1000.0, 0.5, 2.0, 44_100), 44_100);
+        // The first frame needs a whole window
+        let expected = (2.0 * 44_100.0 - WINDOW as f64) / spectrum.hop as f64 + 1.0;
+        assert_eq!(spectrum.frames(), expected as usize);
+        assert!((58..=60).contains(&spectrum.frames()));
+    }
+
+    #[test]
+    fn a_sine_lights_its_own_band() {
+        let rate = 44_100;
+        for hz in [100.0, 1000.0, 8000.0] {
+            let spectrum = analyze(&sine(hz as f32, 0.8, 1.0, rate), rate);
+            let levels = spectrum.at(0.5).unwrap();
+            // Low bands narrower than a bin share it: the tone's band is at
+            // the top, maybe with neighbors
+            let top = *levels.iter().max().unwrap();
+            assert_eq!(levels[band_of(hz, rate)], top, "{hz} Hz: {levels:?}");
+            // Far from the tone, close to nothing
+            let far = if hz < 1000.0 { BANDS - 1 } else { 0 };
+            assert!(levels[far] < 40, "{hz} Hz: band {far} at {}", levels[far]);
+        }
+    }
+
+    #[test]
+    fn louder_means_higher_and_silence_is_zero() {
+        let rate = 44_100;
+        let band = band_of(1000.0, rate);
+        let quiet = analyze(&sine(1000.0, 0.05, 1.0, rate), rate).at(0.5).unwrap()[band];
+        let loud = analyze(&sine(1000.0, 0.9, 1.0, rate), rate).at(0.5).unwrap()[band];
+        assert!(loud > quiet + 50, "loud {loud}, quiet {quiet}");
+        assert!(loud > 240, "full scale gives {loud}");
+        let silence = analyze(&vec![0.0; rate as usize], rate);
+        assert!(silence.at(0.5).unwrap().iter().all(|&l| l == 0));
+    }
+
+    #[test]
+    fn frames_follow_the_time() {
+        let rate = 44_100;
+        // 1 s of silence, then 1 s of 1 kHz
+        let mut samples = vec![0.0; rate as usize];
+        samples.extend(sine(1000.0, 0.8, 1.0, rate));
+        let spectrum = analyze(&samples, rate);
+        let band = band_of(1000.0, rate);
+        assert_eq!(spectrum.at(0.5).unwrap()[band], 0);
+        assert!(spectrum.at(1.5).unwrap()[band] > 200);
+        assert!(spectrum.at(5.0).is_none(), "beyond the end");
+        assert!(spectrum.at(-1.0).is_none());
+    }
+
+    /// Decode real files of every supported format, made by ffmpeg when it
+    /// is installed (skipped otherwise). The files are only read, never
+    /// played.
+    #[test]
+    fn decodes_the_supported_formats() {
+        if std::process::Command::new("ffmpeg").arg("-version").output().is_err() {
+            eprintln!("ffmpeg not found: skipped");
+            return;
+        }
+        let dir = std::env::temp_dir().join(format!("tmms-spectrum-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let band = band_of(1000.0, 44_100);
+        for (ext, codec) in [("mp3", "libmp3lame"), ("flac", "flac"), ("ogg", "libvorbis"),
+                             ("wav", "pcm_s16le"), ("m4a", "aac")] {
+            let path = dir.join(format!("tone.{ext}"));
+            let made = std::process::Command::new("ffmpeg")
+                .args(["-nostdin", "-loglevel", "error", "-y", "-f", "lavfi",
+                       "-i", "sine=frequency=1000:duration=2:sample_rate=44100",
+                       "-ac", "2", "-c:a", codec])
+                .arg(&path)
+                .status()
+                .is_ok_and(|s| s.success());
+            if !made {
+                eprintln!("{ext}: ffmpeg has no {codec} encoder, skipped");
+                continue;
+            }
+            let spectrum = analyze_file(&path, &AtomicBool::new(false), |_| {})
+                .unwrap_or_else(|e| panic!("{ext}: {e}"));
+            assert!(spectrum.frames() > 40, "{ext}: {} frames", spectrum.frames());
+            let levels = spectrum.at(1.0).unwrap();
+            assert_eq!(levels[band], *levels.iter().max().unwrap(), "{ext}: {levels:?}");
+            // A cancelled analysis stops before the first packet
+            let cancelled = analyze_file(&path, &AtomicBool::new(true), |_| {}).unwrap();
+            assert_eq!(cancelled.frames(), 0, "{ext}: not cancelled");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_missing_file_is_an_error() {
+        let missing = analyze_file(Path::new("/nonexistent.mp3"), &AtomicBool::new(false), |_| {});
+        assert!(missing.is_err());
+    }
+}
