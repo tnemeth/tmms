@@ -6,9 +6,9 @@
 use rustfft::num_complex::Complex;
 use rustfft::{Fft, FftPlanner};
 use std::fs::File;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use symphonia::core::audio::SampleBuffer;
 use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
 use symphonia::core::errors::Error as SymphoniaError;
@@ -61,6 +61,79 @@ impl Spectrum {
 
     fn push_frame(&mut self, levels: &[u8; BANDS]) {
         self.levels.extend_from_slice(levels);
+    }
+
+    /// Add the frames of `other`, the same analysis further on, that this
+    /// one does not have yet.
+    fn catch_up(&mut self, other: &Spectrum) {
+        if let Some(new) = other.levels.get(self.levels.len()..) {
+            self.levels.extend_from_slice(new);
+        }
+    }
+}
+
+/// Where a background analysis is.
+#[derive(Debug, Clone, PartialEq)]
+pub enum AnalysisState {
+    Running,
+    Done,
+    Failed(String),
+}
+
+/// What the analysis thread shares: the frames so far, and its state.
+struct Shared {
+    spectrum: Option<Spectrum>,
+    state: AnalysisState,
+}
+
+/// The analysis of a file in a thread of its own. Its frames can be read
+/// while it goes on; dropping it stops the thread.
+pub struct Analysis {
+    pub path: PathBuf,
+    shared: Arc<Mutex<Shared>>,
+    cancel: Arc<AtomicBool>,
+}
+
+impl Analysis {
+    pub fn start(path: PathBuf) -> Self {
+        let shared = Arc::new(Mutex::new(Shared { spectrum: None, state: AnalysisState::Running }));
+        let cancel = Arc::new(AtomicBool::new(false));
+        let (thread_shared, thread_cancel, thread_path) =
+            (Arc::clone(&shared), Arc::clone(&cancel), path.clone());
+        std::thread::spawn(move || {
+            let result = analyze_file(&thread_path, &thread_cancel, |spectrum| {
+                let mut shared = thread_shared.lock().unwrap_or_else(|e| e.into_inner());
+                match &mut shared.spectrum {
+                    Some(copy) => copy.catch_up(spectrum),
+                    None => shared.spectrum = Some(spectrum.clone()),
+                }
+            });
+            let mut shared = thread_shared.lock().unwrap_or_else(|e| e.into_inner());
+            shared.state = match result {
+                Ok(_) => AnalysisState::Done,
+                Err(e) => AnalysisState::Failed(e),
+            };
+        });
+        Analysis { path, shared, cancel }
+    }
+
+    pub fn state(&self) -> AnalysisState {
+        self.lock().state.clone()
+    }
+
+    /// Call `f` with the frames analyzed so far, if any.
+    pub fn with_spectrum<R>(&self, f: impl FnOnce(Option<&Spectrum>) -> R) -> R {
+        f(self.lock().spectrum.as_ref())
+    }
+
+    fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
+        self.shared.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
+impl Drop for Analysis {
+    fn drop(&mut self) {
+        self.cancel.store(true, Ordering::Relaxed);
     }
 }
 
@@ -340,6 +413,53 @@ mod tests {
             assert_eq!(cancelled.frames(), 0, "{ext}: not cancelled");
         }
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A tone file made by ffmpeg in a directory of its own, if ffmpeg is
+    /// installed. The files are only read, never played.
+    fn tone_file(name: &str, seconds: u32) -> Option<PathBuf> {
+        let dir = std::env::temp_dir().join(format!("tmms-spectrum-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&dir).ok()?;
+        let path = dir.join(format!("{name}.flac"));
+        let source = format!("sine=frequency=1000:duration={seconds}:sample_rate=44100");
+        std::process::Command::new("ffmpeg")
+            .args(["-nostdin", "-loglevel", "error", "-y", "-f", "lavfi", "-i", &source])
+            .arg(&path)
+            .status()
+            .ok()
+            .filter(|s| s.success())
+            .map(|_| path)
+    }
+
+    #[test]
+    fn background_analysis_completes() {
+        let Some(path) = tone_file("background", 3) else {
+            eprintln!("ffmpeg not found: skipped");
+            return;
+        };
+        let analysis = Analysis::start(path.clone());
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(60);
+        while analysis.state() == AnalysisState::Running {
+            assert!(std::time::Instant::now() < deadline, "analysis never ended");
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert_eq!(analysis.state(), AnalysisState::Done);
+        let frames = analysis.with_spectrum(|s| s.map(Spectrum::frames)).unwrap();
+        let alone = analyze_file(&path, &AtomicBool::new(false), |_| {}).unwrap();
+        assert_eq!(frames, alone.frames(), "the shared copy misses frames");
+        let _ = std::fs::remove_dir_all(path.parent().unwrap());
+    }
+
+    #[test]
+    fn background_analysis_failure_is_reported() {
+        let analysis = Analysis::start(PathBuf::from("/nonexistent.flac"));
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while analysis.state() == AnalysisState::Running {
+            assert!(std::time::Instant::now() < deadline);
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(matches!(analysis.state(), AnalysisState::Failed(_)));
+        assert!(analysis.with_spectrum(|s| s.is_none()));
     }
 
     #[test]

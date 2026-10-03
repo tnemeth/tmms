@@ -6,6 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::config::Config;
 use crate::player::{Player, PlayerEvent};
 use crate::playlist::{self, SortKey, Track};
+use crate::spectrum::Analysis;
 use crate::state::{self, RepeatMode};
 use crate::tui::{Tui, View};
 use crate::watch::SourceWatcher;
@@ -45,6 +46,8 @@ pub struct App {
     pub playlist_path: Option<PathBuf>,
     /// Files read from the playlist source, followed for changes
     pub source: Option<SourceState>,
+    /// Frequency analysis of the playing track, for the spectrum analyzer
+    pub analysis: Option<Analysis>,
     pub player: Player,
     pub tui: Tui,
 }
@@ -155,6 +158,7 @@ impl App {
             help_scroll: 0,
             playlist_path: None,
             source: None,
+            analysis: None,
             player,
             tui,
         };
@@ -196,6 +200,8 @@ impl App {
             if let Some(track) = app.tracks.get(idx) {
                 let start = saved.time_position.unwrap_or(0.0).max(0.0);
                 app.player.load_file_paused_at(&track.path.to_string_lossy(), start);
+                let path = track.path.clone();
+                app.analyze(&path);
                 app.time_pos = start;
                 app.paused = true;
             } else {
@@ -234,6 +240,14 @@ impl App {
         self.sort_order = SortOrder::None;
     }
 
+    /// Start analyzing the track at `path`, unless it is already; the
+    /// analysis of another track stops.
+    fn analyze(&mut self, path: &Path) {
+        if self.analysis.as_ref().map(|a| a.path.as_path()) != Some(path) {
+            self.analysis = Some(Analysis::start(path.to_path_buf()));
+        }
+    }
+
     fn play_track(&mut self, index: usize) {
         if index < self.tracks.len() {
             let path = self.tracks[index].path.to_string_lossy().to_string();
@@ -244,6 +258,8 @@ impl App {
             self.current_index = Some(index);
             self.time_pos = 0.0;
             self.paused = false;
+            let track_path = self.tracks[index].path.clone();
+            self.analyze(&track_path);
         }
     }
 
