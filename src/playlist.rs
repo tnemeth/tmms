@@ -1,3 +1,4 @@
+use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
@@ -8,27 +9,24 @@ pub struct Track {
     pub path: PathBuf,
     pub title: String,
     pub artist: String,
+    pub album: String,
     pub genre: String,
+    pub year: Option<u32>,
+    /// Position of the track on its album
+    pub track_number: Option<u32>,
     pub duration_secs: f64,
 }
 
-/// What a file's tags gave us. Empty fields mean "not tagged".
+/// What a file's tags gave us. Empty or None fields mean "not tagged".
+#[derive(Default)]
 struct TrackMeta {
     title: String,
     artist: String,
+    album: String,
     genre: String,
+    year: Option<u32>,
+    track_number: Option<u32>,
     duration_secs: f64,
-}
-
-impl TrackMeta {
-    fn empty() -> Self {
-        TrackMeta {
-            title: String::new(),
-            artist: String::new(),
-            genre: String::new(),
-            duration_secs: 0.0,
-        }
-    }
 }
 
 impl Track {
@@ -47,7 +45,7 @@ impl Track {
 }
 
 fn read_metadata(path: &Path) -> TrackMeta {
-    use lofty::{AudioFile, ItemKey, TaggedFileExt, read_from_path};
+    use lofty::{Accessor, AudioFile, ItemKey, TaggedFileExt, read_from_path};
 
     match read_from_path(path) {
         Ok(tagged_file) => {
@@ -62,11 +60,15 @@ fn read_metadata(path: &Path) -> TrackMeta {
             TrackMeta {
                 title: read(&ItemKey::TrackTitle),
                 artist: read(&ItemKey::TrackArtist),
+                album: read(&ItemKey::AlbumTitle),
                 genre: read(&ItemKey::Genre),
+                // The year tag, or else the year of the recording date
+                year: tag.and_then(|t| t.year()),
+                track_number: tag.and_then(|t| t.track()),
                 duration_secs,
             }
         }
-        Err(_) => TrackMeta::empty(),
+        Err(_) => TrackMeta::default(),
     }
 }
 
@@ -97,7 +99,7 @@ fn split_display(display: &str) -> (String, String) {
 /// win, `#EXTINF` fills the gaps. Without it, an untitled file falls back to
 /// its file name.
 fn build_track(path: PathBuf, meta: TrackMeta, ext_info: Option<(f64, String)>) -> Track {
-    let TrackMeta { mut title, mut artist, genre, mut duration_secs } = meta;
+    let TrackMeta { mut title, mut artist, album, genre, year, track_number, mut duration_secs } = meta;
     match ext_info {
         Some((dur, display)) => {
             let (m3u_title, m3u_artist) = split_display(&display);
@@ -119,7 +121,7 @@ fn build_track(path: PathBuf, meta: TrackMeta, ext_info: Option<(f64, String)>) 
             }
         }
     }
-    Track { path, title, artist, genre, duration_secs }
+    Track { path, title, artist, album, genre, year, track_number, duration_secs }
 }
 
 pub fn load_track(path: PathBuf) -> Track {
@@ -247,22 +249,55 @@ pub fn load_playlist(source: &Path) -> Vec<Track> {
 // now at position `i` was at position `order[i]`. Callers use it to follow
 // tracks known by index (the playing one, the selection).
 
-pub fn sort_by_artist(tracks: &mut Vec<Track>) -> Vec<usize> {
-    let mut order: Vec<usize> = (0..tracks.len()).collect();
-    order.sort_by(|&a, &b| {
-        let (a, b) = (&tracks[a], &tracks[b]);
-        a.artist.to_lowercase().cmp(&b.artist.to_lowercase())
-            .then(a.title.to_lowercase().cmp(&b.title.to_lowercase()))
-    });
-    apply_order(tracks, &order);
-    order
+/// What a playlist can be sorted by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortKey {
+    /// Artist, then album, track number, title
+    Artist,
+    Title,
+    /// Album, then track number, title
+    Album,
+    /// Genre, then artist, album, track number, title
+    Genre,
+    /// Year, then artist, album, track number, title
+    Year,
 }
 
-pub fn sort_by_title(tracks: &mut Vec<Track>) -> Vec<usize> {
+/// Case-insensitive order of two tag values, untagged (empty) last.
+fn cmp_text(a: &str, b: &str) -> Ordering {
+    match (a.is_empty(), b.is_empty()) {
+        (false, false) => a.to_lowercase().cmp(&b.to_lowercase()),
+        (a_empty, b_empty) => a_empty.cmp(&b_empty),
+    }
+}
+
+/// Order of two numeric tag values, untagged (None) last.
+fn cmp_number(a: Option<u32>, b: Option<u32>) -> Ordering {
+    match (a, b) {
+        (Some(a), Some(b)) => a.cmp(&b),
+        _ => a.is_none().cmp(&b.is_none()),
+    }
+}
+
+/// Order of two tracks by `key`, with its tie-breakers.
+fn cmp_tracks(a: &Track, b: &Track, key: SortKey) -> Ordering {
+    let in_album = || cmp_number(a.track_number, b.track_number)
+        .then_with(|| cmp_text(&a.title, &b.title));
+    let by_artist = || cmp_text(&a.artist, &b.artist)
+        .then_with(|| cmp_text(&a.album, &b.album))
+        .then_with(in_album);
+    match key {
+        SortKey::Artist => by_artist(),
+        SortKey::Title => cmp_text(&a.title, &b.title),
+        SortKey::Album => cmp_text(&a.album, &b.album).then_with(in_album),
+        SortKey::Genre => cmp_text(&a.genre, &b.genre).then_with(by_artist),
+        SortKey::Year => cmp_number(a.year, b.year).then_with(by_artist),
+    }
+}
+
+pub fn sort_by(tracks: &mut Vec<Track>, key: SortKey) -> Vec<usize> {
     let mut order: Vec<usize> = (0..tracks.len()).collect();
-    order.sort_by(|&a, &b| {
-        tracks[a].title.to_lowercase().cmp(&tracks[b].title.to_lowercase())
-    });
+    order.sort_by(|&a, &b| cmp_tracks(&tracks[a], &tracks[b], key));
     apply_order(tracks, &order);
     order
 }

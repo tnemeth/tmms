@@ -17,6 +17,6 @@ pub const KEYS: &[(&str, &str)] = &[
     ("S",           "save the playlist as .m3u"),
     ("i",           "insert a file, directory or playlist at the cursor"),
     ("r",           "shuffle the playlist"),
-    ("a, t",        "sort by artist / by title"),
+    ("s",           "sort by artist, title, album, genre or year"),
     ("Space",       "select / unselect the track at the cursor, move down"),
 ];

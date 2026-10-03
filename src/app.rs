@@ -5,7 +5,7 @@ use std::time::{Duration, Instant};
 
 use crate::config::Config;
 use crate::player::{Player, PlayerEvent};
-use crate::playlist::{self, Track};
+use crate::playlist::{self, SortKey, Track};
 use crate::state::{self, RepeatMode};
 use crate::tui::{Tui, View};
 
@@ -21,6 +21,8 @@ pub struct App {
     pub volume: Option<f64>,
     pub repeat: RepeatMode,
     pub sort_order: SortOrder,
+    /// Waiting for the key that picks the sort order, after `s`
+    pub sort_menu: bool,
     pub selected: HashSet<usize>,
     pub config: Config,
     pub search_mode: bool,
@@ -49,13 +51,26 @@ pub struct StatusMessage {
     pub shown_at: Instant,
 }
 
+/// Shown in the status line after `s`, until the next key
+const SORT_MENU: &str = "Sort: a)rtist t)itle A)lbum g)enre y)ear";
+
+/// Name of a sort order in messages and in the bottom border
+fn sort_key_name(key: SortKey) -> &'static str {
+    match key {
+        SortKey::Artist => "artist",
+        SortKey::Title => "title",
+        SortKey::Album => "album",
+        SortKey::Genre => "genre",
+        SortKey::Year => "year",
+    }
+}
+
 /// How the playlist is currently ordered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SortOrder {
     /// As loaded, or no longer sorted after an insertion
     None,
-    Artist,
-    Title,
+    By(SortKey),
     Shuffled,
 }
 
@@ -64,8 +79,7 @@ impl SortOrder {
     pub fn label(self) -> Option<&'static str> {
         match self {
             SortOrder::None => None,
-            SortOrder::Artist => Some("artist"),
-            SortOrder::Title => Some("title"),
+            SortOrder::By(key) => Some(sort_key_name(key)),
             SortOrder::Shuffled => Some("shuffled"),
         }
     }
@@ -101,6 +115,7 @@ impl App {
             volume: None,
             repeat: RepeatMode::Off,
             sort_order: SortOrder::None,
+            sort_menu: false,
             selected: HashSet::new(),
             config,
             search_mode: false,
@@ -488,7 +503,9 @@ impl App {
         // A message shows over the search reminder, which comes back once
         // the message is gone
         let search_hint;
-        let cmd_line = if let Some(status) = &self.status {
+        let cmd_line = if self.sort_menu {
+            SORT_MENU
+        } else if let Some(status) = &self.status {
             status.text.as_str()
         } else if self.search_mode && !self.search_query.is_empty() {
             search_hint = format!("/ {}", self.search_query);
@@ -586,6 +603,11 @@ impl App {
                 continue;
             }
 
+            if self.sort_menu {
+                self.handle_sort_menu_input(ch);
+                continue;
+            }
+
             if self.search_mode {
                 self.handle_search_input(ch);
                 continue;
@@ -648,23 +670,9 @@ impl App {
                 x if x == 'm' as i32 => {
                     self.show_remaining = !self.show_remaining;
                 }
-                // a: sort by artist
-                x if x == 'a' as i32 => {
-                    let order = playlist::sort_by_artist(&mut self.tracks);
-                    self.follow_order(&order);
-                    self.cursor = 0;
-                    self.scroll_offset = 0;
-                    self.sort_order = SortOrder::Artist;
-                    self.info("Sorted by artist");
-                }
-                // t: sort by title
-                x if x == 't' as i32 => {
-                    let order = playlist::sort_by_title(&mut self.tracks);
-                    self.follow_order(&order);
-                    self.cursor = 0;
-                    self.scroll_offset = 0;
-                    self.sort_order = SortOrder::Title;
-                    self.info("Sorted by title");
+                // s: sort menu, the next key picks the order
+                x if x == 's' as i32 => {
+                    self.sort_menu = true;
                 }
                 // g: filter by genre
                 x if x == 'g' as i32 => {
@@ -779,6 +787,31 @@ impl App {
             }
             PlayerEvent::PropertyResponse { .. } => {}
         }
+    }
+
+    /// The key after `s`: sort by the order it names; any other key cancels.
+    fn handle_sort_menu_input(&mut self, ch: i32) {
+        if ch == KEY_RESIZE {
+            crate::tui::reinit_ncurses(&self.config);
+            self.tui.resize();
+            self.clamp_scroll();
+            return;
+        }
+        self.sort_menu = false;
+        let key = match char::from_u32(ch as u32) {
+            Some('a') => SortKey::Artist,
+            Some('t') => SortKey::Title,
+            Some('A') => SortKey::Album,
+            Some('g') => SortKey::Genre,
+            Some('y') => SortKey::Year,
+            _ => return,
+        };
+        let order = playlist::sort_by(&mut self.tracks, key);
+        self.follow_order(&order);
+        self.cursor = 0;
+        self.scroll_offset = 0;
+        self.sort_order = SortOrder::By(key);
+        self.info(format!("Sorted by {}", sort_key_name(key)));
     }
 
     /// Keys while the help overlay is shown: scroll it or close it.

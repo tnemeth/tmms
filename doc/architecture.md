@@ -44,7 +44,7 @@ tmms/
 | `app` | Own all runtime state (`App`), run the event loop, dispatch keystrokes, drive player and TUI |
 | `tui` | Stateless rendering: takes a `View` of the app state and paints the ncurses screen each frame. Each piece of the screen (status, time, volume, position, title, progress bar, list info, track rows, status line) is a widget function returning text or `Span`s (text + attributes) for a given width; `draw` lays them out |
 | `player` | Resolve the socket path, spawn mpv, maintain the Unix socket connection, send IPC commands, relay events and failures via channel |
-| `playlist` | `Track` struct, load m3u / scan directory / load single file, parallel tag reading, save m3u, sort, shuffle |
+| `playlist` | `Track` struct, load m3u / scan directory / load single file, parallel tag reading (title, artist, album, genre, year, track number), save m3u, sort (`sort_by` a `SortKey`, untagged values last), shuffle |
 | `config` | `Config` + `ColorsConfig` (one `Style` per color role: colors, background, attributes) + `GlyphsConfig` structs; themes (`load_theme`: the user's `themes/<name>.toml`, else a built-in one), applied before `config.toml`; TOML parsing key by key (`Config::apply`: an invalid or unknown setting is reported and skipped, the others still apply), color name → ncurses constant |
 | `keys` | `KEYS` table of `(key, description)` pairs, printed by `--help` and drawn by the help overlay |
 | `state` | `State` struct, JSON serialize/deserialize to `~/.config/tmms/state.json` |
@@ -118,10 +118,18 @@ classDiagram
     class SortOrder {
         <<enumeration>>
         None
-        Artist
-        Title
+        By(SortKey)
         Shuffled
         +label() Option~str~
+    }
+
+    class SortKey {
+        <<enumeration>>
+        Artist
+        Title
+        Album
+        Genre
+        Year
     }
 
     class CommandAction {
@@ -221,7 +229,10 @@ classDiagram
         +PathBuf path
         +String title
         +String artist
+        +String album
         +String genre
+        +Option~u32~ year
+        +Option~u32~ track_number
         +f64 duration_secs
         +display_name() String
         +duration_str() String
@@ -289,6 +300,7 @@ classDiagram
     TrackMeta --> Track : tags feed build_track
     App --> CommandAction : uses
     App --> SortOrder : uses
+    SortOrder --> SortKey : wraps
     App --> StatusMessage : shows
     Player --> PlayerEvent : sends via channel
     App --> PlayerEvent : receives via channel
@@ -472,8 +484,8 @@ Every symbol comes from the theme's glyphs, every color from its color roles.
 | `S` | normal | Prompt: save playlist as .m3u |
 | `i` | normal | Prompt: insert file / dir / playlist at cursor |
 | `r` | normal | Shuffle playlist (Fisher-Yates) |
-| `a` | normal | Sort by artist then title |
-| `t` | normal | Sort by title |
+| `s` | normal | Open the sort menu in the status line |
+| `a` `t` `A` `g` `y` | sort menu | Sort by artist (then album, track number, title), title, album (then track number, title), genre or year (then as by artist); any other key closes the menu |
 | `Space` | normal | Toggle the cursor track's selection, then move the cursor down |
 
 ---
@@ -513,8 +525,9 @@ re-filtering on its own. Cursor positions stay playlist indices, never
 positions in the filtered view; `reset_to_first_visible()` moves the cursor
 back onto a visible track after a filter change.
 
-The right end of the bottom border shows the sort order (`artist`, `title` or
-`shuffled`; nothing for the loaded order, or after an insertion) and the active
+The right end of the bottom border shows the sort order (`artist`, `title`,
+`album`, `genre`, `year` or `shuffled`; nothing for the loaded order, or after
+an insertion) and the active
 genre, if any: `┤ artist · rock ├`. When the visible list is longer than the
 screen, a `┃` thumb on the right border shows where the view is.
 
