@@ -1,29 +1,22 @@
-use serde::Deserialize;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::PathBuf;
+use toml::{Table, Value};
+use unicode_width::UnicodeWidthStr;
 
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Clone)]
 pub struct ColorsConfig {
-    #[serde(default = "default_border")]
     pub border: String,
-    #[serde(default = "default_status")]
     pub status: String,
-    #[serde(default = "default_now_playing")]
     pub now_playing: String,
-    #[serde(default = "default_times")]
     pub times: String,
-    #[serde(default = "default_filenames")]
     pub filenames: String,
-    #[serde(default = "default_selected")]
     pub selected: String,
     /// Error messages in the status line
-    #[serde(default = "default_error")]
     pub error: String,
     /// Played part of the progress bar; defaults to `times`
-    #[serde(default)]
     pub progress: Option<String>,
     /// Remaining part of the progress bar (dimmed); defaults to `border`
-    #[serde(default)]
     pub progress_bg: Option<String>,
 }
 
@@ -51,20 +44,16 @@ impl Default for ColorsConfig {
     }
 }
 
-#[derive(Debug, Deserialize, Clone)]
+#[derive(Debug, Clone)]
 pub struct Config {
-    #[serde(default)]
     pub colors: ColorsConfig,
-    #[serde(default = "default_border_style")]
+    /// "double", "single" or "rounded"
     pub border_style: String,
-    /// Cell of the progress bar; must be one character, one column wide
-    #[serde(default = "default_progress_char")]
+    /// Cell of the progress bar; one character, one column wide
     pub progress_char: String,
     /// Seconds before a non-error message leaves the status line (0: never)
-    #[serde(default = "default_message_timeout")]
     pub message_timeout: u64,
     /// Mark the playback position with a full-height playhead
-    #[serde(default = "default_progress_playhead")]
     pub progress_playhead: bool,
 }
 
@@ -82,6 +71,85 @@ impl Default for Config {
             progress_playhead: default_progress_playhead(),
             message_timeout: default_message_timeout(),
         }
+    }
+}
+
+impl Config {
+    /// Apply the settings of a parsed config file over the current ones. An
+    /// invalid setting keeps its current value and is described in `errors`.
+    pub fn apply(&mut self, table: &Table, errors: &mut Vec<String>) {
+        for (key, value) in table {
+            match key.as_str() {
+                "border_style" => match value.as_str() {
+                    Some(style @ ("double" | "single" | "rounded")) => {
+                        self.border_style = style.to_string();
+                    }
+                    _ => errors.push(format!(
+                        "{key}: expected \"double\", \"single\" or \"rounded\"")),
+                },
+                "progress_char" => match value.as_str() {
+                    Some(c) if c.chars().count() == 1 && c.width() == 1 => {
+                        self.progress_char = c.to_string();
+                    }
+                    _ => errors.push(format!("{key}: expected one character, one column wide")),
+                },
+                "message_timeout" => match value.as_integer() {
+                    Some(n) if n >= 0 => self.message_timeout = n as u64,
+                    _ => errors.push(format!("{key}: expected a number of seconds")),
+                },
+                "progress_playhead" => match value.as_bool() {
+                    Some(b) => self.progress_playhead = b,
+                    None => errors.push(format!("{key}: expected true or false")),
+                },
+                "colors" => match value.as_table() {
+                    Some(colors) => self.colors.apply(colors, errors),
+                    None => errors.push(format!("{key}: expected a [colors] table")),
+                },
+                _ => errors.push(format!("unknown setting '{key}'")),
+            }
+        }
+    }
+}
+
+impl ColorsConfig {
+    /// Apply a `[colors]` table, like `Config::apply`.
+    fn apply(&mut self, table: &Table, errors: &mut Vec<String>) {
+        for (key, value) in table {
+            let slot: &mut String = match key.as_str() {
+                "border" => &mut self.border,
+                "status" => &mut self.status,
+                "now_playing" => &mut self.now_playing,
+                "times" => &mut self.times,
+                "filenames" => &mut self.filenames,
+                "selected" => &mut self.selected,
+                "error" => &mut self.error,
+                "progress" => self.progress.get_or_insert_with(String::new),
+                "progress_bg" => self.progress_bg.get_or_insert_with(String::new),
+                _ => {
+                    errors.push(format!("unknown setting 'colors.{key}'"));
+                    continue;
+                }
+            };
+            match color_name(value) {
+                Ok(name) => *slot = name,
+                Err(e) => errors.push(format!("colors.{key}: {e}")),
+            }
+        }
+        // A rejected optional color must not leave an empty name behind
+        for opt in [&mut self.progress, &mut self.progress_bg] {
+            if opt.as_deref() == Some("") {
+                *opt = None;
+            }
+        }
+    }
+}
+
+/// A valid color name from a config value.
+fn color_name(value: &Value) -> Result<String, String> {
+    let name = value.as_str().ok_or("expected a color name")?;
+    match parse_color(name) {
+        Some(_) => Ok(name.to_string()),
+        None => Err(format!("unknown color '{name}'")),
     }
 }
 
@@ -110,20 +178,47 @@ fn dirs_home() -> PathBuf {
     }
 }
 
-pub fn load_config() -> Config {
-    let path = config_path();
-    if path.exists() {
-        if let Ok(content) = fs::read_to_string(&path) {
-            if let Ok(cfg) = toml::from_str::<Config>(&content) {
-                return cfg;
-            }
-        }
+/// The configuration, from the defaults and `config.toml` if any, with the
+/// problems found in the file, if any, as one line per file (its other
+/// settings still apply).
+pub fn load_config() -> (Config, Vec<String>) {
+    let mut config = Config::default();
+    let mut errors = Vec::new();
+    match fs::read_to_string(config_path()) {
+        Ok(content) => match content.parse::<Table>() {
+            Ok(table) => config.apply(&table, &mut errors),
+            Err(e) => errors.push(toml_error(&content, &e)),
+        },
+        Err(e) if e.kind() == ErrorKind::NotFound => {}
+        Err(e) => errors.push(e.to_string()),
     }
-    Config::default()
+    let report = if errors.is_empty() {
+        Vec::new()
+    } else {
+        vec![format!("config.toml: {}", errors.join("; "))]
+    };
+    (config, report)
 }
 
+/// One-line description of a TOML syntax error: "line N: message"
+fn toml_error(content: &str, e: &toml::de::Error) -> String {
+    match e.span() {
+        Some(span) => {
+            let line = content[..span.start.min(content.len())].lines().count().max(1);
+            format!("line {line}: {}", e.message())
+        }
+        None => e.message().to_string(),
+    }
+}
+
+/// ncurses color number of a color name, or the default white for an unknown
+/// one (names are checked when the config is loaded).
 pub fn color_to_ncurses(name: &str) -> i16 {
-    match name.to_lowercase().as_str() {
+    parse_color(name).unwrap_or(ncurses::COLOR_WHITE)
+}
+
+pub fn parse_color(name: &str) -> Option<i16> {
+    Some(match name.to_lowercase().as_str() {
         // Dark (standard) colors — 0-7
         "black"          => ncurses::COLOR_BLACK,
         "red"            => ncurses::COLOR_RED,
@@ -142,6 +237,6 @@ pub fn color_to_ncurses(name: &str) -> i16 {
         "light_magenta"  | "bright_magenta"      => 13,
         "light_cyan"     | "bright_cyan"         => 14,
         "light_white"    | "bright_white"        => 15,
-        _                => ncurses::COLOR_WHITE,
-    }
+        _                => return None,
+    })
 }

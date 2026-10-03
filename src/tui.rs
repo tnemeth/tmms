@@ -1,5 +1,5 @@
 use ncurses::*;
-use crate::config::{Config, color_to_ncurses, default_progress_char};
+use crate::config::{Config, color_to_ncurses};
 use crate::keys::KEYS;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::playlist::Track;
@@ -77,14 +77,6 @@ pub struct Glyphs {
 
 impl Glyphs {
     pub fn from_config(config: &Config) -> Self {
-        // Anything but a single one-column character would break the layout
-        let progress = if config.progress_char.chars().count() == 1
-            && config.progress_char.width() == 1
-        {
-            config.progress_char.clone()
-        } else {
-            default_progress_char()
-        };
         Glyphs {
             border: BorderChars::from_style(&config.border_style),
             play: "▶".into(),
@@ -98,7 +90,7 @@ impl Glyphs {
             playing: "> ".into(),
             selected: "+".into(),
             scroll_thumb: "┃".into(),
-            progress,
+            progress: config.progress_char.clone(),
         }
     }
 }

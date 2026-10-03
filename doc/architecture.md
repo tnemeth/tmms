@@ -43,7 +43,7 @@ tmms/
 | `tui` | Stateless rendering: takes a `View` of the app state and paints the ncurses screen each frame. Each piece of the screen (status, time, volume, position, title, progress bar, list info, track rows, status line) is a widget function returning text or `Span`s (text + attributes) for a given width; `draw` lays them out |
 | `player` | Resolve the socket path, spawn mpv, maintain the Unix socket connection, send IPC commands, relay events and failures via channel |
 | `playlist` | `Track` struct, load m3u / scan directory / load single file, parallel tag reading, save m3u, sort, shuffle |
-| `config` | `Config` + `ColorsConfig` structs, TOML parsing, color name → ncurses constant |
+| `config` | `Config` + `ColorsConfig` structs, TOML parsing key by key (`Config::apply`: an invalid or unknown setting is reported and skipped, the others still apply), color name → ncurses constant |
 | `keys` | `KEYS` table of `(key, description)` pairs, printed by `--help` and drawn by the help overlay |
 | `state` | `State` struct, JSON serialize/deserialize to `~/.config/tmms/state.json` |
 
@@ -564,7 +564,9 @@ check before issuing a command.
 Confirmations and warnings (`Loaded …`, `Path not found: …`) leave on their own
 after `message_timeout` seconds (`config.toml`, 4 by default, 0 to keep them);
 errors (`Error: …`, `mpv: …`, `mpv disconnected`) are drawn in the `error`
-color and stay until the next key press. A message shows over the search
+color and stay until the next key press; a confirmation does not replace a
+pending error. Problems found in `config.toml` are shown as such an error at
+startup: `Error: config.toml: colors.border: unknown color 'pink'; …`. A message shows over the search
 reminder `/ query (ESC to clear)`, which comes back once the message is gone.
 
 ---

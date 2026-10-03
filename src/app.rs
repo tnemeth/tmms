@@ -82,7 +82,8 @@ pub enum CommandAction {
 }
 
 impl App {
-    pub fn new(config: Config, initial_path: Option<PathBuf>) -> Self {
+    /// `config_errors`: problems found in the config file, shown at startup.
+    pub fn new(config: Config, initial_path: Option<PathBuf>, config_errors: Vec<String>) -> Self {
         let mut player = Player::new();
         player.spawn();
 
@@ -154,6 +155,10 @@ impl App {
             }
         }
 
+        if !config_errors.is_empty() {
+            app.error(format!("Error: {}", config_errors.join("; ")));
+        }
+
         app
     }
 
@@ -210,8 +215,12 @@ impl App {
             })
     }
 
-    /// Show a confirmation or a warning, fading after `message_timeout`.
+    /// Show a confirmation or a warning, fading after `message_timeout`. A
+    /// pending error is not replaced: it waits for a key press.
     fn info(&mut self, text: impl Into<String>) {
+        if self.status.as_ref().is_some_and(|s| s.error) {
+            return;
+        }
         self.status = Some(StatusMessage { text: text.into(), error: false, shown_at: Instant::now() });
     }
 

@@ -99,10 +99,10 @@ fn main() {
         libc::signal(libc::SIGTERM, handle_signal as *const () as libc::sighandler_t);
     }
 
-    let config = config::load_config();
+    let (config, config_errors) = config::load_config();
     crate::tui::init_ncurses(&config);
 
-    let mut application = app::App::new(config.clone(), initial_path);
+    let mut application = app::App::new(config.clone(), initial_path, config_errors);
     application.run();
 
     crate::tui::cleanup_ncurses();
