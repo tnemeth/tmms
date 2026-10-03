@@ -4,6 +4,7 @@ use crate::keys::KEYS;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::playlist::Track;
 use crate::state::RepeatMode;
+use std::collections::HashSet;
 
 // Color pair IDs
 pub const CP_BORDER: i16 = 1;
@@ -100,6 +101,32 @@ pub fn cleanup_ncurses() {
     endwin();
 }
 
+/// Everything a frame shows, taken from the app state for one `Tui::draw`.
+#[derive(Clone, Copy)]
+pub struct View<'a> {
+    pub tracks: &'a [Track],
+    pub current_index: Option<usize>,
+    pub cursor: usize,
+    pub scroll_offset: usize,
+    pub time_pos: f64,
+    pub duration: f64,
+    pub paused: bool,
+    pub show_remaining: bool,
+    pub volume: Option<f64>,
+    pub repeat: RepeatMode,
+    pub selected: &'a HashSet<usize>,
+    /// Status line text when not typing: message, search reminder or hint
+    pub command_line: &'a str,
+    pub command_is_error: bool,
+    /// Indices of the visible tracks, in playlist order
+    pub filtered: &'a [usize],
+    pub genre_filter: &'a str,
+    pub sort_label: Option<&'a str>,
+    pub command_mode: bool,
+    pub command_prompt: &'a str,
+    pub command_buffer: &'a str,
+}
+
 pub struct Tui {
     pub rows: i32,
     pub cols: i32,
@@ -176,29 +203,13 @@ impl Tui {
         addstr(&format!(" {}", b.title_right));
     }
 
-    #[allow(clippy::too_many_arguments)]
-    pub fn draw(
-        &self,
-        tracks: &[Track],
-        current_index: Option<usize>,
-        cursor: usize,
-        scroll_offset: usize,
-        time_pos: f64,
-        duration: f64,
-        paused: bool,
-        show_remaining: bool,
-        volume: Option<f64>,
-        repeat: RepeatMode,
-        selected: &std::collections::HashSet<usize>,
-        command_line: &str,
-        command_is_error: bool,
-        filtered: &[usize],
-        genre_filter: &str,
-        sort_label: Option<&str>,
-        command_mode: bool,
-        command_prompt: &str,
-        command_buffer: &str,
-    ) {
+    pub fn draw(&self, view: &View) {
+        let View {
+            tracks, current_index, cursor, scroll_offset, time_pos, duration,
+            paused, show_remaining, volume, repeat, selected, command_line,
+            command_is_error, filtered, genre_filter, sort_label, command_mode,
+            command_prompt, command_buffer,
+        } = *view;
         erase();
 
         let cols = self.cols;

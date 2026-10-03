@@ -7,7 +7,7 @@ use crate::config::Config;
 use crate::player::{Player, PlayerEvent};
 use crate::playlist::{self, Track};
 use crate::state::{self, RepeatMode};
-use crate::tui::Tui;
+use crate::tui::{Tui, View};
 
 pub struct App {
     pub tracks: Vec<Track>,
@@ -488,27 +488,28 @@ impl App {
             "> h/? help"
         };
         let cmd_is_error = self.status.as_ref().is_some_and(|s| s.error);
-        self.tui.draw(
-            &self.tracks,
-            self.current_index,
-            self.cursor,
-            self.scroll_offset,
-            self.time_pos,
-            self.duration,
-            self.paused,
-            self.show_remaining,
-            self.volume,
-            self.repeat,
-            &self.selected,
-            cmd_line,
-            cmd_is_error,
-            &self.filtered_indices(),
-            &self.genre_filter,
-            self.sort_order.label(),
-            self.command_mode,
-            &self.command_prompt,
-            &self.command_buffer,
-        );
+        let filtered = self.filtered_indices();
+        self.tui.draw(&View {
+            tracks: &self.tracks,
+            current_index: self.current_index,
+            cursor: self.cursor,
+            scroll_offset: self.scroll_offset,
+            time_pos: self.time_pos,
+            duration: self.duration,
+            paused: self.paused,
+            show_remaining: self.show_remaining,
+            volume: self.volume,
+            repeat: self.repeat,
+            selected: &self.selected,
+            command_line: cmd_line,
+            command_is_error: cmd_is_error,
+            filtered: &filtered,
+            genre_filter: &self.genre_filter,
+            sort_label: self.sort_order.label(),
+            command_mode: self.command_mode,
+            command_prompt: &self.command_prompt,
+            command_buffer: &self.command_buffer,
+        });
         if self.help_open {
             self.tui.draw_help(self.help_scroll);
         }

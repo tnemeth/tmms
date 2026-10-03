@@ -176,11 +176,20 @@ classDiagram
         +bool playhead
         +new(Config) Tui
         +resize()
-        +draw(tracks, current_index, cursor, ...)
+        +draw(View)
         +draw_help(scroll)
         +help_max_scroll() usize
         +help_visible_lines() usize
         -draw_hline(y, left, fill, right, ...)
+    }
+
+    class View {
+        +tracks, current_index, cursor, scroll_offset
+        +time_pos, duration, paused, show_remaining
+        +volume, repeat, selected, filtered
+        +genre_filter, sort_label
+        +command_line, command_is_error
+        +command_mode, command_prompt, command_buffer
     }
 
     class Track {
@@ -238,6 +247,8 @@ classDiagram
 
     App *-- Player : owns
     App *-- Tui : owns
+    App --> View : builds for each frame
+    Tui --> View : draws
     App *-- Config : owns
     App o-- Track : Vec
     TrackMeta --> Track : tags feed build_track
