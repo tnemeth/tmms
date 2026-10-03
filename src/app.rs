@@ -18,6 +18,7 @@ pub struct App {
     pub duration: f64,
     pub paused: bool,
     pub show_remaining: bool,
+    pub show_genre: bool,
     pub volume: Option<f64>,
     pub repeat: RepeatMode,
     pub sort_order: SortOrder,
@@ -112,6 +113,7 @@ impl App {
             duration: 0.0,
             paused: false,
             show_remaining: false,
+            show_genre: false,
             volume: None,
             repeat: RepeatMode::Off,
             sort_order: SortOrder::None,
@@ -543,6 +545,7 @@ impl App {
             duration: self.duration,
             paused: self.paused,
             show_remaining: self.show_remaining,
+            show_genre: self.show_genre,
             volume: self.volume,
             repeat: self.repeat,
             selected: &self.selected,
@@ -687,6 +690,10 @@ impl App {
                 }
                 // j: jump to the playing track
                 x if x == 'j' as i32 => self.jump_to_playing(),
+                // G: show / hide the genre column
+                x if x == 'G' as i32 => {
+                    self.show_genre = !self.show_genre;
+                }
                 // m: toggle elapsed / remaining time
                 x if x == 'm' as i32 => {
                     self.show_remaining = !self.show_remaining;

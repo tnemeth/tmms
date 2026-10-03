@@ -14,6 +14,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("l",           "cycle repeat: off / track / playlist"),
     ("/",           "search titles (ESC restores the full list)"),
     ("g",           "filter by genre (empty input lifts the filter)"),
+    ("G",           "show / hide the genre column"),
     ("L",           "load a playlist, a directory or a single file"),
     ("S",           "save the playlist as .m3u"),
     ("i",           "insert a file, directory or playlist at the cursor"),

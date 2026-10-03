@@ -64,6 +64,7 @@ classDiagram
         +f64 duration
         +bool paused
         +bool show_remaining
+        +bool show_genre
         +Option~f64~ volume
         +RepeatMode repeat
         +HashSet~usize~ selected
@@ -219,7 +220,7 @@ classDiagram
 
     class View {
         +tracks, current_index, cursor, scroll_offset
-        +time_pos, duration, paused, show_remaining
+        +time_pos, duration, paused, show_remaining, show_genre
         +volume, repeat, selected, filtered
         +genre_filter, sort_label
         +command_line, command_is_error
@@ -478,6 +479,7 @@ Every symbol comes from the theme's glyphs, every color from its color roles.
 | `←` / `→` | normal | Rewind / fast-forward 5 s |
 | `j` | normal / search | Move the cursor to the playing track, centered in the list; a message if nothing plays or the track is filtered out |
 | `m` | normal | Toggle elapsed / remaining time in the top border |
+| `G` | normal | Show / hide the genre column of the playlist (up to a quarter of the room, no wider than the longest genre) |
 | `+` / `-` | normal | Volume up / down by 2 %, shown in the top border |
 | `l` | normal | Cycle repeat mode: off → track (`⟳1`) → playlist (`⟳`) |
 | `/` | normal | Enter search (filter playlist in place) |

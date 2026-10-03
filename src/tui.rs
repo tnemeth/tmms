@@ -232,6 +232,8 @@ pub struct View<'a> {
     pub duration: f64,
     pub paused: bool,
     pub show_remaining: bool,
+    /// Genre column in the playlist
+    pub show_genre: bool,
     pub volume: Option<f64>,
     pub repeat: RepeatMode,
     pub selected: &'a HashSet<usize>,
@@ -348,7 +350,7 @@ impl Tui {
         let playlist_bottom = self.rows - 1; // exclusive
         let playlist_height = (playlist_bottom - playlist_top).max(0) as usize;
         let thumb = scrollbar_thumb(view.filtered.len(), playlist_height, view.scroll_offset);
-        let columns = ListColumns::new(view.tracks, inner, &self.glyphs);
+        let columns = ListColumns::new(view.tracks, inner, &self.glyphs, view.show_genre);
         for row in 0..playlist_height {
             let spans = match view.filtered.get(row + view.scroll_offset) {
                 Some(&idx) => track_row(view, idx, &columns, &self.glyphs, &self.roles),
@@ -676,20 +678,33 @@ fn put(spans: &[Span]) {
 struct ListColumns {
     artist: usize,
     title: usize,
+    /// 0 when the genre column is hidden
+    genre: usize,
 }
 
 impl ListColumns {
-    /// For rows `inner` cells wide. Artist column: up to a third of the
-    /// room, no wider than the longest artist; none at all when no track has
-    /// one. "  " separates it from the title.
-    fn new(tracks: &[Track], inner: usize, glyphs: &Glyphs) -> Self {
+    /// For rows `inner` cells wide. Genre column, if shown: up to a quarter
+    /// of the room, no wider than the longest genre. Artist column: up to a
+    /// third of the rest, no wider than the longest artist. A column is left
+    /// out when no track has a value for it; "  " separates the columns.
+    fn new(tracks: &[Track], inner: usize, glyphs: &Glyphs, show_genre: bool) -> Self {
         // playing + selected markers, "  ", "MM:SS", " "
         let meta = glyphs.playing.width() + glyphs.selected.width() + 2 + 5 + 1;
-        let names = inner.saturating_sub(meta);
-        let longest_artist = tracks.iter().map(|t| t.artist.width()).max().unwrap_or(0);
-        let artist = longest_artist.min(names.saturating_sub(2) / 3);
+        let mut names = inner.saturating_sub(meta);
+        let longest = |field: fn(&Track) -> &str| {
+            tracks.iter().map(|t| field(t).width()).max().unwrap_or(0)
+        };
+        let genre = if show_genre {
+            longest(|t| &t.genre).min(names.saturating_sub(2) / 4)
+        } else {
+            0
+        };
+        if genre > 0 {
+            names -= genre + 2;
+        }
+        let artist = longest(|t| &t.artist).min(names.saturating_sub(2) / 3);
         let title = if artist > 0 { names - artist - 2 } else { names };
-        ListColumns { artist, title }
+        ListColumns { artist, title, genre }
     }
 }
 
@@ -719,12 +734,16 @@ fn track_row(view: &View, idx: usize, columns: &ListColumns, glyphs: &Glyphs,
     let playing_marker = marker(&glyphs.playing, is_playing);
     let selected_marker = marker(&glyphs.selected, is_selected);
     let track = &view.tracks[idx];
-    let names = if columns.artist > 0 {
+    let mut names = if columns.artist > 0 {
         format!("{}  {}", fit_str(&track.artist, columns.artist),
                 fit_str(&track.title, columns.title))
     } else {
         fit_str(&track.title, columns.title)
     };
+    if columns.genre > 0 {
+        names.push_str("  ");
+        names.push_str(&fit_str(&track.genre, columns.genre));
+    }
     vec![
         Span::new(format!("{}{}{}  ", playing_marker, selected_marker, names), name_attr),
         Span::new(format!("{} ", track.duration_str()), time_attr),
