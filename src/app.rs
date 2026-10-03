@@ -560,8 +560,11 @@ impl App {
             let Some(key) = get_wch() else {
                 continue;
             };
-            // Any key press acknowledges an error
-            if self.status.as_ref().is_some_and(|s| s.error) {
+            // Any key press acknowledges an error; a terminal resize, also
+            // reported as a key, does not
+            if self.status.as_ref().is_some_and(|s| s.error)
+                && !matches!(key, WchResult::KeyCode(KEY_RESIZE))
+            {
                 self.status = None;
             }
 
