@@ -61,9 +61,91 @@ impl Default for ColorsConfig {
     }
 }
 
+/// Every symbol drawn on screen but the borders (see `border_style`) and the
+/// playhead shapes.
+#[derive(Debug, Clone)]
+pub struct GlyphsConfig {
+    /// Playback state
+    pub play: String,
+    pub pause: String,
+    pub stop: String,
+    /// Repeat mode, after the state; nothing when off
+    pub repeat_track: String,
+    pub repeat_list: String,
+    /// Before the volume
+    pub volume: String,
+    /// Before the playlist information in the separator
+    pub list: String,
+    /// Between pieces of information sharing a border title
+    pub separator: String,
+    /// Playlist row markers: playing track, selected track
+    pub playing: String,
+    pub selected: String,
+    /// Right border next to the visible part of a long list; one column wide
+    pub scroll_thumb: String,
+}
+
+impl Default for GlyphsConfig {
+    fn default() -> Self {
+        GlyphsConfig {
+            play: "▶".into(),
+            pause: "Ⅱ".into(),
+            stop: "■".into(),
+            repeat_track: "⟳1".into(),
+            repeat_list: "⟳".into(),
+            volume: "🔊".into(),
+            list: "≣".into(),
+            separator: " · ".into(),
+            playing: "> ".into(),
+            selected: "+".into(),
+            scroll_thumb: "┃".into(),
+        }
+    }
+}
+
+impl GlyphsConfig {
+    /// Apply a `[glyphs]` table, like `Config::apply`.
+    fn apply(&mut self, table: &Table, errors: &mut Vec<String>) {
+        for (key, value) in table {
+            let slot = match key.as_str() {
+                "play" => &mut self.play,
+                "pause" => &mut self.pause,
+                "stop" => &mut self.stop,
+                "repeat_track" => &mut self.repeat_track,
+                "repeat_list" => &mut self.repeat_list,
+                "volume" => &mut self.volume,
+                "list" => &mut self.list,
+                "separator" => &mut self.separator,
+                "playing" => &mut self.playing,
+                "selected" => &mut self.selected,
+                "scroll_thumb" => &mut self.scroll_thumb,
+                _ => {
+                    errors.push(format!("unknown setting 'glyphs.{key}'"));
+                    continue;
+                }
+            };
+            match value.as_str() {
+                Some(g) if key == "scroll_thumb" && !(g.chars().count() == 1 && g.width() == 1) => {
+                    errors.push(format!("glyphs.{key}: expected one character, one column wide"));
+                }
+                Some(g) => *slot = g.to_string(),
+                None => errors.push(format!("glyphs.{key}: expected a string")),
+            }
+        }
+    }
+}
+
+/// Where settings come from: a theme only holds the appearance.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum Source {
+    Config,
+    Theme,
+}
+
 #[derive(Debug, Clone)]
 pub struct Config {
     pub colors: ColorsConfig,
+    pub glyphs: GlyphsConfig,
     /// "double", "single" or "rounded"
     pub border_style: String,
     /// Cell of the progress bar; one character, one column wide
@@ -83,6 +165,7 @@ impl Default for Config {
     fn default() -> Self {
         Config {
             colors: ColorsConfig::default(),
+            glyphs: GlyphsConfig::default(),
             border_style: default_border_style(),
             progress_char: default_progress_char(),
             progress_playhead: default_progress_playhead(),
@@ -92,11 +175,16 @@ impl Default for Config {
 }
 
 impl Config {
-    /// Apply the settings of a parsed config file over the current ones. An
-    /// invalid setting keeps its current value and is described in `errors`.
-    pub fn apply(&mut self, table: &Table, errors: &mut Vec<String>) {
+    /// Apply the settings of a parsed config or theme file over the current
+    /// ones. An invalid setting keeps its current value and is described in
+    /// `errors`. The `theme` setting itself is handled by `load_config`.
+    pub fn apply(&mut self, table: &Table, source: Source, errors: &mut Vec<String>) {
         for (key, value) in table {
             match key.as_str() {
+                "theme" | "message_timeout" if source == Source::Theme => {
+                    errors.push(format!("'{key}' is not a theme setting"));
+                }
+                "theme" => {}
                 "border_style" => match value.as_str() {
                     Some(style @ ("double" | "single" | "rounded")) => {
                         self.border_style = style.to_string();
@@ -121,6 +209,10 @@ impl Config {
                 "colors" => match value.as_table() {
                     Some(colors) => self.colors.apply(colors, errors),
                     None => errors.push(format!("{key}: expected a [colors] table")),
+                },
+                "glyphs" => match value.as_table() {
+                    Some(glyphs) => self.glyphs.apply(glyphs, errors),
+                    None => errors.push(format!("{key}: expected a [glyphs] table")),
                 },
                 _ => errors.push(format!("unknown setting '{key}'")),
             }
@@ -230,26 +322,76 @@ fn dirs_home() -> PathBuf {
     }
 }
 
-/// The configuration, from the defaults and `config.toml` if any, with the
-/// problems found in the file, if any, as one line per file (its other
-/// settings still apply).
+/// Themes shipped in the binary, found after the user's own themes.
+const BUILTIN_THEMES: &[(&str, &str)] = &[];
+
+/// The configuration: the defaults, then the theme named by `theme` in
+/// `config.toml` if any, then `config.toml` itself. Also returns the problems
+/// found, as one line per file (the other settings of a file still apply).
 pub fn load_config() -> (Config, Vec<String>) {
     let mut config = Config::default();
+    let mut report = Vec::new();
     let mut errors = Vec::new();
-    match fs::read_to_string(config_path()) {
-        Ok(content) => match content.parse::<Table>() {
-            Ok(table) => config.apply(&table, &mut errors),
-            Err(e) => errors.push(toml_error(&content, &e)),
-        },
-        Err(e) if e.kind() == ErrorKind::NotFound => {}
-        Err(e) => errors.push(e.to_string()),
-    }
-    let report = if errors.is_empty() {
-        Vec::new()
-    } else {
-        vec![format!("config.toml: {}", errors.join("; "))]
+    let table = match fs::read_to_string(config_path()) {
+        Ok(content) => content.parse::<Table>()
+            .map_err(|e| errors.push(toml_error(&content, &e)))
+            .ok(),
+        Err(e) if e.kind() == ErrorKind::NotFound => None,
+        Err(e) => {
+            errors.push(e.to_string());
+            None
+        }
     };
+    if let Some(table) = table {
+        // The theme first, so that config.toml settings apply over it
+        match table.get("theme").map(|t| t.as_str()) {
+            Some(Some(name)) => {
+                let mut theme_errors = Vec::new();
+                match load_theme(name) {
+                    Ok(theme) => config.apply(&theme, Source::Theme, &mut theme_errors),
+                    Err(e) => theme_errors.push(e),
+                }
+                if !theme_errors.is_empty() {
+                    report.push(format!("theme {name}: {}", theme_errors.join("; ")));
+                }
+            }
+            Some(None) => errors.push("theme: expected a theme name".to_string()),
+            None => {}
+        }
+        config.apply(&table, Source::Config, &mut errors);
+    }
+    if !errors.is_empty() {
+        report.push(format!("config.toml: {}", errors.join("; ")));
+    }
     (config, report)
+}
+
+/// The settings of theme `name`: `themes/<name>.toml` in the config
+/// directory, or else the built-in theme of that name.
+fn load_theme(name: &str) -> Result<Table, String> {
+    if name.is_empty() || !name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_') {
+        return Err("invalid theme name".to_string());
+    }
+    let path = themes_dir().join(format!("{name}.toml"));
+    let content = match fs::read_to_string(&path) {
+        Ok(content) => content,
+        Err(e) if e.kind() == ErrorKind::NotFound => {
+            match BUILTIN_THEMES.iter().find(|(n, _)| *n == name) {
+                Some((_, content)) => content.to_string(),
+                None => return Err("not found".to_string()),
+            }
+        }
+        Err(e) => return Err(e.to_string()),
+    };
+    content.parse::<Table>().map_err(|e| toml_error(&content, &e))
+}
+
+/// Directory of the user's themes
+pub fn themes_dir() -> PathBuf {
+    let mut p = dirs_config();
+    p.push("tmms");
+    p.push("themes");
+    p
 }
 
 /// One-line description of a TOML syntax error: "line N: message"

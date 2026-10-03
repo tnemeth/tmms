@@ -153,19 +153,20 @@ pub struct Glyphs {
 
 impl Glyphs {
     pub fn from_config(config: &Config) -> Self {
+        let g = &config.glyphs;
         Glyphs {
             border: BorderChars::from_style(&config.border_style),
-            play: "▶".into(),
-            pause: "Ⅱ".into(),
-            stop: "■".into(),
-            repeat_track: "⟳1".into(),
-            repeat_list: "⟳".into(),
-            volume: "🔊".into(),
-            list: "≣".into(),
-            separator: " · ".into(),
-            playing: "> ".into(),
-            selected: "+".into(),
-            scroll_thumb: "┃".into(),
+            play: g.play.clone(),
+            pause: g.pause.clone(),
+            stop: g.stop.clone(),
+            repeat_track: g.repeat_track.clone(),
+            repeat_list: g.repeat_list.clone(),
+            volume: g.volume.clone(),
+            list: g.list.clone(),
+            separator: g.separator.clone(),
+            playing: g.playing.clone(),
+            selected: g.selected.clone(),
+            scroll_thumb: g.scroll_thumb.clone(),
             progress: config.progress_char.clone(),
         }
     }

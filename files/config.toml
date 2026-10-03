@@ -1,6 +1,12 @@
 # tmms configuration file
 # Copy to ~/.config/tmms/config.toml
 
+# Theme: ~/.config/tmms/themes/<name>.toml, or a built-in theme. A theme holds
+# the appearance settings below (border_style, progress_char,
+# progress_playhead, [colors], [glyphs]); the settings of this file apply over
+# it.
+# theme = "name"
+
 # Border style: "double" (╔═╗), "single" (┌─┐) or "rounded" (╭─╮)
 border_style = "rounded"
 
@@ -45,3 +51,17 @@ error       = "red"          # error messages in the status line (reversed)
 # progress_bg = "cyan"         # remaining part, dimmed (default color: border)
 # cursor      = { reverse = true }       # playlist row under the cursor
 # status_line = { reverse = true }       # status line below the box
+
+[glyphs]
+# Symbols drawn on screen (defaults shown):
+# play         = "▶"
+# pause        = "Ⅱ"
+# stop         = "■"
+# repeat_track = "⟳1"
+# repeat_list  = "⟳"
+# volume       = "🔊"
+# list         = "≣"      # before the playlist information
+# separator    = " · "    # between pieces of information
+# playing      = "> "     # playlist row of the playing track
+# selected     = "+"      # playlist row of a selected track
+# scroll_thumb = "┃"      # one character, one column wide

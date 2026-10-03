@@ -43,7 +43,7 @@ tmms/
 | `tui` | Stateless rendering: takes a `View` of the app state and paints the ncurses screen each frame. Each piece of the screen (status, time, volume, position, title, progress bar, list info, track rows, status line) is a widget function returning text or `Span`s (text + attributes) for a given width; `draw` lays them out |
 | `player` | Resolve the socket path, spawn mpv, maintain the Unix socket connection, send IPC commands, relay events and failures via channel |
 | `playlist` | `Track` struct, load m3u / scan directory / load single file, parallel tag reading, save m3u, sort, shuffle |
-| `config` | `Config` + `ColorsConfig` (one `Style` per color role: colors, background, attributes) structs, TOML parsing key by key (`Config::apply`: an invalid or unknown setting is reported and skipped, the others still apply), color name → ncurses constant |
+| `config` | `Config` + `ColorsConfig` (one `Style` per color role: colors, background, attributes) + `GlyphsConfig` structs; themes (`load_theme`: the user's `themes/<name>.toml`, else a built-in one), applied before `config.toml`; TOML parsing key by key (`Config::apply`: an invalid or unknown setting is reported and skipped, the others still apply), color name → ncurses constant |
 | `keys` | `KEYS` table of `(key, description)` pairs, printed by `--help` and drawn by the help overlay |
 | `state` | `State` struct, JSON serialize/deserialize to `~/.config/tmms/state.json` |
 
@@ -229,6 +229,7 @@ classDiagram
 
     class Config {
         +ColorsConfig colors
+        +GlyphsConfig glyphs
         +String border_style
         +String progress_char
         +bool progress_playhead
@@ -240,6 +241,13 @@ classDiagram
         +Style times, filenames, selected
         +Style error, progress, progress_bg
         +Style cursor, status_line
+    }
+
+    class GlyphsConfig {
+        +String play, pause, stop
+        +String repeat_track, repeat_list
+        +String volume, list, separator
+        +String playing, selected, scroll_thumb
     }
 
     class Style {
@@ -278,6 +286,7 @@ classDiagram
     Player --> PlayerEvent : sends via channel
     App --> PlayerEvent : receives via channel
     Config *-- ColorsConfig : owns
+    Config *-- GlyphsConfig : owns
     ColorsConfig *-- Style : one per color role
     Tui *-- Roles : owns
     State --> App : loaded into on startup
@@ -477,11 +486,13 @@ screen, a `┃` thumb on the right border shows where the view is.
 
 ## Persistence
 
-Two files are written to `$XDG_CONFIG_HOME/tmms/` (defaults to `~/.config/tmms/`):
+Two files are written to `$XDG_CONFIG_HOME/tmms/` (defaults to `~/.config/tmms/`),
+and themes are read from there:
 
 | File | Format | Content |
 |---|---|---|
-| `config.toml` | TOML | UI colors, border style, progress bar character |
+| `config.toml` | TOML | Theme, UI colors, border style, glyphs, progress bar, message timeout |
+| `themes/<name>.toml` | TOML | Appearance only (border style, progress bar, `[colors]`, `[glyphs]`); read, never written |
 | `state.json` | JSON | Last playlist path, current track index, playback position, selected indices, repeat mode |
 
 State is saved on every clean exit (`q`, SIGINT, SIGTERM) and on panic via the
