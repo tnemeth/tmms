@@ -327,11 +327,7 @@ impl Tui {
         // title and duration, then progress bar and volume on the right
         let (state, time) = (self.state_text(view), self.time_text(view));
         let (repeat, position) = (self.repeat_text(view), self.position_text(view));
-        let left = [(&state, &time), (&repeat, &position)].iter()
-            .map(|(l, r)| l.width() + r.width() + HEADER_GAP + 2)
-            .max()
-            .unwrap_or(0)
-            .min(inner);
+        let left = self.left_panel_width(view).min(inner);
         let right = inner.saturating_sub(left + 1);
         let tee_line = |y: i32, l: &str, tee: &str, r: &str| {
             attron(self.roles.border);
@@ -364,6 +360,22 @@ impl Tui {
         }
 
         self.draw_bottom_border(view, inner);
+    }
+
+    /// Width of the header left panel, from the widest each of its pieces
+    /// can get, so that it does not move with the repeat mode, the elapsed /
+    /// remaining switch or the position: it only changes with the playlist
+    /// size or a track over 99 minutes.
+    fn left_panel_width(&self, view: &View) -> usize {
+        let g = &self.glyphs;
+        let widest = |glyphs: &[&String]| glyphs.iter().map(|s| s.width()).max().unwrap_or(0);
+        let state = widest(&[&g.play, &g.pause, &g.stop]);
+        let repeat = widest(&[&g.repeat_track, &g.repeat_list]);
+        // The remaining time is the elapsed one with a "-"
+        let time = 1 + fmt_time(view.duration).width();
+        let n = view.tracks.len();
+        let position = if n == 0 { 0 } else { format!("{n}/{n}").width() };
+        (state + time).max(repeat + position) + HEADER_GAP + 2
     }
 
     /// One header row: left panel, right panel, each framed by borders.
@@ -719,8 +731,8 @@ fn track_row(view: &View, idx: usize, columns: &ListColumns, glyphs: &Glyphs,
     ]
 }
 
-/// Gap between the two pieces of a header left panel row
-const HEADER_GAP: usize = 3;
+/// Least gap between the two pieces of a header left panel row
+const HEADER_GAP: usize = 2;
 
 /// " left   right ": `left` and `right` spread over `width` cells, with a
 /// blank cell on each side.
