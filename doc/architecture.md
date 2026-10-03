@@ -21,6 +21,8 @@ tmms/
 ├── Makefile            Build / install / uninstall / clean targets
 ├── files/
 │   └── config.toml     Default configuration file (shipped with the binary)
+├── themes/
+│   └── ascii.toml      Built-in theme, embedded in the binary: plain ASCII only
 └── src/
     ├── main.rs         Entry point, signal handlers, panic hook
     ├── keys.rs         Key binding list, shared by --help and the help overlay
@@ -197,7 +199,7 @@ classDiagram
         +String repeat_track, repeat_list
         +String volume, list, separator
         +String playing, selected
-        +String scroll_thumb, progress
+        +String scroll_thumb, arrows, progress
         +from_config(Config) Glyphs
     }
 
@@ -247,7 +249,7 @@ classDiagram
         +String play, pause, stop
         +String repeat_track, repeat_list
         +String volume, list, separator
-        +String playing, selected, scroll_thumb
+        +String playing, selected, scroll_thumb, arrows
     }
 
     class Style {

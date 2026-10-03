@@ -107,12 +107,13 @@ pub struct BorderChars {
 }
 
 impl BorderChars {
-    /// From a `border_style` name: "single", "rounded", else "double"
+    /// From a `border_style` name: "single", "rounded", "ascii", else "double"
     pub fn from_style(style: &str) -> Self {
         // corners top / bottom, middle T junctions, lines, title frame
         let [tl, tr, bl, br, ml, mr, h, v, ttl, ttr] = match style.to_lowercase().as_str() {
             "single" => ["┌", "┐", "└", "┘", "├", "┤", "─", "│", "┤", "├"],
             "rounded" => ["╭", "╮", "╰", "╯", "├", "┤", "─", "│", "┤", "├"],
+            "ascii" => ["+", "+", "+", "+", "+", "+", "-", "|", "[", "]"],
             _ => ["╔", "╗", "╚", "╝", "╠", "╣", "═", "║", "╡", "╞"],
         };
         BorderChars {
@@ -147,6 +148,8 @@ pub struct Glyphs {
     pub selected: String,
     /// Right border next to the visible part of a long list
     pub scroll_thumb: String,
+    /// Up and down arrow keys, in the help footer
+    pub arrows: String,
     /// Progress bar cell
     pub progress: String,
 }
@@ -167,6 +170,7 @@ impl Glyphs {
             playing: g.playing.clone(),
             selected: g.selected.clone(),
             scroll_thumb: g.scroll_thumb.clone(),
+            arrows: g.arrows.clone(),
             progress: config.progress_char.clone(),
         }
     }
@@ -525,7 +529,12 @@ impl Tui {
         let x0 = (self.cols - inner as i32 - 2) / 2;
         let y0 = ((self.rows - 1) - visible as i32 - 2).max(0) / 2;
 
-        let footer = if visible < KEYS.len() { "↑↓ scroll · h/? close" } else { "h/? close" };
+        let g = &self.glyphs;
+        let footer = if visible < KEYS.len() {
+            format!("{} scroll{}h/? close", g.arrows, g.separator)
+        } else {
+            "h/? close".to_string()
+        };
         attron(self.roles.border);
         mvaddstr(y0, x0, &self.box_line(&b.top_left, &b.top_right, "Keys", inner, false));
         attroff(self.roles.border);
@@ -550,7 +559,7 @@ impl Tui {
 
         attron(self.roles.border);
         mvaddstr(y0 + 1 + visible as i32, x0,
-                 &self.box_line(&b.bot_left, &b.bot_right, footer, inner, true));
+                 &self.box_line(&b.bot_left, &b.bot_right, &footer, inner, true));
         attroff(self.roles.border);
     }
 }

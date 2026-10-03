@@ -1,0 +1,20 @@
+# tmms built-in theme "ascii": plain ASCII only, for fonts or terminals
+# without the Unicode box drawing and symbol characters.
+# Select it with `theme = "ascii"` in config.toml.
+
+border_style = "ascii"
+progress_char = "="
+
+[glyphs]
+play         = ">"
+pause        = "||"
+stop         = "[]"
+repeat_track = "R1"
+repeat_list  = "R"
+volume       = "Vol"
+list         = "#"
+separator    = " | "
+playing      = "> "
+selected     = "+"
+scroll_thumb = "#"
+arrows       = "^v"

@@ -83,6 +83,8 @@ pub struct GlyphsConfig {
     pub selected: String,
     /// Right border next to the visible part of a long list; one column wide
     pub scroll_thumb: String,
+    /// Up and down arrow keys, in the help footer
+    pub arrows: String,
 }
 
 impl Default for GlyphsConfig {
@@ -99,6 +101,7 @@ impl Default for GlyphsConfig {
             playing: "> ".into(),
             selected: "+".into(),
             scroll_thumb: "┃".into(),
+            arrows: "↑↓".into(),
         }
     }
 }
@@ -119,6 +122,7 @@ impl GlyphsConfig {
                 "playing" => &mut self.playing,
                 "selected" => &mut self.selected,
                 "scroll_thumb" => &mut self.scroll_thumb,
+                "arrows" => &mut self.arrows,
                 _ => {
                     errors.push(format!("unknown setting 'glyphs.{key}'"));
                     continue;
@@ -146,7 +150,7 @@ pub enum Source {
 pub struct Config {
     pub colors: ColorsConfig,
     pub glyphs: GlyphsConfig,
-    /// "double", "single" or "rounded"
+    /// "double", "single", "rounded" or "ascii"
     pub border_style: String,
     /// Cell of the progress bar; one character, one column wide
     pub progress_char: String,
@@ -186,11 +190,11 @@ impl Config {
                 }
                 "theme" => {}
                 "border_style" => match value.as_str() {
-                    Some(style @ ("double" | "single" | "rounded")) => {
+                    Some(style @ ("double" | "single" | "rounded" | "ascii")) => {
                         self.border_style = style.to_string();
                     }
                     _ => errors.push(format!(
-                        "{key}: expected \"double\", \"single\" or \"rounded\"")),
+                        "{key}: expected \"double\", \"single\", \"rounded\" or \"ascii\"")),
                 },
                 "progress_char" => match value.as_str() {
                     Some(c) if c.chars().count() == 1 && c.width() == 1 => {
@@ -323,7 +327,9 @@ fn dirs_home() -> PathBuf {
 }
 
 /// Themes shipped in the binary, found after the user's own themes.
-const BUILTIN_THEMES: &[(&str, &str)] = &[];
+const BUILTIN_THEMES: &[(&str, &str)] = &[
+    ("ascii", include_str!("../themes/ascii.toml")),
+];
 
 /// The configuration: the defaults, then the theme named by `theme` in
 /// `config.toml` if any, then `config.toml` itself. Also returns the problems
