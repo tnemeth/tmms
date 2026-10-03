@@ -618,12 +618,12 @@ impl App {
                         self.play_track(idx);
                     }
                 }
-                // s: save playlist
-                x if x == 's' as i32 => {
+                // S: save playlist
+                x if x == 'S' as i32 => {
                     self.enter_command_mode("Save: ", CommandAction::SavePlaylist);
                 }
-                // l: load playlist
-                x if x == 'l' as i32 => {
+                // L: load playlist
+                x if x == 'L' as i32 => {
                     self.enter_command_mode("Load: ", CommandAction::LoadPlaylist);
                 }
                 // r: shuffle
@@ -635,8 +635,8 @@ impl App {
                     self.sort_order = SortOrder::Shuffled;
                     self.info("Playlist shuffled");
                 }
-                // L: cycle repeat mode
-                x if x == 'L' as i32 => {
+                // l: cycle repeat mode
+                x if x == 'l' as i32 => {
                     self.repeat = self.repeat.next();
                     self.info(match self.repeat {
                         RepeatMode::Off => "Repeat off",

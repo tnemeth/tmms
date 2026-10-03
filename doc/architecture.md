@@ -464,12 +464,12 @@ Every symbol comes from the theme's glyphs, every color from its color roles.
 | `←` / `→` | normal | Rewind / fast-forward 5 s |
 | `m` | normal | Toggle elapsed / remaining time in the top border |
 | `+` / `-` | normal | Volume up / down by 2 %, shown in the top border |
-| `L` | normal | Cycle repeat mode: off → track (`⟳1`) → playlist (`⟳`) |
+| `l` | normal | Cycle repeat mode: off → track (`⟳1`) → playlist (`⟳`) |
 | `/` | normal | Enter search (filter playlist in place) |
 | `g` | normal | Filter by genre; empty input lifts the filter. Combines with `/` |
 | `ESC` | search / command | Cancel, restore full list |
-| `l` | normal | Prompt: load playlist or directory |
-| `s` | normal | Prompt: save playlist as .m3u |
+| `L` | normal | Prompt: load playlist or directory |
+| `S` | normal | Prompt: save playlist as .m3u |
 | `i` | normal | Prompt: insert file / dir / playlist at cursor |
 | `r` | normal | Shuffle playlist (Fisher-Yates) |
 | `a` | normal | Sort by artist then title |
