@@ -74,7 +74,7 @@ classDiagram
         +String command_prompt
         +String command_buffer
         +CommandAction command_action
-        +String status_message
+        +Option~StatusMessage~ status
         +bool help_open
         +usize help_scroll
         +Option~PathBuf~ playlist_path
@@ -105,6 +105,12 @@ classDiagram
         -handle_help_input(i32)
         -handle_command_input(i32)
         -handle_search_input(i32)
+    }
+
+    class StatusMessage {
+        +String text
+        +bool error
+        +Instant shown_at
     }
 
     class SortOrder {
@@ -199,6 +205,7 @@ classDiagram
         +String border_style
         +String progress_char
         +bool progress_playhead
+        +u64 message_timeout
     }
 
     class ColorsConfig {
@@ -208,6 +215,7 @@ classDiagram
         +String times
         +String filenames
         +String selected
+        +String error
         +Option~String~ progress
         +Option~String~ progress_bg
     }
@@ -235,6 +243,7 @@ classDiagram
     TrackMeta --> Track : tags feed build_track
     App --> CommandAction : uses
     App --> SortOrder : uses
+    App --> StatusMessage : shows
     Player --> PlayerEvent : sends via channel
     App --> PlayerEvent : receives via channel
     Config *-- ColorsConfig : owns
@@ -314,8 +323,9 @@ flowchart TD
     SIG -- no --> PollMpv[Drain mpv channel\nhandle_player_event for each]
     PollMpv --> EndFile{end-file\nreceived?}
     EndFile -- yes --> Advance[advance_track\nplay next or stop]
-    EndFile -- no --> Poll[poll_time_pos\nfire-and-forget IPC]
-    Advance --> Poll
+    EndFile -- no --> Expire[expire_status\ndrop a non-error message\nolder than message_timeout]
+    Advance --> Expire
+    Expire --> Poll[poll_time_pos\nfire-and-forget IPC]
     Poll --> Draw[tui.draw\nerase + repaint\n+ help overlay if open\nrefresh]
     Draw --> Key[get_wch\ntimeout 500 ms]
     Key --> Err{ERR\ntimeout?}
@@ -509,7 +519,7 @@ mpv is started with `--really-quiet` and both stdio streams redirected to
 `/dev/null`, so nothing it prints ever reaches the user. `player` therefore
 reports its own failures as `PlayerEvent::Error(String)` on the existing
 channel, and `app::handle_player_event` shows them in the status line prefixed
-with `mpv:`. The reported cases are:
+with `mpv:`, as errors. The reported cases are:
 
 - mpv could not be started at all (binary missing);
 - mpv exited immediately after being started;
@@ -518,6 +528,15 @@ with `mpv:`. The reported cases are:
 
 `Player::is_connected()` exposes the same information for callers that need to
 check before issuing a command.
+
+### Status line messages
+
+`App::info` and `App::error` set the status line message (`StatusMessage`).
+Confirmations and warnings (`Loaded …`, `Path not found: …`) leave on their own
+after `message_timeout` seconds (`config.toml`, 4 by default, 0 to keep them);
+errors (`Error: …`, `mpv: …`, `mpv disconnected`) are drawn in the `error`
+color and stay until the next key press. A message shows over the search
+reminder `/ query (ESC to clear)`, which comes back once the message is gone.
 
 ---
 

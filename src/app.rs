@@ -1,6 +1,7 @@
 use ncurses::*;
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 use crate::config::Config;
 use crate::player::{Player, PlayerEvent};
@@ -29,7 +30,7 @@ pub struct App {
     pub command_prompt: String,
     pub command_buffer: String,
     pub command_action: CommandAction,
-    pub status_message: String,
+    pub status: Option<StatusMessage>,
     pub help_open: bool,
     pub help_scroll: usize,
     pub playlist_path: Option<PathBuf>,
@@ -39,6 +40,14 @@ pub struct App {
 
 /// Volume change per + / - key press, in percent
 const VOLUME_STEP: f64 = 2.0;
+
+/// A message in the status line. Errors stay until the next key press;
+/// other messages fade after `message_timeout` seconds.
+pub struct StatusMessage {
+    pub text: String,
+    pub error: bool,
+    pub shown_at: Instant,
+}
 
 /// How the playlist is currently ordered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -100,7 +109,7 @@ impl App {
             command_prompt: String::new(),
             command_buffer: String::new(),
             command_action: CommandAction::None,
-            status_message: String::new(),
+            status: None,
             help_open: false,
             help_scroll: 0,
             playlist_path: None,
@@ -199,6 +208,29 @@ impl App {
                     .then(|| (current..self.tracks.len()).rev().find(|&i| self.is_playable(i)))
                     .flatten()
             })
+    }
+
+    /// Show a confirmation or a warning, fading after `message_timeout`.
+    fn info(&mut self, text: impl Into<String>) {
+        self.status = Some(StatusMessage { text: text.into(), error: false, shown_at: Instant::now() });
+    }
+
+    /// Show an error, kept until the next key press.
+    fn error(&mut self, text: impl Into<String>) {
+        self.status = Some(StatusMessage { text: text.into(), error: true, shown_at: Instant::now() });
+    }
+
+    /// Drop a non-error message older than `message_timeout` (0: never).
+    fn expire_status(&mut self) {
+        let timeout = self.config.message_timeout;
+        if timeout == 0 {
+            return;
+        }
+        if self.status.as_ref().is_some_and(|s| {
+            !s.error && s.shown_at.elapsed() >= Duration::from_secs(timeout)
+        }) {
+            self.status = None;
+        }
     }
 
     fn toggle_pause(&mut self) {
@@ -371,16 +403,16 @@ impl App {
                 let path = PathBuf::from(&input);
                 if path.exists() {
                     self.load_playlist_from(&path);
-                    self.status_message = format!("Loaded {}", file_name(&path));
+                    self.info(format!("Loaded {}", file_name(&path)));
                 } else {
-                    self.status_message = format!("Path not found: {}", input);
+                    self.info(format!("Path not found: {}", input));
                 }
             }
             CommandAction::SavePlaylist => {
                 let path = PathBuf::from(&input);
                 match playlist::save_m3u(&path, &self.tracks) {
-                    Ok(_) => self.status_message = format!("Saved {}", file_name(&path)),
-                    Err(e) => self.status_message = format!("Error: {}", e),
+                    Ok(_) => self.info(format!("Saved {}", file_name(&path))),
+                    Err(e) => self.error(format!("Error: {}", e)),
                 }
             }
             CommandAction::InsertFile => {
@@ -400,10 +432,10 @@ impl App {
                     }
                     // Inserted tracks break any sort order
                     self.sort_order = SortOrder::None;
-                    self.status_message = format!(
-                        "Inserted {} track{}", count, if count == 1 { "" } else { "s" });
+                    self.info(format!(
+                        "Inserted {} track{}", count, if count == 1 { "" } else { "s" }));
                 } else {
-                    self.status_message = format!("Path not found: {}", input);
+                    self.info(format!("Path not found: {}", input));
                 }
             }
             CommandAction::Search => {
@@ -414,8 +446,7 @@ impl App {
                 self.genre_filter = input;
                 self.reset_to_first_visible();
                 if self.visible_track_count() == 0 {
-                    self.status_message =
-                        format!("No track with genre '{}'", self.genre_filter);
+                    self.info(format!("No track with genre '{}'", self.genre_filter));
                 }
             }
             CommandAction::None => {}
@@ -434,15 +465,18 @@ impl App {
     }
 
     pub fn draw(&self) {
+        // A message shows over the search reminder, which comes back once
+        // the message is gone
         let search_hint;
-        let cmd_line = if self.search_mode && !self.search_query.is_empty() {
+        let cmd_line = if let Some(status) = &self.status {
+            status.text.as_str()
+        } else if self.search_mode && !self.search_query.is_empty() {
             search_hint = format!("/ {} (ESC to clear)", self.search_query);
             search_hint.as_str()
-        } else if !self.status_message.is_empty() {
-            self.status_message.as_str()
         } else {
             "> h/? help"
         };
+        let cmd_is_error = self.status.as_ref().is_some_and(|s| s.error);
         self.tui.draw(
             &self.tracks,
             self.current_index,
@@ -456,6 +490,7 @@ impl App {
             self.repeat,
             &self.selected,
             cmd_line,
+            cmd_is_error,
             &self.filtered_indices(),
             &self.genre_filter,
             self.sort_order.label(),
@@ -487,8 +522,9 @@ impl App {
             }
             if end_file {
                 self.advance_track();
-                self.status_message = String::new();
             }
+
+            self.expire_status();
 
             // Poll time position periodically
             if self.current_index.is_some() {
@@ -503,6 +539,10 @@ impl App {
             let Some(key) = get_wch() else {
                 continue;
             };
+            // Any key press acknowledges an error
+            if self.status.as_ref().is_some_and(|s| s.error) {
+                self.status = None;
+            }
 
             if self.command_mode {
                 self.handle_command_input(key);
@@ -569,17 +609,16 @@ impl App {
                     self.cursor = 0;
                     self.scroll_offset = 0;
                     self.sort_order = SortOrder::Shuffled;
-                    self.status_message = "Playlist shuffled".to_string();
+                    self.info("Playlist shuffled");
                 }
                 // L: cycle repeat mode
                 x if x == 'L' as i32 => {
                     self.repeat = self.repeat.next();
-                    self.status_message = match self.repeat {
+                    self.info(match self.repeat {
                         RepeatMode::Off => "Repeat off",
                         RepeatMode::Track => "Repeat track",
                         RepeatMode::List => "Repeat playlist",
-                    }
-                    .to_string();
+                    });
                 }
                 // m: toggle elapsed / remaining time
                 x if x == 'm' as i32 => {
@@ -591,7 +630,7 @@ impl App {
                     self.cursor = 0;
                     self.scroll_offset = 0;
                     self.sort_order = SortOrder::Artist;
-                    self.status_message = "Sorted by artist".to_string();
+                    self.info("Sorted by artist");
                 }
                 // t: sort by title
                 x if x == 't' as i32 => {
@@ -599,7 +638,7 @@ impl App {
                     self.cursor = 0;
                     self.scroll_offset = 0;
                     self.sort_order = SortOrder::Title;
-                    self.status_message = "Sorted by title".to_string();
+                    self.info("Sorted by title");
                 }
                 // g: filter by genre
                 x if x == 'g' as i32 => {
@@ -626,22 +665,18 @@ impl App {
                 // Up arrow
                 KEY_UP => {
                     self.move_cursor_up();
-                    self.status_message = String::new();
                 }
                 // Down arrow
                 KEY_DOWN => {
                     self.move_cursor_down();
-                    self.status_message = String::new();
                 }
                 // Page Up
                 KEY_PPAGE => {
                     self.move_cursor_page_up();
-                    self.status_message = String::new();
                 }
                 // Page Down
                 KEY_NPAGE => {
                     self.move_cursor_page_down();
-                    self.status_message = String::new();
                 }
                 // Right arrow: fast forward 5s
                 KEY_RIGHT => {
@@ -661,7 +696,6 @@ impl App {
                         } else {
                             self.play_track(idx);
                         }
-                        self.status_message = String::new();
                     }
                 }
                 // n: next track
@@ -709,13 +743,13 @@ impl App {
                 }
             }
             PlayerEvent::Connected => {
-                self.status_message = "mpv connected".to_string();
+                self.info("mpv connected");
             }
             PlayerEvent::Disconnected => {
-                self.status_message = "mpv disconnected".to_string();
+                self.error("mpv disconnected");
             }
             PlayerEvent::Error(msg) => {
-                self.status_message = format!("mpv: {msg}");
+                self.error(format!("mpv: {msg}"));
             }
             PlayerEvent::PropertyResponse { .. } => {}
         }

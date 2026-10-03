@@ -14,6 +14,7 @@ pub const CP_FILENAMES: i16 = 5;
 pub const CP_CURSOR: i16 = 6;
 pub const CP_PROGRESS: i16 = 7;
 pub const CP_PROGRESS_BG: i16 = 8;
+pub const CP_ERROR: i16 = 9;
 
 pub struct BorderChars {
     pub top_left:    &'static str,
@@ -92,6 +93,7 @@ fn init_color_pairs(config: &Config) {
     init_pair(CP_CURSOR,      color_to_ncurses(&c.selected),     bg);
     init_pair(CP_PROGRESS,    color_to_ncurses(c.progress.as_ref().unwrap_or(&c.times)),     bg);
     init_pair(CP_PROGRESS_BG, color_to_ncurses(c.progress_bg.as_ref().unwrap_or(&c.border)), bg);
+    init_pair(CP_ERROR,       color_to_ncurses(&c.error),        bg);
 }
 
 pub fn cleanup_ncurses() {
@@ -189,6 +191,7 @@ impl Tui {
         repeat: RepeatMode,
         selected: &std::collections::HashSet<usize>,
         command_line: &str,
+        command_is_error: bool,
         filtered: &[usize],
         genre_filter: &str,
         sort_label: Option<&str>,
@@ -417,9 +420,15 @@ impl Tui {
         self.draw_hline(rows - 2, self.border.bot_left, self.border.horiz, self.border.bot_right, None, None, None, None);
         attroff(COLOR_PAIR(CP_BORDER));
 
-        // Command line — genuine video-inverse of terminal default colors
+        // Command line — genuine video-inverse of terminal default colors,
+        // or of the error color for an error message
         mv(rows - 1, 0);
-        attron(A_REVERSE());
+        let cmd_attr = if command_is_error && !command_mode {
+            COLOR_PAIR(CP_ERROR) | A_REVERSE()
+        } else {
+            A_REVERSE()
+        };
+        attron(cmd_attr);
         let cmd_str = if command_mode {
             input_line(command_prompt, command_buffer, cols.max(0) as usize)
         } else if !command_line.is_empty() {
@@ -429,7 +438,7 @@ impl Tui {
         };
         let cmd_padded = fit_str(&cmd_str, cols.max(0) as usize);
         addstr(&cmd_padded);
-        attroff(A_REVERSE());
+        attroff(cmd_attr);
         // The cursor, visible while typing, goes right after the text
         if command_mode {
             mv(rows - 1, cmd_str.width() as i32);

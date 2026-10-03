@@ -14,6 +14,10 @@ border_style = "double"
 # Only applies to the default "🬋" bar.
 # progress_playhead = false
 
+# Seconds before a confirmation or warning leaves the status line; errors stay
+# until the next key press (default 4, 0 to keep messages until replaced).
+# message_timeout = 4
+
 [colors]
 # Dark (standard) colors:
 #   black, red, green, yellow, blue, magenta, cyan, white
@@ -25,10 +29,11 @@ border_style = "double"
 # Aliases: gray/grey = light_black, bright_* = light_*
 
 border      = "cyan"         # box borders
-status      = "yellow"       # ▶ / Ⅱ / ■ status symbol
+status      = "light_yellow" # ▶ / Ⅱ / ■ status symbol
 now_playing = "light_green"  # currently playing track title
 times       = "light_white"  # elapsed / total time display
 filenames   = "white"        # playlist track names
 selected    = "light_blue"   # text color of selected (+) tracks (cursor uses video-inverse)
+error       = "red"          # error messages in the status line
 # progress    = "light_white"  # played part of the progress bar (default: times)
 # progress_bg = "cyan"         # remaining part, dimmed (default: border)

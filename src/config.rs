@@ -16,6 +16,9 @@ pub struct ColorsConfig {
     pub filenames: String,
     #[serde(default = "default_selected")]
     pub selected: String,
+    /// Error messages in the status line
+    #[serde(default = "default_error")]
+    pub error: String,
     /// Played part of the progress bar; defaults to `times`
     #[serde(default)]
     pub progress: Option<String>,
@@ -30,6 +33,7 @@ fn default_now_playing() -> String { "green".to_string() }
 fn default_times() -> String { "white".to_string() }
 fn default_filenames() -> String { "white".to_string() }
 fn default_selected() -> String { "blue".to_string() }
+fn default_error() -> String { "red".to_string() }
 
 impl Default for ColorsConfig {
     fn default() -> Self {
@@ -40,6 +44,7 @@ impl Default for ColorsConfig {
             times: default_times(),
             filenames: default_filenames(),
             selected: default_selected(),
+            error: default_error(),
             progress: None,
             progress_bg: None,
         }
@@ -55,6 +60,9 @@ pub struct Config {
     /// Cell of the progress bar; must be one character, one column wide
     #[serde(default = "default_progress_char")]
     pub progress_char: String,
+    /// Seconds before a non-error message leaves the status line (0: never)
+    #[serde(default = "default_message_timeout")]
+    pub message_timeout: u64,
     /// Mark the playback position with a full-height playhead
     #[serde(default = "default_progress_playhead")]
     pub progress_playhead: bool,
@@ -63,6 +71,7 @@ pub struct Config {
 fn default_border_style() -> String { "double".to_string() }
 pub fn default_progress_char() -> String { "🬋".to_string() }
 fn default_progress_playhead() -> bool { true }
+fn default_message_timeout() -> u64 { 4 }
 
 impl Default for Config {
     fn default() -> Self {
@@ -71,6 +80,7 @@ impl Default for Config {
             border_style: default_border_style(),
             progress_char: default_progress_char(),
             progress_playhead: default_progress_playhead(),
+            message_timeout: default_message_timeout(),
         }
     }
 }
