@@ -88,7 +88,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Invocation {
     Invocation::Run(path)
 }
 
-/// "tmms 0.1 (master, 39c67e5, clean)": the version on two digits, then the
+/// "tmms 1.0 (master, 39c67e5, clean)": the version on two digits, then the
 /// git branch, commit and working tree state of the sources it was built
 /// from (recorded by build.rs).
 fn version() -> String {
