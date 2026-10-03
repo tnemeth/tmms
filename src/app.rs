@@ -36,7 +36,7 @@ pub struct App {
     pub tui: Tui,
 }
 
-/// Volume change per 9 / 0 key press, in percent (mpv's own step)
+/// Volume change per + / - key press, in percent
 const VOLUME_STEP: f64 = 2.0;
 
 #[derive(Debug, Clone, PartialEq)]
@@ -174,6 +174,11 @@ impl App {
                     .then(|| (current..self.tracks.len()).rev().find(|&i| self.is_playable(i)))
                     .flatten()
             })
+    }
+
+    fn toggle_pause(&mut self) {
+        self.player.toggle_pause();
+        self.paused = !self.paused;
     }
 
     fn advance_track(&mut self) {
@@ -511,11 +516,10 @@ impl App {
                     self.search_query = String::new();
                     self.enter_command_mode("Search: ", CommandAction::Search);
                 }
-                // p or space: play/pause
-                x if x == 'p' as i32 || x == ' ' as i32 => {
+                // p: play/pause
+                x if x == 'p' as i32 => {
                     if self.current_index.is_some() {
-                        self.player.toggle_pause();
-                        self.paused = !self.paused;
+                        self.toggle_pause();
                     } else if !self.tracks.is_empty() {
                         let idx = self.cursor.min(self.tracks.len() - 1);
                         self.play_track(idx);
@@ -536,13 +540,6 @@ impl App {
                     self.cursor = 0;
                     self.scroll_offset = 0;
                     self.status_message = "Playlist randomized".to_string();
-                }
-                // 9 / 0: volume down / up
-                x if x == '9' as i32 => {
-                    self.player.add_volume(-VOLUME_STEP);
-                }
-                x if x == '0' as i32 => {
-                    self.player.add_volume(VOLUME_STEP);
                 }
                 // L: cycle repeat mode
                 x if x == 'L' as i32 => {
@@ -580,13 +577,19 @@ impl App {
                 x if x == 'i' as i32 => {
                     self.enter_command_mode("Insert file/dir: ", CommandAction::InsertFile);
                 }
-                // +: select
+                // + / -: volume up / down
                 x if x == '+' as i32 => {
-                    self.selected.insert(self.cursor);
+                    self.player.add_volume(VOLUME_STEP);
                 }
-                // -: unselect
                 x if x == '-' as i32 => {
-                    self.selected.remove(&self.cursor);
+                    self.player.add_volume(-VOLUME_STEP);
+                }
+                // Space: toggle the cursor track's selection, then move down
+                x if x == ' ' as i32 => {
+                    if !self.selected.remove(&self.cursor) {
+                        self.selected.insert(self.cursor);
+                    }
+                    self.move_cursor_down();
                 }
                 // Up arrow
                 KEY_UP => {
@@ -616,11 +619,16 @@ impl App {
                 KEY_LEFT => {
                     self.player.seek(-5.0);
                 }
-                // Enter: play cursor track
+                // Enter: play/pause on the playing track, else play the
+                // cursor track
                 KEY_ENTER | 10 | 13 => {
                     if !self.tracks.is_empty() {
                         let idx = self.cursor.min(self.tracks.len() - 1);
-                        self.play_track(idx);
+                        if self.current_index == Some(idx) {
+                            self.toggle_pause();
+                        } else {
+                            self.play_track(idx);
+                        }
                         self.status_message = String::new();
                     }
                 }

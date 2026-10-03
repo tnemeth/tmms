@@ -84,6 +84,7 @@ classDiagram
         +draw()
         +load_playlist_from(PathBuf)
         -play_track(usize)
+        -toggle_pause()
         -advance_track()
         -is_playable(usize) bool
         -next_track_index() Option~usize~
@@ -355,15 +356,15 @@ flowchart TD
 | `h` / `?` | normal | Show the key help overlay; playback goes on |
 | `↑` `↓` `PgUp` `PgDn` | help | Scroll the key list |
 | `h` / `?` / `q` / `ESC` | help | Close the key help |
-| `p` / `Space` | normal | Play/pause toggle; if stopped, play at cursor |
-| `Enter` | normal | Play track at cursor |
+| `Enter` | normal | Play/pause if the cursor is on the playing track, else play the cursor track |
+| `p` | normal | Play/pause toggle; if stopped, play at cursor |
 | `n` | normal | Next track |
 | `b` | normal | Previous track |
 | `↑` / `↓` | normal / search | Move cursor up / down |
 | `PgUp` / `PgDn` | normal / search | Move cursor one page up / down |
 | `←` / `→` | normal | Rewind / fast-forward 5 s |
 | `m` | normal | Toggle elapsed / remaining time in the top border |
-| `9` / `0` | normal | Volume down / up by 2 %, shown in the top border |
+| `+` / `-` | normal | Volume up / down by 2 %, shown in the top border |
 | `L` | normal | Cycle repeat mode: off → track (`⟳1`) → playlist (`⟳`) |
 | `/` | normal | Enter search (filter playlist in place) |
 | `g` | normal | Filter by genre; empty input lifts the filter. Combines with `/` |
@@ -374,8 +375,7 @@ flowchart TD
 | `r` | normal | Shuffle playlist (Fisher-Yates) |
 | `a` | normal | Sort by artist then title |
 | `t` | normal | Sort by title |
-| `+` | normal | Mark cursor track as selected |
-| `-` | normal | Unmark cursor track |
+| `Space` | normal | Toggle the cursor track's selection, then move the cursor down |
 
 ---
 
