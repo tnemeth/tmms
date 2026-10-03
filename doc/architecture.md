@@ -171,8 +171,7 @@ classDiagram
     class Tui {
         +i32 rows
         +i32 cols
-        +BorderChars border
-        +String progress_char
+        +Glyphs glyphs
         +bool playhead
         +new(Config) Tui
         +resize()
@@ -189,6 +188,16 @@ classDiagram
         +help_max_scroll() usize
         +help_visible_lines() usize
         -draw_hline(y, left, fill, right, ...)
+    }
+
+    class Glyphs {
+        +BorderChars border
+        +String play, pause, stop
+        +String repeat_track, repeat_list
+        +String volume, list, separator
+        +String playing, selected
+        +String scroll_thumb, progress
+        +from_config(Config) Glyphs
     }
 
     class View {
@@ -256,6 +265,7 @@ classDiagram
     App *-- Player : owns
     App *-- Tui : owns
     App --> View : builds for each frame
+    Tui *-- Glyphs : owns
     Tui --> View : draws
     App *-- Config : owns
     App o-- Track : Vec

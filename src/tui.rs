@@ -18,39 +18,90 @@ pub const CP_PROGRESS_BG: i16 = 8;
 pub const CP_ERROR: i16 = 9;
 
 pub struct BorderChars {
-    pub top_left:    &'static str,
-    pub top_right:   &'static str,
-    pub bot_left:    &'static str,
-    pub bot_right:   &'static str,
-    pub mid_left:    &'static str,
-    pub mid_right:   &'static str,
-    pub horiz:       &'static str,
-    pub vert:        &'static str,
-    pub title_left:  &'static str,
-    pub title_right: &'static str,
+    pub top_left:    String,
+    pub top_right:   String,
+    pub bot_left:    String,
+    pub bot_right:   String,
+    pub mid_left:    String,
+    pub mid_right:   String,
+    pub horiz:       String,
+    pub vert:        String,
+    pub title_left:  String,
+    pub title_right: String,
 }
 
-pub const BORDER_DOUBLE: BorderChars = BorderChars {
-    top_left: "╔", top_right: "╗",
-    bot_left: "╚", bot_right: "╝",
-    mid_left: "╠", mid_right: "╣",
-    horiz: "═", vert: "║",
-    title_left: "╡", title_right: "╞",
-};
+impl BorderChars {
+    /// From a `border_style` name: "single", "rounded", else "double"
+    pub fn from_style(style: &str) -> Self {
+        // corners top / bottom, middle T junctions, lines, title frame
+        let [tl, tr, bl, br, ml, mr, h, v, ttl, ttr] = match style.to_lowercase().as_str() {
+            "single" => ["┌", "┐", "└", "┘", "├", "┤", "─", "│", "┤", "├"],
+            "rounded" => ["╭", "╮", "╰", "╯", "├", "┤", "─", "│", "┤", "├"],
+            _ => ["╔", "╗", "╚", "╝", "╠", "╣", "═", "║", "╡", "╞"],
+        };
+        BorderChars {
+            top_left: tl.into(), top_right: tr.into(),
+            bot_left: bl.into(), bot_right: br.into(),
+            mid_left: ml.into(), mid_right: mr.into(),
+            horiz: h.into(), vert: v.into(),
+            title_left: ttl.into(), title_right: ttr.into(),
+        }
+    }
+}
 
-pub const BORDER_SINGLE: BorderChars = BorderChars {
-    top_left: "┌", top_right: "┐",
-    bot_left: "└", bot_right: "┘",
-    mid_left: "├", mid_right: "┤",
-    horiz: "─", vert: "│",
-    title_left: "┤", title_right: "├",
-};
+/// Every symbol drawn on screen, apart from the playhead shapes that only
+/// fit the 🬋 bar.
+pub struct Glyphs {
+    pub border: BorderChars,
+    /// Playback state
+    pub play: String,
+    pub pause: String,
+    pub stop: String,
+    /// Repeat mode, after the state; nothing when off
+    pub repeat_track: String,
+    pub repeat_list: String,
+    /// Before the volume
+    pub volume: String,
+    /// Before the playlist information in the separator
+    pub list: String,
+    /// Between pieces of information sharing a border title
+    pub separator: String,
+    /// Playlist row markers: playing track, selected track
+    pub playing: String,
+    pub selected: String,
+    /// Right border next to the visible part of a long list
+    pub scroll_thumb: String,
+    /// Progress bar cell
+    pub progress: String,
+}
 
-pub const BORDER_ROUNDED: BorderChars = BorderChars {
-    top_left: "╭", top_right: "╮",
-    bot_left: "╰", bot_right: "╯",
-    ..BORDER_SINGLE
-};
+impl Glyphs {
+    pub fn from_config(config: &Config) -> Self {
+        // Anything but a single one-column character would break the layout
+        let progress = if config.progress_char.chars().count() == 1
+            && config.progress_char.width() == 1
+        {
+            config.progress_char.clone()
+        } else {
+            default_progress_char()
+        };
+        Glyphs {
+            border: BorderChars::from_style(&config.border_style),
+            play: "▶".into(),
+            pause: "Ⅱ".into(),
+            stop: "■".into(),
+            repeat_track: "⟳1".into(),
+            repeat_list: "⟳".into(),
+            volume: "🔊".into(),
+            list: "≣".into(),
+            separator: " · ".into(),
+            playing: "> ".into(),
+            selected: "+".into(),
+            scroll_thumb: "┃".into(),
+            progress,
+        }
+    }
+}
 
 pub fn init_ncurses(config: &Config) {
     // Enable UTF-8 locale support before initscr
@@ -130,9 +181,8 @@ pub struct View<'a> {
 pub struct Tui {
     pub rows: i32,
     pub cols: i32,
-    pub border: &'static BorderChars,
-    /// Progress bar cell, and whether a playhead marks the position
-    pub progress_char: String,
+    pub glyphs: Glyphs,
+    /// Whether a playhead marks the position on the progress bar
     pub playhead: bool,
 }
 
@@ -141,19 +191,11 @@ impl Tui {
         let mut rows = 0;
         let mut cols = 0;
         getmaxyx(stdscr(), &mut rows, &mut cols);
-        let border = border_chars(config);
-        // Anything but a single one-column character would break the layout
-        let progress_char = if config.progress_char.chars().count() == 1
-            && config.progress_char.width() == 1
-        {
-            config.progress_char.clone()
-        } else {
-            default_progress_char()
-        };
+        let glyphs = Glyphs::from_config(config);
         // The playhead glyphs (▌, 🬫) only match the 🬋 cell: any other cell
         // goes without playhead
-        let playhead = config.progress_playhead && progress_char == PLAYHEAD_CELL;
-        Tui { rows, cols, border, progress_char, playhead }
+        let playhead = config.progress_playhead && glyphs.progress == PLAYHEAD_CELL;
+        Tui { rows, cols, glyphs, playhead }
     }
 
     pub fn resize(&mut self) {
@@ -189,7 +231,7 @@ impl Tui {
     /// `color` if given. Nothing is drawn for a missing or empty text.
     fn draw_framed(&self, text: Option<&str>, color: Option<i16>) {
         let Some(text) = text.filter(|t| !t.is_empty()) else { return };
-        let b = self.border;
+        let b = &self.glyphs.border;
         addstr(&format!("{} ", b.title_left));
         if let Some(cp) = color {
             attroff(COLOR_PAIR(CP_BORDER));
@@ -206,35 +248,35 @@ impl Tui {
     pub fn draw(&self, view: &View) {
         erase();
         let inner = (self.cols - 2).max(0) as usize;
-        let b = self.border;
+        let b = &self.glyphs.border;
 
         // Top border (row 0): status on the left, volume and time on the right
         let mut right = self.time_text(view);
         if let Some(volume) = self.volume_text(view) {
-            right = format!("{volume} · {right}");
+            right = format!("{volume}{}{right}", self.glyphs.separator);
         }
         attron(COLOR_PAIR(CP_BORDER));
-        self.draw_hline(0, b.top_left, b.horiz, b.top_right,
+        self.draw_hline(0, &b.top_left, &b.horiz, &b.top_right,
             Some(&self.status_text(view)), Some(CP_STATUS), Some(&right), Some(CP_TIMES));
         attroff(COLOR_PAIR(CP_BORDER));
 
         // Position of the playing track in the playlist (row 1)
         let position = format!(" {}", fit_str(&self.position_text(view), inner.saturating_sub(1)));
-        self.boxed_row(1, &[Span::new(position, COLOR_PAIR(CP_TIMES))], b.vert);
+        self.boxed_row(1, &[Span::new(position, COLOR_PAIR(CP_TIMES))], &b.vert);
 
         // Now playing line (row 2)
         let title = format!(" {}", fit_str(&self.title_text(view), inner.saturating_sub(1)));
-        self.boxed_row(2, &[Span::new(title, COLOR_PAIR(CP_NOW_PLAYING))], b.vert);
+        self.boxed_row(2, &[Span::new(title, COLOR_PAIR(CP_NOW_PLAYING))], &b.vert);
 
         // Progress bar line (row 3), one blank cell on each side
         let mut bar = vec![Span::plain(if inner > 0 { " " } else { "" })];
         bar.extend(self.progress_bar(view, inner.saturating_sub(2)));
         bar.push(Span::plain(if inner > 1 { " " } else { "" }));
-        self.boxed_row(3, &bar, b.vert);
+        self.boxed_row(3, &bar, &b.vert);
 
         // Playlist separator (row 4)
         attron(COLOR_PAIR(CP_BORDER));
-        self.draw_hline(4, b.mid_left, b.horiz, b.mid_right,
+        self.draw_hline(4, &b.mid_left, &b.horiz, &b.mid_right,
             Some(&self.list_info_text(view)), None, None, None);
         attroff(COLOR_PAIR(CP_BORDER));
 
@@ -245,20 +287,20 @@ impl Tui {
         let playlist_bottom = self.rows - 2; // exclusive
         let playlist_height = (playlist_bottom - playlist_top).max(0) as usize;
         let thumb = scrollbar_thumb(view.filtered.len(), playlist_height, view.scroll_offset);
-        let columns = ListColumns::new(view.tracks, inner);
+        let columns = ListColumns::new(view.tracks, inner, &self.glyphs);
         for row in 0..playlist_height {
             let spans = match view.filtered.get(row + view.scroll_offset) {
-                Some(&idx) => track_row(view, idx, &columns),
+                Some(&idx) => track_row(view, idx, &columns, &self.glyphs),
                 None => vec![Span::new(" ".repeat(inner), COLOR_PAIR(CP_FILENAMES))],
             };
             let on_thumb = thumb.as_ref().is_some_and(|t| t.contains(&row));
             self.boxed_row(playlist_top + row as i32, &spans,
-                           if on_thumb { SCROLL_THUMB } else { b.vert });
+                           if on_thumb { &self.glyphs.scroll_thumb } else { &b.vert });
         }
 
         // Bottom border
         attron(COLOR_PAIR(CP_BORDER));
-        self.draw_hline(self.rows - 2, b.bot_left, b.horiz, b.bot_right, None, None, None, None);
+        self.draw_hline(self.rows - 2, &b.bot_left, &b.horiz, &b.bot_right, None, None, None, None);
         attroff(COLOR_PAIR(CP_BORDER));
 
         // Command line, below the box
@@ -276,7 +318,7 @@ impl Tui {
     fn boxed_row(&self, y: i32, spans: &[Span], right: &str) {
         mv(y, 0);
         attron(COLOR_PAIR(CP_BORDER));
-        addstr(self.border.vert);
+        addstr(&self.glyphs.border.vert);
         attroff(COLOR_PAIR(CP_BORDER));
         put(spans);
         attron(COLOR_PAIR(CP_BORDER));
@@ -288,15 +330,16 @@ impl Tui {
 
     /// Playback state, then the repeat mode: "▶ ⟳1"
     fn status_text(&self, view: &View) -> String {
+        let g = &self.glyphs;
         let symbol = if view.current_index.is_some() {
-            if view.paused { "Ⅱ" } else { "▶" }
+            if view.paused { &g.pause } else { &g.play }
         } else {
-            "■"
+            &g.stop
         };
         match view.repeat {
             RepeatMode::Off => symbol.to_string(),
-            RepeatMode::Track => format!("{symbol} ⟳1"),
-            RepeatMode::List => format!("{symbol} ⟳"),
+            RepeatMode::Track => format!("{symbol} {}", g.repeat_track),
+            RepeatMode::List => format!("{symbol} {}", g.repeat_list),
         }
     }
 
@@ -314,7 +357,7 @@ impl Tui {
 
     /// "🔊 70%", once mpv has told the volume
     fn volume_text(&self, view: &View) -> Option<String> {
-        view.volume.map(|v| format!("🔊 {:.0}%", v))
+        view.volume.map(|v| format!("{} {:.0}%", self.glyphs.volume, v))
     }
 
     /// Position of the playing track in the playlist: "7/89"
@@ -346,7 +389,9 @@ impl Tui {
         if !view.genre_filter.is_empty() {
             parts.push(format!("genre: {}", view.genre_filter));
         }
-        format!("≣ {}", parts.join(" · ")).trim_end().to_string()
+        format!("{} {}", self.glyphs.list, parts.join(&self.glyphs.separator))
+            .trim_end()
+            .to_string()
     }
 
     /// The progress bar, `width` cells: played part (and playhead with a 🬋
@@ -366,12 +411,12 @@ impl Tui {
             }
             Some(h) => (h / 2, None),
         };
-        let mut played_text = self.progress_char.repeat(played);
+        let mut played_text = self.glyphs.progress.repeat(played);
         played_text.push_str(tip.unwrap_or(""));
         let remaining = width - played - usize::from(tip.is_some());
         vec![
             Span::new(played_text, COLOR_PAIR(CP_PROGRESS) | A_BOLD()),
-            Span::new(self.progress_char.repeat(remaining), COLOR_PAIR(CP_PROGRESS_BG) | A_DIM()),
+            Span::new(self.glyphs.progress.repeat(remaining), COLOR_PAIR(CP_PROGRESS_BG) | A_DIM()),
         ]
     }
 
@@ -379,7 +424,7 @@ impl Tui {
     /// `title` framed one cell from the left edge (or the right edge if
     /// `on_right`). The title is dropped when it does not fit.
     fn box_line(&self, left: &str, right: &str, title: &str, inner: usize, on_right: bool) -> String {
-        let b = self.border;
+        let b = &self.glyphs.border;
         let framed = format!("{} {} {}", b.title_left, title, b.title_right);
         let len = framed.width();
         if len + 2 > inner {
@@ -403,7 +448,7 @@ impl Tui {
     /// Draw the key help as a centered box over the current screen,
     /// starting at the `scroll`-th key.
     pub fn draw_help(&self, scroll: usize) {
-        let b = self.border;
+        let b = &self.glyphs.border;
         let key_w = KEYS.iter().map(|(k, _)| k.width()).max().unwrap_or(0);
         let desc_w = KEYS.iter().map(|(_, d)| d.width()).max().unwrap_or(0);
         // " key  desc " inside the borders
@@ -418,13 +463,13 @@ impl Tui {
 
         let footer = if visible < KEYS.len() { "↑↓ scroll · h/? close" } else { "h/? close" };
         attron(COLOR_PAIR(CP_BORDER));
-        mvaddstr(y0, x0, &self.box_line(b.top_left, b.top_right, "Keys", inner, false));
+        mvaddstr(y0, x0, &self.box_line(&b.top_left, &b.top_right, "Keys", inner, false));
         attroff(COLOR_PAIR(CP_BORDER));
 
         for (row, (key, desc)) in KEYS.iter().skip(scroll).take(visible).enumerate() {
             let y = y0 + 1 + row as i32;
             attron(COLOR_PAIR(CP_BORDER));
-            mvaddstr(y, x0, b.vert);
+            mvaddstr(y, x0, &b.vert);
             attroff(COLOR_PAIR(CP_BORDER));
             let key_cell = truncate_str(&format!(" {key:<key_w$}  "), inner);
             let desc_room = inner.saturating_sub(key_cell.width() + 1);
@@ -435,13 +480,13 @@ impl Tui {
             addstr(&format!("{} ", fit_str(desc, desc_room)));
             attroff(COLOR_PAIR(CP_FILENAMES));
             attron(COLOR_PAIR(CP_BORDER));
-            addstr(b.vert);
+            addstr(&b.vert);
             attroff(COLOR_PAIR(CP_BORDER));
         }
 
         attron(COLOR_PAIR(CP_BORDER));
         mvaddstr(y0 + 1 + visible as i32, x0,
-                 &self.box_line(b.bot_left, b.bot_right, footer, inner, true));
+                 &self.box_line(&b.bot_left, &b.bot_right, footer, inner, true));
         attroff(COLOR_PAIR(CP_BORDER));
     }
 }
@@ -481,9 +526,10 @@ impl ListColumns {
     /// For rows `inner` cells wide. Artist column: up to a third of the
     /// room, no wider than the longest artist; none at all when no track has
     /// one. "  " separates it from the title.
-    fn new(tracks: &[Track], inner: usize) -> Self {
-        // playing(2) + selected(1) + "  "(2) + "MM:SS"(5) + " "(1) = 11
-        let names = inner.saturating_sub(11);
+    fn new(tracks: &[Track], inner: usize, glyphs: &Glyphs) -> Self {
+        // playing + selected markers, "  ", "MM:SS", " "
+        let meta = glyphs.playing.width() + glyphs.selected.width() + 2 + 5 + 1;
+        let names = inner.saturating_sub(meta);
         let longest_artist = tracks.iter().map(|t| t.artist.width()).max().unwrap_or(0);
         let artist = longest_artist.min(names.saturating_sub(2) / 3);
         let title = if artist > 0 { names - artist - 2 } else { names };
@@ -492,7 +538,7 @@ impl ListColumns {
 }
 
 /// One playlist row: markers, artist and title columns, duration.
-fn track_row(view: &View, idx: usize, columns: &ListColumns) -> Vec<Span> {
+fn track_row(view: &View, idx: usize, columns: &ListColumns, glyphs: &Glyphs) -> Vec<Span> {
     let is_cursor = idx == view.cursor;
     let is_selected = view.selected.contains(&idx);
     let is_playing = view.current_index == Some(idx);
@@ -515,8 +561,11 @@ fn track_row(view: &View, idx: usize, columns: &ListColumns) -> Vec<Span> {
         COLOR_PAIR(CP_TIMES)
     };
 
-    let playing_marker = if is_playing { "> " } else { "  " };
-    let selected_marker = if is_selected { "+" } else { " " };
+    let marker = |glyph: &str, on: bool| {
+        if on { glyph.to_string() } else { " ".repeat(glyph.width()) }
+    };
+    let playing_marker = marker(&glyphs.playing, is_playing);
+    let selected_marker = marker(&glyphs.selected, is_selected);
     let track = &view.tracks[idx];
     let names = if columns.artist > 0 {
         format!("{}  {}", fit_str(&track.artist, columns.artist),
@@ -576,7 +625,6 @@ fn progress_halves(pos: f64, total: f64, width: usize) -> Option<usize> {
     Some(((ratio * halves as f64).round() as usize).min(halves))
 }
 
-const SCROLL_THUMB: &str = "┃";
 
 /// Rows of the right border covered by the scrollbar thumb, for a list of
 /// `total` items shown `height` at a time from `offset`. None when the whole
@@ -638,12 +686,4 @@ fn fit_str(s: &str, width: usize) -> String {
     let used = fitted.width();
     fitted.push_str(&" ".repeat(width - used));
     fitted
-}
-
-pub fn border_chars(config: &Config) -> &'static BorderChars {
-    match config.border_style.to_lowercase().as_str() {
-        "single" => &BORDER_SINGLE,
-        "rounded" => &BORDER_ROUNDED,
-        _ => &BORDER_DOUBLE,
-    }
 }
