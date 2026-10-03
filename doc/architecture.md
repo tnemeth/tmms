@@ -18,7 +18,7 @@ binary works on desktop Linux and on Android/Termux — see
 ```
 tmms/
 ├── Cargo.toml          External dependencies
-├── Makefile            Build / install / uninstall / clean targets
+├── Makefile            Build / install / uninstall / clean (keeps the release binary) / mrproper (removes everything generated) targets
 ├── files/              Laid out like ~/.config/tmms/, ready to copy there
 │   ├── config.toml     Default configuration file (shipped with the binary)
 │   ├── styles/         Built-in style themes, embedded in the binary

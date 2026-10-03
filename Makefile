@@ -14,7 +14,7 @@ else
   SUDO        :=
 endif
 
-.PHONY: all build install uninstall clean
+.PHONY: all build install uninstall clean mrproper
 
 all: build
 
@@ -38,5 +38,18 @@ uninstall:
 	@echo "✓ $(BINARY) removed from $(INSTALL_DIR)"
 	@echo "  Config kept at $(CONFIG_DIR) (remove manually if desired)"
 
+# Remove the build files but the release binary, kept for a later install
 clean:
+	@if [ -f "$(RELEASE)" ]; then \
+		kept=$$(mktemp) && cp -p "$(RELEASE)" "$$kept" && \
+		$(CARGO) clean && \
+		mkdir -p "$(dir $(RELEASE))" && mv "$$kept" "$(RELEASE)" && \
+		echo "✓ Cleaned; release binary kept at $(RELEASE)"; \
+	else \
+		$(CARGO) clean; \
+	fi
+
+# Remove every generated file, the release binary included
+mrproper:
 	$(CARGO) clean
+	rm -rf "$(SCRIPT_DIR)target"
