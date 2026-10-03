@@ -247,7 +247,6 @@ impl Player {
         }));
     }
 
-    #[allow(dead_code)]
     pub fn set_pause(&self, pause: bool) {
         let _ = self.send_command(&serde_json::json!({
             "command": ["set_property", "pause", pause]

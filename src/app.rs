@@ -196,6 +196,9 @@ impl App {
     fn play_track(&mut self, index: usize) {
         if index < self.tracks.len() {
             let path = self.tracks[index].path.to_string_lossy().to_string();
+            // mpv's pause outlives the file: lift it, or a track picked while
+            // paused would load paused
+            self.player.set_pause(false);
             self.player.load_file(&path);
             self.current_index = Some(index);
             self.time_pos = 0.0;
