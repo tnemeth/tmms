@@ -367,7 +367,16 @@ impl App {
                     .collect();
                 let kept = order.iter().map(|&i| self.tracks[i].clone()).collect();
                 self.tracks = kept;
+                let was_playing = self.current_index.is_some();
                 self.follow_order(&order);
+                // The playing track's file is gone: stop it rather than play
+                // on a track the playlist no longer shows
+                if was_playing && self.current_index.is_none() {
+                    self.player.stop();
+                    self.time_pos = 0.0;
+                    self.duration = 0.0;
+                    self.paused = false;
+                }
                 self.cursor = cursor_path
                     .and_then(|p| self.tracks.iter().position(|t| t.path == p))
                     .unwrap_or(self.cursor.min(self.tracks.len().saturating_sub(1)));

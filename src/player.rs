@@ -241,6 +241,13 @@ impl Player {
         }));
     }
 
+    /// Stop playback, unloading the current file.
+    pub fn stop(&self) {
+        let _ = self.send_command(&serde_json::json!({
+            "command": ["stop"]
+        }));
+    }
+
     pub fn toggle_pause(&self) {
         let _ = self.send_command(&serde_json::json!({
             "command": ["cycle", "pause"]
