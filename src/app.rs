@@ -17,6 +17,8 @@ pub struct App {
     pub cursor: usize,
     pub scroll_offset: usize,
     pub time_pos: f64,
+    /// When `time_pos` was last known, to extrapolate it while playing
+    pub time_pos_at: Instant,
     pub duration: f64,
     pub paused: bool,
     pub show_remaining: bool,
@@ -134,6 +136,7 @@ impl App {
             cursor: 0,
             scroll_offset: 0,
             time_pos: 0.0,
+            time_pos_at: Instant::now(),
             duration: 0.0,
             paused: false,
             show_remaining: false,
@@ -202,7 +205,7 @@ impl App {
                 app.player.load_file_paused_at(&track.path.to_string_lossy(), start);
                 let path = track.path.clone();
                 app.analyze(&path);
-                app.time_pos = start;
+                app.set_time_pos(start);
                 app.paused = true;
             } else {
                 app.current_index = None;
@@ -256,7 +259,7 @@ impl App {
             self.player.set_pause(false);
             self.player.load_file(&path);
             self.current_index = Some(index);
-            self.time_pos = 0.0;
+            self.set_time_pos(0.0);
             self.paused = false;
             let track_path = self.tracks[index].path.clone();
             self.analyze(&track_path);
@@ -392,7 +395,7 @@ impl App {
                 // on a track the playlist no longer shows
                 if was_playing && self.current_index.is_none() {
                     self.player.stop();
-                    self.time_pos = 0.0;
+                    self.set_time_pos(0.0);
                     self.duration = 0.0;
                     self.paused = false;
                 }
@@ -424,6 +427,19 @@ impl App {
         }
     }
 
+    fn set_time_pos(&mut self, time: f64) {
+        self.time_pos = time;
+        self.time_pos_at = Instant::now();
+    }
+
+    /// The playback position now: the last one mpv gave, plus the time
+    /// elapsed since while playing, so that it moves smoothly between two
+    /// answers of mpv.
+    fn playback_time(&self) -> f64 {
+        let playing = self.current_index.is_some() && !self.paused;
+        extrapolate(self.time_pos, self.time_pos_at.elapsed(), playing, self.duration)
+    }
+
     fn toggle_pause(&mut self) {
         self.player.toggle_pause();
         self.paused = !self.paused;
@@ -436,7 +452,7 @@ impl App {
             self.play_track(next);
         } else {
             self.current_index = None;
-            self.time_pos = 0.0;
+            self.set_time_pos(0.0);
             self.duration = 0.0;
         }
     }
@@ -726,7 +742,7 @@ impl App {
             current_index: self.current_index,
             cursor: self.cursor,
             scroll_offset: self.scroll_offset,
-            time_pos: self.time_pos,
+            time_pos: self.playback_time(),
             duration: self.duration,
             paused: self.paused,
             show_remaining: self.show_remaining,
@@ -983,9 +999,7 @@ impl App {
 
     fn handle_player_event(&mut self, evt: PlayerEvent, end_file: &mut bool) {
         match evt {
-            PlayerEvent::TimePos(t) => {
-                self.time_pos = t;
-            }
+            PlayerEvent::TimePos(t) => self.set_time_pos(t),
             PlayerEvent::Duration(d) => {
                 self.duration = d;
             }
@@ -1169,4 +1183,29 @@ fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())
+}
+
+/// `time` seconds known `since` ago, moved on by the elapsed time while
+/// `playing`, without going past the track's `duration` (when known).
+fn extrapolate(time: f64, since: Duration, playing: bool, duration: f64) -> f64 {
+    if !playing || !time.is_finite() {
+        return time;
+    }
+    let now = time + since.as_secs_f64();
+    if duration > 0.0 { now.min(duration) } else { now }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn extrapolation_moves_on_while_playing() {
+        let half = Duration::from_millis(500);
+        assert_eq!(extrapolate(10.0, half, true, 60.0), 10.5);
+        assert_eq!(extrapolate(10.0, half, false, 60.0), 10.0, "paused");
+        assert_eq!(extrapolate(59.8, half, true, 60.0), 60.0, "past the end");
+        assert_eq!(extrapolate(10.0, half, true, 0.0), 10.5, "unknown duration");
+        assert!(extrapolate(f64::NAN, half, true, 60.0).is_nan());
+    }
 }
