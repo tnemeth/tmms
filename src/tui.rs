@@ -204,100 +204,156 @@ impl Tui {
     }
 
     pub fn draw(&self, view: &View) {
-        let View {
-            tracks, current_index, cursor, scroll_offset, time_pos, duration,
-            paused, show_remaining, volume, repeat, selected, command_line,
-            command_is_error, filtered, genre_filter, sort_label, command_mode,
-            command_prompt, command_buffer,
-        } = *view;
         erase();
+        let inner = (self.cols - 2).max(0) as usize;
+        let b = self.border;
 
-        let cols = self.cols;
-        let rows = self.rows;
-
-        // === Top box (now playing) ===
-        let now_str = if let Some(idx) = current_index {
-            if idx < tracks.len() {
-                tracks[idx].display_name()
-            } else {
-                String::new()
-            }
-        } else {
-            String::new()
-        };
-
-        let status_symbol = if current_index.is_some() {
-            if paused { "Ⅱ" } else { "▶" }
-        } else {
-            "■"
-        };
-        let status_text = match repeat {
-            RepeatMode::Off => status_symbol.to_string(),
-            RepeatMode::Track => format!("{status_symbol} ⟳1"),
-            RepeatMode::List => format!("{status_symbol} ⟳"),
-        };
-
-        let shown_time = if !show_remaining {
-            fmt_time(time_pos)
-        } else if duration > 0.0 && time_pos.is_finite() {
-            format!("-{}", fmt_time((duration - time_pos).max(0.0)))
-        } else {
-            fmt_time(-1.0)
-        };
-        let mut time_str = format!("{} / {}", shown_time, fmt_time(duration));
-        if let Some(v) = volume {
-            time_str = format!("🔊 {:.0}% · {}", v, time_str);
+        // Top border (row 0): status on the left, volume and time on the right
+        let mut right = self.time_text(view);
+        if let Some(volume) = self.volume_text(view) {
+            right = format!("{volume} · {right}");
         }
-
-        // Top border line (row 0)
         attron(COLOR_PAIR(CP_BORDER));
-        self.draw_hline(0, self.border.top_left, self.border.horiz, self.border.top_right,
-            Some(&status_text), Some(CP_STATUS), Some(&time_str), Some(CP_TIMES));
+        self.draw_hline(0, b.top_left, b.horiz, b.top_right,
+            Some(&self.status_text(view)), Some(CP_STATUS), Some(&right), Some(CP_TIMES));
         attroff(COLOR_PAIR(CP_BORDER));
 
         // Position of the playing track in the playlist (row 1)
-        mv(1, 0);
-        attron(COLOR_PAIR(CP_BORDER));
-        addstr(self.border.vert);
-        attroff(COLOR_PAIR(CP_BORDER));
-        let position = current_index
-            .filter(|&idx| idx < tracks.len())
-            .map(|idx| format!("{}/{}", idx + 1, tracks.len()))
-            .unwrap_or_default();
-        let width = (cols - 2).max(0) as usize;
-        attron(COLOR_PAIR(CP_TIMES));
-        addstr(&format!(" {}", fit_str(&position, width.saturating_sub(1))));
-        attroff(COLOR_PAIR(CP_TIMES));
-        attron(COLOR_PAIR(CP_BORDER));
-        addstr(self.border.vert);
-        attroff(COLOR_PAIR(CP_BORDER));
+        let position = format!(" {}", fit_str(&self.position_text(view), inner.saturating_sub(1)));
+        self.boxed_row(1, &[Span::new(position, COLOR_PAIR(CP_TIMES))], b.vert);
 
         // Now playing line (row 2)
-        mv(2, 0);
+        let title = format!(" {}", fit_str(&self.title_text(view), inner.saturating_sub(1)));
+        self.boxed_row(2, &[Span::new(title, COLOR_PAIR(CP_NOW_PLAYING))], b.vert);
+
+        // Progress bar line (row 3), one blank cell on each side
+        let mut bar = vec![Span::plain(if inner > 0 { " " } else { "" })];
+        bar.extend(self.progress_bar(view, inner.saturating_sub(2)));
+        bar.push(Span::plain(if inner > 1 { " " } else { "" }));
+        self.boxed_row(3, &bar, b.vert);
+
+        // Playlist separator (row 4)
+        attron(COLOR_PAIR(CP_BORDER));
+        self.draw_hline(4, b.mid_left, b.horiz, b.mid_right,
+            Some(&self.list_info_text(view)), None, None, None);
+        attroff(COLOR_PAIR(CP_BORDER));
+
+        // === Playlist area ===
+        // rows: 0=top border, 1=position, 2=now playing, 3=progress, 4=separator,
+        //       5..rows-3=tracks, rows-2=bottom border, rows-1=command line
+        let playlist_top = 5;
+        let playlist_bottom = self.rows - 2; // exclusive
+        let playlist_height = (playlist_bottom - playlist_top).max(0) as usize;
+        let thumb = scrollbar_thumb(view.filtered.len(), playlist_height, view.scroll_offset);
+        let columns = ListColumns::new(view.tracks, inner);
+        for row in 0..playlist_height {
+            let spans = match view.filtered.get(row + view.scroll_offset) {
+                Some(&idx) => track_row(view, idx, &columns),
+                None => vec![Span::new(" ".repeat(inner), COLOR_PAIR(CP_FILENAMES))],
+            };
+            let on_thumb = thumb.as_ref().is_some_and(|t| t.contains(&row));
+            self.boxed_row(playlist_top + row as i32, &spans,
+                           if on_thumb { SCROLL_THUMB } else { b.vert });
+        }
+
+        // Bottom border
+        attron(COLOR_PAIR(CP_BORDER));
+        self.draw_hline(self.rows - 2, b.bot_left, b.horiz, b.bot_right, None, None, None, None);
+        attroff(COLOR_PAIR(CP_BORDER));
+
+        // Command line, below the box
+        let (line, cursor_x) = status_line(view, self.cols.max(0) as usize);
+        mv(self.rows - 1, 0);
+        put(&line);
+        // The cursor, visible while typing, goes right after the text
+        if let Some(x) = cursor_x {
+            mv(self.rows - 1, x as i32);
+        }
+    }
+
+    /// One row inside the box: left border, `spans`, then `right` (the right
+    /// border, or the scrollbar thumb).
+    fn boxed_row(&self, y: i32, spans: &[Span], right: &str) {
+        mv(y, 0);
         attron(COLOR_PAIR(CP_BORDER));
         addstr(self.border.vert);
         attroff(COLOR_PAIR(CP_BORDER));
-
-        attron(COLOR_PAIR(CP_NOW_PLAYING));
-        let display_width = (cols - 2).max(0) as usize;
-        let padded = format!(" {}", fit_str(&now_str, display_width.saturating_sub(1)));
-        addstr(&padded);
-        attroff(COLOR_PAIR(CP_NOW_PLAYING));
-
+        put(spans);
         attron(COLOR_PAIR(CP_BORDER));
-        addstr(self.border.vert);
+        addstr(right);
         attroff(COLOR_PAIR(CP_BORDER));
+    }
 
-        // Progress bar line (row 3): " ▬▬▬▬▬▬ " — played part (and playhead
-        // with a 🬋 bar) in CP_PROGRESS, remaining part dimmed in
-        // CP_PROGRESS_BG
-        mv(3, 0);
-        attron(COLOR_PAIR(CP_BORDER));
-        addstr(self.border.vert);
-        attroff(COLOR_PAIR(CP_BORDER));
-        let inner = (cols - 2).max(0) as usize;
-        let bar_width = inner.saturating_sub(2);
-        let halves = current_index.and_then(|_| progress_halves(time_pos, duration, bar_width));
+    // === Widgets: each one renders a piece of the view ===
+
+    /// Playback state, then the repeat mode: "▶ ⟳1"
+    fn status_text(&self, view: &View) -> String {
+        let symbol = if view.current_index.is_some() {
+            if view.paused { "Ⅱ" } else { "▶" }
+        } else {
+            "■"
+        };
+        match view.repeat {
+            RepeatMode::Off => symbol.to_string(),
+            RepeatMode::Track => format!("{symbol} ⟳1"),
+            RepeatMode::List => format!("{symbol} ⟳"),
+        }
+    }
+
+    /// Elapsed (or remaining) time and duration: "01:23 / 04:56"
+    fn time_text(&self, view: &View) -> String {
+        let shown = if !view.show_remaining {
+            fmt_time(view.time_pos)
+        } else if view.duration > 0.0 && view.time_pos.is_finite() {
+            format!("-{}", fmt_time((view.duration - view.time_pos).max(0.0)))
+        } else {
+            fmt_time(-1.0)
+        };
+        format!("{} / {}", shown, fmt_time(view.duration))
+    }
+
+    /// "🔊 70%", once mpv has told the volume
+    fn volume_text(&self, view: &View) -> Option<String> {
+        view.volume.map(|v| format!("🔊 {:.0}%", v))
+    }
+
+    /// Position of the playing track in the playlist: "7/89"
+    fn position_text(&self, view: &View) -> String {
+        view.current_index
+            .filter(|&idx| idx < view.tracks.len())
+            .map(|idx| format!("{}/{}", idx + 1, view.tracks.len()))
+            .unwrap_or_default()
+    }
+
+    /// "Artist - Title" of the playing track
+    fn title_text(&self, view: &View) -> String {
+        view.current_index
+            .and_then(|idx| view.tracks.get(idx))
+            .map(|t| t.display_name())
+            .unwrap_or_default()
+    }
+
+    /// Cursor position in the visible list, then the sort order and the
+    /// genre filter if any: "≣ 12/240 · artist · genre: rock"
+    fn list_info_text(&self, view: &View) -> String {
+        let mut parts = Vec::new();
+        if let Some(pos) = view.filtered.iter().position(|&i| i == view.cursor) {
+            parts.push(format!("{}/{}", pos + 1, view.filtered.len()));
+        }
+        if let Some(sort) = view.sort_label {
+            parts.push(sort.to_string());
+        }
+        if !view.genre_filter.is_empty() {
+            parts.push(format!("genre: {}", view.genre_filter));
+        }
+        format!("≣ {}", parts.join(" · ")).trim_end().to_string()
+    }
+
+    /// The progress bar, `width` cells: played part (and playhead with a 🬋
+    /// bar) in CP_PROGRESS, remaining part dimmed in CP_PROGRESS_BG
+    fn progress_bar(&self, view: &View, width: usize) -> Vec<Span> {
+        let halves = view.current_index
+            .and_then(|_| progress_halves(view.time_pos, view.duration, width));
         // The playhead sits on the last played half cell: the left half of
         // its cell, or the right half after a played left half. Without it,
         // the bar only counts whole played cells.
@@ -310,151 +366,13 @@ impl Tui {
             }
             Some(h) => (h / 2, None),
         };
-        addstr(if inner > 0 { " " } else { "" });
-        attron(COLOR_PAIR(CP_PROGRESS) | A_BOLD());
-        addstr(&self.progress_char.repeat(played));
-        addstr(tip.unwrap_or(""));
-        attroff(COLOR_PAIR(CP_PROGRESS) | A_BOLD());
-        attron(COLOR_PAIR(CP_PROGRESS_BG) | A_DIM());
-        addstr(&self.progress_char.repeat(bar_width - played - usize::from(tip.is_some())));
-        attroff(COLOR_PAIR(CP_PROGRESS_BG) | A_DIM());
-        addstr(if inner > 1 { " " } else { "" });
-        attron(COLOR_PAIR(CP_BORDER));
-        addstr(self.border.vert);
-        attroff(COLOR_PAIR(CP_BORDER));
-
-        // Playlist separator (row 4), showing the cursor position in the
-        // visible list, then the sort order and the genre filter if any
-        let mut parts = Vec::new();
-        if let Some(pos) = filtered.iter().position(|&i| i == cursor) {
-            parts.push(format!("{}/{}", pos + 1, filtered.len()));
-        }
-        if let Some(sort) = sort_label {
-            parts.push(sort.to_string());
-        }
-        if !genre_filter.is_empty() {
-            parts.push(format!("genre: {}", genre_filter));
-        }
-        let playlist_title = format!("≣ {}", parts.join(" · ")).trim_end().to_string();
-        attron(COLOR_PAIR(CP_BORDER));
-        self.draw_hline(4, self.border.mid_left, self.border.horiz, self.border.mid_right, Some(&playlist_title), None, None, None);
-        attroff(COLOR_PAIR(CP_BORDER));
-
-        // === Playlist area ===
-        // rows: 0=top border, 1=position, 2=now playing, 3=progress, 4=separator,
-        //       5..rows-3=tracks, rows-2=bottom border, rows-1=command line
-        let playlist_top = 5;
-        let playlist_bottom = rows - 2; // exclusive
-        let playlist_height = (playlist_bottom - playlist_top).max(0) as usize;
-        let thumb = scrollbar_thumb(filtered.len(), playlist_height, scroll_offset);
-
-        // playing(2) + selected(1) + "  "(2) + "MM:SS"(5) + " "(1) = 11
-        let meta_width = 11;
-        let names_width = ((cols - 2).max(0) as usize).saturating_sub(meta_width);
-        // Artist column: up to a third of the room, no wider than the longest
-        // artist; none at all when no track has one. "  " separates it from
-        // the title.
-        let longest_artist = tracks.iter().map(|t| t.artist.width()).max().unwrap_or(0);
-        let artist_width = longest_artist.min(names_width.saturating_sub(2) / 3);
-        let title_width = if artist_width > 0 { names_width - artist_width - 2 } else { names_width };
-
-        for row in 0..playlist_height {
-            let list_idx = row + scroll_offset;
-            let track_idx_opt = filtered.get(list_idx).copied();
-            let y = playlist_top + row as i32;
-            mv(y, 0);
-
-            attron(COLOR_PAIR(CP_BORDER));
-            addstr(self.border.vert);
-            attroff(COLOR_PAIR(CP_BORDER));
-
-            let inner = (cols - 2).max(0) as usize;
-
-            if let Some(track_idx) = track_idx_opt {
-                let is_cursor = track_idx == cursor;
-                let is_selected = selected.contains(&track_idx);
-                let is_playing = current_index == Some(track_idx);
-
-                let name_attr = if is_cursor && is_playing {
-                    COLOR_PAIR(CP_NOW_PLAYING) | A_REVERSE()
-                } else if is_cursor {
-                    A_REVERSE()
-                } else if is_playing {
-                    COLOR_PAIR(CP_NOW_PLAYING)
-                } else if is_selected {
-                    COLOR_PAIR(CP_CURSOR)   // "selected" color as plain text, no reverse
-                } else {
-                    COLOR_PAIR(CP_FILENAMES)
-                };
-                // Times: reverse only on cursor row, plain CP_TIMES otherwise
-                let time_attr = if is_cursor {
-                    COLOR_PAIR(CP_TIMES) | A_REVERSE()
-                } else {
-                    COLOR_PAIR(CP_TIMES)
-                };
-
-                let playing_marker = if is_playing { "> " } else { "  " };
-                let selected_marker = if is_selected { "+" } else { " " };
-                let track = &tracks[track_idx];
-                let dur_str = track.duration_str();
-
-                // Name part: artist and title columns
-                let names = if artist_width > 0 {
-                    format!("{}  {}", fit_str(&track.artist, artist_width),
-                            fit_str(&track.title, title_width))
-                } else {
-                    fit_str(&track.title, title_width)
-                };
-                attron(name_attr);
-                addstr(&format!("{}{}{}  ", playing_marker, selected_marker, names));
-                attroff(name_attr);
-
-                // Duration part in CP_TIMES
-                attron(time_attr);
-                addstr(&format!("{} ", dur_str));
-                attroff(time_attr);
-            } else {
-                // Empty row
-                attron(COLOR_PAIR(CP_FILENAMES));
-                let blank = format!("{:<width$}", "", width = inner);
-                addstr(&blank);
-                attroff(COLOR_PAIR(CP_FILENAMES));
-            }
-
-            attron(COLOR_PAIR(CP_BORDER));
-            let on_thumb = thumb.as_ref().is_some_and(|t| t.contains(&row));
-            addstr(if on_thumb { SCROLL_THUMB } else { self.border.vert });
-            attroff(COLOR_PAIR(CP_BORDER));
-        }
-
-        // Bottom border
-        attron(COLOR_PAIR(CP_BORDER));
-        self.draw_hline(rows - 2, self.border.bot_left, self.border.horiz, self.border.bot_right, None, None, None, None);
-        attroff(COLOR_PAIR(CP_BORDER));
-
-        // Command line — genuine video-inverse of terminal default colors,
-        // or of the error color for an error message
-        mv(rows - 1, 0);
-        let cmd_attr = if command_is_error && !command_mode {
-            COLOR_PAIR(CP_ERROR) | A_REVERSE()
-        } else {
-            A_REVERSE()
-        };
-        attron(cmd_attr);
-        let cmd_str = if command_mode {
-            input_line(command_prompt, command_buffer, cols.max(0) as usize)
-        } else if !command_line.is_empty() {
-            command_line.to_string()
-        } else {
-            "> ".to_string()
-        };
-        let cmd_padded = fit_str(&cmd_str, cols.max(0) as usize);
-        addstr(&cmd_padded);
-        attroff(cmd_attr);
-        // The cursor, visible while typing, goes right after the text
-        if command_mode {
-            mv(rows - 1, cmd_str.width() as i32);
-        }
+        let mut played_text = self.progress_char.repeat(played);
+        played_text.push_str(tip.unwrap_or(""));
+        let remaining = width - played - usize::from(tip.is_some());
+        vec![
+            Span::new(played_text, COLOR_PAIR(CP_PROGRESS) | A_BOLD()),
+            Span::new(self.progress_char.repeat(remaining), COLOR_PAIR(CP_PROGRESS_BG) | A_DIM()),
+        ]
     }
 
     /// One horizontal box border, `inner` cells wide between the corners, with
@@ -526,6 +444,110 @@ impl Tui {
                  &self.box_line(b.bot_left, b.bot_right, footer, inner, true));
         attroff(COLOR_PAIR(CP_BORDER));
     }
+}
+
+/// A piece of text drawn with the given attributes.
+struct Span {
+    text: String,
+    attr: attr_t,
+}
+
+impl Span {
+    fn new(text: impl Into<String>, attr: attr_t) -> Self {
+        Span { text: text.into(), attr }
+    }
+
+    fn plain(text: impl Into<String>) -> Self {
+        Span::new(text, 0)
+    }
+}
+
+/// Draw `spans` from the current position.
+fn put(spans: &[Span]) {
+    for span in spans {
+        attron(span.attr);
+        addstr(&span.text);
+        attroff(span.attr);
+    }
+}
+
+/// Column widths of the playlist rows, shared by all rows of a frame.
+struct ListColumns {
+    artist: usize,
+    title: usize,
+}
+
+impl ListColumns {
+    /// For rows `inner` cells wide. Artist column: up to a third of the
+    /// room, no wider than the longest artist; none at all when no track has
+    /// one. "  " separates it from the title.
+    fn new(tracks: &[Track], inner: usize) -> Self {
+        // playing(2) + selected(1) + "  "(2) + "MM:SS"(5) + " "(1) = 11
+        let names = inner.saturating_sub(11);
+        let longest_artist = tracks.iter().map(|t| t.artist.width()).max().unwrap_or(0);
+        let artist = longest_artist.min(names.saturating_sub(2) / 3);
+        let title = if artist > 0 { names - artist - 2 } else { names };
+        ListColumns { artist, title }
+    }
+}
+
+/// One playlist row: markers, artist and title columns, duration.
+fn track_row(view: &View, idx: usize, columns: &ListColumns) -> Vec<Span> {
+    let is_cursor = idx == view.cursor;
+    let is_selected = view.selected.contains(&idx);
+    let is_playing = view.current_index == Some(idx);
+
+    let name_attr = if is_cursor && is_playing {
+        COLOR_PAIR(CP_NOW_PLAYING) | A_REVERSE()
+    } else if is_cursor {
+        A_REVERSE()
+    } else if is_playing {
+        COLOR_PAIR(CP_NOW_PLAYING)
+    } else if is_selected {
+        COLOR_PAIR(CP_CURSOR)   // "selected" color as plain text, no reverse
+    } else {
+        COLOR_PAIR(CP_FILENAMES)
+    };
+    // Times: reverse only on cursor row, plain CP_TIMES otherwise
+    let time_attr = if is_cursor {
+        COLOR_PAIR(CP_TIMES) | A_REVERSE()
+    } else {
+        COLOR_PAIR(CP_TIMES)
+    };
+
+    let playing_marker = if is_playing { "> " } else { "  " };
+    let selected_marker = if is_selected { "+" } else { " " };
+    let track = &view.tracks[idx];
+    let names = if columns.artist > 0 {
+        format!("{}  {}", fit_str(&track.artist, columns.artist),
+                fit_str(&track.title, columns.title))
+    } else {
+        fit_str(&track.title, columns.title)
+    };
+    vec![
+        Span::new(format!("{}{}{}  ", playing_marker, selected_marker, names), name_attr),
+        Span::new(format!("{} ", track.duration_str()), time_attr),
+    ]
+}
+
+/// The status line, `width` cells: what is being typed, or else the message,
+/// search reminder or hint. Reverse video, in the error color for an error.
+/// Also returns where the cursor goes while typing.
+fn status_line(view: &View, width: usize) -> (Vec<Span>, Option<usize>) {
+    let attr = if view.command_is_error && !view.command_mode {
+        COLOR_PAIR(CP_ERROR) | A_REVERSE()
+    } else {
+        A_REVERSE()
+    };
+    let text = if view.command_mode {
+        input_line(view.command_prompt, view.command_buffer, width)
+    } else if !view.command_line.is_empty() {
+        view.command_line.to_string()
+    } else {
+        "> ".to_string()
+    };
+    let cursor_x = view.command_mode.then(|| text.width());
+    (vec![Span::new(fit_str(&text, width), attr)], cursor_x)
 }
 
 fn fmt_time(secs: f64) -> String {

@@ -40,7 +40,7 @@ tmms/
 |---|---|
 | `main` | Parse the command line (`-h`/`--help`, optional path), install panic hook and signal handlers, init ncurses, run the app, cleanup |
 | `app` | Own all runtime state (`App`), run the event loop, dispatch keystrokes, drive player and TUI |
-| `tui` | Stateless rendering: takes app data and paints the ncurses screen each frame |
+| `tui` | Stateless rendering: takes a `View` of the app state and paints the ncurses screen each frame. Each piece of the screen (status, time, volume, position, title, progress bar, list info, track rows, status line) is a widget function returning text or `Span`s (text + attributes) for a given width; `draw` lays them out |
 | `player` | Resolve the socket path, spawn mpv, maintain the Unix socket connection, send IPC commands, relay events and failures via channel |
 | `playlist` | `Track` struct, load m3u / scan directory / load single file, parallel tag reading, save m3u, sort, shuffle |
 | `config` | `Config` + `ColorsConfig` structs, TOML parsing, color name → ncurses constant |
@@ -177,6 +177,14 @@ classDiagram
         +new(Config) Tui
         +resize()
         +draw(View)
+        -boxed_row(y, spans, right)
+        -status_text(View) String
+        -time_text(View) String
+        -volume_text(View) Option~String~
+        -position_text(View) String
+        -title_text(View) String
+        -list_info_text(View) String
+        -progress_bar(View, width) Vec~Span~
         +draw_help(scroll)
         +help_max_scroll() usize
         +help_visible_lines() usize
