@@ -157,7 +157,6 @@ classDiagram
         +BorderChars border
         +String progress_char
         +Option~str~ playhead_right
-        +Option~str~ half_cell
         +new(Config) Tui
         +resize()
         +draw(tracks, current_index, cursor, ...)
