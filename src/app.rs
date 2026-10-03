@@ -184,6 +184,9 @@ impl App {
         // mpv has been booting while the playlist was being scanned; only now
         // do we need the IPC channel.
         app.player.wait_ready();
+        if let Some(volume) = saved.volume {
+            app.player.set_volume(volume);
+        }
         app.player.request_volume();
 
         // A restored track must be loaded in mpv too, or the status would
@@ -665,15 +668,17 @@ impl App {
     }
 
     fn save_state(&self) {
-        let pp = self.playlist_path.as_ref().map(|p| p.to_string_lossy().to_string());
-        state::save_state(
-            pp.as_deref(),
-            self.current_index,
-            Some(self.time_pos),
-            &self.selected,
-            self.repeat,
-            self.config.colors_index,
-        );
+        let mut selected_indices: Vec<usize> = self.selected.iter().copied().collect();
+        selected_indices.sort();
+        state::save_state(&state::State {
+            playlist_path: self.playlist_path.as_ref().map(|p| p.to_string_lossy().to_string()),
+            current_index: self.current_index,
+            time_position: Some(self.time_pos),
+            selected_indices,
+            repeat: self.repeat,
+            colors_index: self.config.colors_index,
+            volume: self.volume,
+        });
     }
 
     pub fn draw(&self) {

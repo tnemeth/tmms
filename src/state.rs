@@ -1,5 +1,4 @@
 use serde::{Deserialize, Serialize};
-use std::collections::HashSet;
 use std::fs;
 use std::path::PathBuf;
 
@@ -35,9 +34,12 @@ pub struct State {
     // Missing from state files written before repeat modes existed
     #[serde(default)]
     pub repeat: RepeatMode,
-    /// Position in `colors_from` of the colors last used, to cycle
+    /// Position in `color_theme` of the colors last used, to cycle
     #[serde(default)]
     pub colors_index: Option<usize>,
+    /// mpv volume, in percent
+    #[serde(default)]
+    pub volume: Option<f64>,
 }
 
 fn state_path() -> PathBuf {
@@ -67,31 +69,12 @@ pub fn load_state() -> State {
     State::default()
 }
 
-pub fn save_state(
-    playlist_path: Option<&str>,
-    current_index: Option<usize>,
-    time_position: Option<f64>,
-    selected: &HashSet<usize>,
-    repeat: RepeatMode,
-    colors_index: Option<usize>,
-) {
+pub fn save_state(state: &State) {
     let path = state_path();
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }
-    let state = State {
-        playlist_path: playlist_path.map(|s| s.to_string()),
-        current_index,
-        time_position,
-        selected_indices: {
-            let mut v: Vec<usize> = selected.iter().copied().collect();
-            v.sort();
-            v
-        },
-        repeat,
-        colors_index,
-    };
-    if let Ok(json) = serde_json::to_string_pretty(&state) {
+    if let Ok(json) = serde_json::to_string_pretty(state) {
         let _ = fs::write(&path, json);
     }
 }

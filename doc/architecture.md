@@ -297,6 +297,7 @@ classDiagram
         +Vec~usize~ selected_indices
         +RepeatMode repeat
         +Option~usize~ colors_index
+        +Option~f64~ volume
     }
 
     class RepeatMode {
@@ -497,7 +498,7 @@ color roles of the color theme.
 | `j` | normal / search | Move the cursor to the playing track, centered in the list; a message if nothing plays or the track is filtered out |
 | `m` | normal | Toggle elapsed / remaining time in the top border |
 | `G` | normal | Show / hide the genre column of the playlist (up to a quarter of the room, no wider than the longest genre) |
-| `+` / `-` | normal | Volume up / down by 2 %, shown in the top border |
+| `+` / `-` | normal | Volume up / down by 2 %, shown after the progress bar and kept across sessions |
 | `l` | normal | Cycle repeat mode: off → track (`⟳1`) → playlist (`⟳`) |
 | `/` | normal | Enter search (filter playlist in place) |
 | `g` | normal | Filter by genre: a list of the playlist's genres (with track counts) opens above the input; typing narrows it, `↑` `↓` `PgUp` `PgDn` move, `Enter` picks the highlighted genre (or "(all genres)" to lift the filter), or applies the typed text when nothing matches. Combines with `/` |
@@ -587,7 +588,7 @@ and themes are read from there, laid out like `files/` in the sources:
 | `config.toml` | TOML | Style and color themes, UI colors, border style, glyphs, progress bar, message timeout, default library |
 | `styles/<name>.toml` | TOML | Style theme: border style, progress bar, `[glyphs]`; read, never written |
 | `colors/<name>.toml` | TOML | Color theme: `[colors]` only; read, written only by `--make-theme` |
-| `state.json` | JSON | Last playlist path, current track index, playback position, selected indices, repeat mode, position in the color theme cycle |
+| `state.json` | JSON | Last playlist path, current track index, playback position, selected indices, repeat mode, position in the color theme cycle, volume (set again in mpv at startup) |
 
 State is saved on every clean exit (`q`, SIGINT, SIGTERM) and on panic via the
 panic hook.

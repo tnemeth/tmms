@@ -290,6 +290,13 @@ impl Player {
         ])
     }
 
+    /// Set the volume, in percent.
+    pub fn set_volume(&self, volume: f64) {
+        let _ = self.send_command(&serde_json::json!({
+            "command": ["set_property", "volume", volume]
+        }));
+    }
+
     /// Change the volume by `delta` percent (mpv clamps it to 0..volume-max),
     /// then ask for the new value.
     pub fn add_volume(&self, delta: f64) {
