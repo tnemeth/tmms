@@ -31,7 +31,8 @@ tmms/
     ├── player.rs       mpv process lifecycle and IPC communication
     ├── playlist.rs     Track model, directory scan, m3u load/save, sort/shuffle
     ├── config.rs       TOML configuration loading and color mapping
-    └── state.rs        Persist and restore session state (JSON)
+    ├── state.rs        Persist and restore session state (JSON)
+    └── watch.rs        Watch the playlist source (directory or file) for changes
 ```
 
 ---
@@ -48,6 +49,7 @@ tmms/
 | `config` | `Config` + `ColorsConfig` (one `Style` per color role: colors, background, attributes) + `GlyphsConfig` structs; themes (`load_theme`: the user's `themes/<name>.toml`, else a built-in one), applied before `config.toml`; TOML parsing key by key (`Config::apply`: an invalid or unknown setting is reported and skipped, the others still apply), color name → ncurses constant |
 | `keys` | `KEYS` table of `(key, description)` pairs, printed by `--help` and drawn by the help overlay |
 | `state` | `State` struct, JSON serialize/deserialize to `~/.config/tmms/state.json` |
+| `watch` | `SourceWatcher`: `notify` watch of the playlist source (a directory recursively, a file through its parent directory), reporting a change once it has been quiet for 0.5 s |
 
 ---
 
@@ -81,6 +83,7 @@ classDiagram
         +bool help_open
         +usize help_scroll
         +Option~PathBuf~ playlist_path
+        +Option~SourceState~ source
         +Player player
         +Tui tui
         +new(Config, Option~PathBuf~) App
@@ -99,6 +102,7 @@ classDiagram
         -move_cursor_page_down()
         -clamp_scroll()
         -jump_to_playing()
+        -sync_with_source()
         -filtered_indices() Vec~usize~
         -reset_to_first_visible()
         -enter_command_mode(str, CommandAction)
@@ -255,6 +259,7 @@ classDiagram
         +bool progress_playhead
         +u64 message_timeout
         +Option~PathBuf~ library
+        +bool watch_playlist
     }
 
     class ColorsConfig {
@@ -332,6 +337,8 @@ graph TD
     app --> playlist
     app --> state
     app --> tui
+    app --> watch
+    watch -.->|"inotify"| src_files[("playlist source\n(directory or .m3u)")]
 
     tui --> config
     tui --> keys
@@ -538,6 +545,27 @@ screen, a `┃` thumb on the right border shows where the view is.
 
 ---
 
+## Playlist Source Watching
+
+When `watch_playlist` is on (the default), `load_playlist_from` remembers what
+the playlist was loaded from (`SourceState`: its path, and the modification
+time of every file it listed) and starts a `SourceWatcher` on it. Once the
+changes settle, `App::sync_with_source` lists the source again (without
+reading tags, `playlist::source_entries`) and merges:
+
+- tracks of files the source no longer lists are dropped, the playing track,
+  the selection and the cursor following the others (a removed playing
+  track is forgotten);
+- tracks of files whose modification time changed get their tags read again;
+- new files are read and added at the end, or in place when the playlist is
+  sorted.
+
+Tracks inserted with `i` from elsewhere are not part of the source and stay.
+The merge is reported as `Playlist updated: +added −removed ~modified`. For an
+m3u source, only the playlist file itself is watched, not the tracks it lists.
+
+---
+
 ## Persistence
 
 Two files are written to `$XDG_CONFIG_HOME/tmms/` (defaults to `~/.config/tmms/`),
@@ -654,14 +682,19 @@ main thread
 │
 ├── ncurses event loop (get_wch / timeout)
 │   ├── sends IPC commands to mpv via UnixStream (Mutex-guarded)
-│   └── reads PlayerEvent channel (try_recv, non-blocking)
+│   ├── reads PlayerEvent channel (try_recv, non-blocking)
+│   └── polls SourceWatcher::changed, merges the source changes
 │
-└── reader thread  (one per mpv connection)
-    └── blocking line-by-line read on UnixStream clone
-        └── sends PlayerEvent via mpsc::channel to main thread
+├── reader thread  (one per mpv connection)
+│   └── blocking line-by-line read on UnixStream clone
+│       └── sends PlayerEvent via mpsc::channel to main thread
+│
+└── notify thread  (one per watched playlist source)
+    └── sends a unit message per filesystem change via mpsc::channel
 ```
 
 The only shared state between the two threads is:
 - `Arc<Mutex<UnixStream>>` — write half of the socket (main → mpv)
 - `mpsc::channel<PlayerEvent>` — events from reader → main
 - `static AtomicBool INTERRUPTED` — signal flag (main.rs)
+- `mpsc::channel<()>` — filesystem changes from the notify thread → main

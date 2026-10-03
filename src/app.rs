@@ -1,13 +1,14 @@
 use ncurses::*;
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::{Duration, Instant};
+use std::time::{Duration, Instant, SystemTime};
 
 use crate::config::Config;
 use crate::player::{Player, PlayerEvent};
 use crate::playlist::{self, SortKey, Track};
 use crate::state::{self, RepeatMode};
 use crate::tui::{Tui, View};
+use crate::watch::SourceWatcher;
 
 pub struct App {
     pub tracks: Vec<Track>,
@@ -37,12 +38,27 @@ pub struct App {
     pub help_open: bool,
     pub help_scroll: usize,
     pub playlist_path: Option<PathBuf>,
+    /// Files read from the playlist source, followed for changes
+    pub source: Option<SourceState>,
     pub player: Player,
     pub tui: Tui,
 }
 
 /// Volume change per + / - key press, in percent
 const VOLUME_STEP: f64 = 2.0;
+
+/// What the playlist was loaded from, to merge its later changes: the
+/// modification time of each file it listed, and the watcher.
+pub struct SourceState {
+    pub path: PathBuf,
+    pub files: HashMap<PathBuf, Option<SystemTime>>,
+    pub watcher: Option<SourceWatcher>,
+}
+
+/// Modification time of a file, if it can be read
+fn mtime(path: &Path) -> Option<SystemTime> {
+    std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
 
 /// A message in the status line. Errors stay until the next key press;
 /// other messages fade after `message_timeout` seconds.
@@ -131,6 +147,7 @@ impl App {
             help_open: false,
             help_scroll: 0,
             playlist_path: None,
+            source: None,
             player,
             tui,
         };
@@ -184,8 +201,22 @@ impl App {
     }
 
     pub fn load_playlist_from(&mut self, path: &Path) {
-        self.tracks = playlist::load_playlist(path);
+        let entries = playlist::source_entries(path);
+        let files = entries.iter().map(|(p, _)| (p.clone(), mtime(p))).collect();
+        self.tracks = playlist::load_entries(entries);
         self.playlist_path = Some(path.to_path_buf());
+        let watcher = if self.config.watch_playlist {
+            match SourceWatcher::new(path) {
+                Ok(watcher) => Some(watcher),
+                Err(e) => {
+                    self.error(format!("Error: cannot watch {}: {e}", path.display()));
+                    None
+                }
+            }
+        } else {
+            None
+        };
+        self.source = Some(SourceState { path: path.to_path_buf(), files, watcher });
         self.cursor = 0;
         self.scroll_offset = 0;
         self.selected.clear();
@@ -266,15 +297,96 @@ impl App {
         }
     }
 
-    /// After the playlist was reordered (`order[new] == old`), point the
-    /// playing track and the selection at the same tracks as before.
+    /// After the playlist was reordered (`order[new] == old`, tracks left
+    /// out of `order` being removed), point the playing track and the
+    /// selection at the same tracks as before; a removed playing track is
+    /// forgotten.
     fn follow_order(&mut self, order: &[usize]) {
-        let mut new_pos = vec![0; order.len()];
+        let old_len = order.iter().map(|&old| old + 1).max().unwrap_or(0)
+            .max(self.current_index.map_or(0, |i| i + 1))
+            .max(self.selected.iter().map(|&i| i + 1).max().unwrap_or(0));
+        let mut new_pos = vec![None; old_len];
         for (new, &old) in order.iter().enumerate() {
-            new_pos[old] = new;
+            new_pos[old] = Some(new);
         }
-        self.current_index = self.current_index.and_then(|i| new_pos.get(i).copied());
-        self.selected = self.selected.iter().filter_map(|&i| new_pos.get(i).copied()).collect();
+        self.current_index = self.current_index.and_then(|i| new_pos[i]);
+        self.selected = self.selected.iter().filter_map(|&i| new_pos[i]).collect();
+    }
+
+    /// Merge the changes of the playlist source: drop the tracks of files it
+    /// no longer lists, re-read the tags of modified files, add the new
+    /// files (in place if the playlist is sorted, else at the end). Tracks
+    /// inserted with `i` from elsewhere stay.
+    fn sync_with_source(&mut self) {
+        let Some(source) = &self.source else { return };
+        if !source.path.exists() {
+            self.info(format!("Playlist source gone: {}", source.path.display()));
+            return;
+        }
+        let entries = playlist::source_entries(&source.path);
+        let files: HashMap<PathBuf, Option<SystemTime>> =
+            entries.iter().map(|(p, _)| (p.clone(), mtime(p))).collect();
+        let removed: HashSet<&PathBuf> =
+            source.files.keys().filter(|p| !files.contains_key(*p)).collect();
+        let modified: HashSet<&PathBuf> = files.iter()
+            .filter(|(p, t)| source.files.get(*p).is_some_and(|old| old != *t))
+            .map(|(p, _)| p)
+            .collect();
+        let mut seen = HashSet::new();
+        let added: Vec<playlist::Entry> = entries.iter()
+            .filter(|(p, _)| !source.files.contains_key(p) && seen.insert(p.clone()))
+            .cloned()
+            .collect();
+        let (n_removed, n_modified, n_added) = (removed.len(), modified.len(), added.len());
+
+        if n_removed + n_modified + n_added > 0 {
+            // Re-read the modified tracks in place
+            if n_modified > 0 {
+                let ext: HashMap<&PathBuf, &Option<(f64, String)>> =
+                    entries.iter().map(|(p, e)| (p, e)).collect();
+                for track in self.tracks.iter_mut().filter(|t| modified.contains(&t.path)) {
+                    let entry = (track.path.clone(), ext[&track.path].clone());
+                    if let Some(fresh) = playlist::load_entries(vec![entry]).pop() {
+                        *track = fresh;
+                    }
+                }
+            }
+            // Drop the removed ones, following the playing track, the
+            // selection and the cursor
+            if n_removed > 0 {
+                let cursor_path = self.tracks.get(self.cursor).map(|t| t.path.clone());
+                let order: Vec<usize> = (0..self.tracks.len())
+                    .filter(|&i| !removed.contains(&self.tracks[i].path))
+                    .collect();
+                let kept = order.iter().map(|&i| self.tracks[i].clone()).collect();
+                self.tracks = kept;
+                self.follow_order(&order);
+                self.cursor = cursor_path
+                    .and_then(|p| self.tracks.iter().position(|t| t.path == p))
+                    .unwrap_or(self.cursor.min(self.tracks.len().saturating_sub(1)));
+            }
+            // Add the new ones
+            if n_added > 0 {
+                self.tracks.extend(playlist::load_entries(added));
+                if let SortOrder::By(key) = self.sort_order {
+                    let cursor_path = self.tracks.get(self.cursor).map(|t| t.path.clone());
+                    let order = playlist::sort_by(&mut self.tracks, key);
+                    self.follow_order(&order);
+                    if let Some(p) = cursor_path {
+                        self.cursor = self.tracks.iter().position(|t| t.path == p).unwrap_or(0);
+                    }
+                }
+            }
+            self.clamp_scroll();
+            let mut parts = Vec::new();
+            if n_added > 0 { parts.push(format!("+{n_added}")); }
+            if n_removed > 0 { parts.push(format!("\u{2212}{n_removed}")); }
+            if n_modified > 0 { parts.push(format!("~{n_modified}")); }
+            self.info(format!("Playlist updated: {}", parts.join(" ")));
+        }
+        if let Some(source) = &mut self.source {
+            source.files = files;
+        }
     }
 
     fn toggle_pause(&mut self) {
@@ -588,6 +700,14 @@ impl App {
             }
 
             self.expire_status();
+
+            // Merge the changes of the playlist source once they settle
+            if self.source.as_mut()
+                .and_then(|s| s.watcher.as_mut())
+                .is_some_and(|w| w.changed())
+            {
+                self.sync_with_source();
+            }
 
             // Poll time position periodically
             if self.current_index.is_some() {

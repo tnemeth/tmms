@@ -13,6 +13,10 @@
 # the home directory).
 # library = "~/Music"
 
+# Follow the changes of the loaded playlist (m3u file or directory): tracks
+# added, removed or retagged are merged in (default true).
+# watch_playlist = true
+
 # Border style: "double" (╔═╗), "single" (┌─┐), "rounded" (╭─╮) or "ascii" (+-+)
 border_style = "rounded"
 

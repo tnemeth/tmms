@@ -124,14 +124,9 @@ fn build_track(path: PathBuf, meta: TrackMeta, ext_info: Option<(f64, String)>) 
     Track { path, title, artist, album, genre, year, track_number, duration_secs }
 }
 
-pub fn load_track(path: PathBuf) -> Track {
-    let meta = read_metadata(&path);
-    build_track(path, meta, None)
-}
-
 /// One playlist entry waiting for its tags: a path plus the `#EXTINF` data
 /// when it came from an m3u file.
-type Entry = (PathBuf, Option<(f64, String)>);
+pub type Entry = (PathBuf, Option<(f64, String)>);
 
 /// Threads to use for tag reading. Tag reading is I/O bound and independent
 /// per file, so it scales with the number of cores up to a sane cap.
@@ -143,7 +138,7 @@ fn worker_count(entries: usize) -> usize {
 }
 
 /// Read the tags of every entry, in parallel, preserving the input order.
-fn load_tracks(entries: Vec<Entry>) -> Vec<Track> {
+pub fn load_entries(entries: Vec<Entry>) -> Vec<Track> {
     let workers = worker_count(entries.len());
     let read_entry = |(path, ext): &Entry| {
         let meta = read_metadata(path);
@@ -168,7 +163,8 @@ fn load_tracks(entries: Vec<Entry>) -> Vec<Track> {
     tracks
 }
 
-pub fn scan_directory(dir: &Path) -> Vec<Track> {
+/// The audio files under `dir`, sorted by path.
+fn scan_directory(dir: &Path) -> Vec<Entry> {
     let mut paths: Vec<PathBuf> = WalkDir::new(dir)
         .follow_links(true)
         .into_iter()
@@ -184,10 +180,11 @@ pub fn scan_directory(dir: &Path) -> Vec<Track> {
         .map(|e| e.path().to_path_buf())
         .collect();
     paths.sort();
-    load_tracks(paths.into_iter().map(|path| (path, None)).collect())
+    paths.into_iter().map(|path| (path, None)).collect()
 }
 
-pub fn load_m3u(path: &Path) -> Vec<Track> {
+/// The entries of an m3u playlist, in order.
+fn parse_m3u(path: &Path) -> Vec<Entry> {
     let content = match std::fs::read_to_string(path) {
         Ok(c) => c,
         Err(_) => return Vec::new(),
@@ -218,7 +215,7 @@ pub fn load_m3u(path: &Path) -> Vec<Track> {
             entries.push((file_path, ext_info.take()));
         }
     }
-    load_tracks(entries)
+    entries
 }
 
 pub fn save_m3u(path: &Path, tracks: &[Track]) -> std::io::Result<()> {
@@ -234,15 +231,21 @@ pub fn save_m3u(path: &Path, tracks: &[Track]) -> std::io::Result<()> {
     Ok(())
 }
 
-pub fn load_playlist(source: &Path) -> Vec<Track> {
+/// The entries of a playlist source: the audio files of a directory, the
+/// entries of an m3u playlist, or a single file. Tags are not read.
+pub fn source_entries(source: &Path) -> Vec<Entry> {
     if source.is_dir() {
         scan_directory(source)
     } else if source.extension().and_then(|e| e.to_str()) == Some("m3u") {
-        load_m3u(source)
+        parse_m3u(source)
     } else {
         // Treat as single file
-        vec![load_track(source.to_path_buf())]
+        vec![(source.to_path_buf(), None)]
     }
+}
+
+pub fn load_playlist(source: &Path) -> Vec<Track> {
+    load_entries(source_entries(source))
 }
 
 // The reordering functions below return the order they applied: the track

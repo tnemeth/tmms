@@ -4,6 +4,7 @@ mod keys;
 mod player;
 mod playlist;
 mod state;
+mod watch;
 mod tui;
 
 use std::path::PathBuf;

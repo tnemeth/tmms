@@ -155,6 +155,8 @@ pub struct Config {
     /// Music loaded at startup when no path is given and there is no last
     /// session to resume: a directory, a playlist or a single file
     pub library: Option<PathBuf>,
+    /// Follow the changes of the playlist source (m3u file or directory)
+    pub watch_playlist: bool,
     /// Mark the playback position with a full-height playhead
     pub progress_playhead: bool,
 }
@@ -174,6 +176,7 @@ impl Default for Config {
             progress_playhead: default_progress_playhead(),
             message_timeout: default_message_timeout(),
             library: None,
+            watch_playlist: true,
         }
     }
 }
@@ -185,7 +188,9 @@ impl Config {
     pub fn apply(&mut self, table: &Table, source: Source, errors: &mut Vec<String>) {
         for (key, value) in table {
             match key.as_str() {
-                "theme" | "message_timeout" | "library" if source == Source::Theme => {
+                "theme" | "message_timeout" | "library" | "watch_playlist"
+                    if source == Source::Theme =>
+                {
                     errors.push(format!("'{key}' is not a theme setting"));
                 }
                 "theme" => {}
@@ -219,6 +224,10 @@ impl Config {
                 },
                 "progress_playhead" => match value.as_bool() {
                     Some(b) => self.progress_playhead = b,
+                    None => errors.push(format!("{key}: expected true or false")),
+                },
+                "watch_playlist" => match value.as_bool() {
+                    Some(b) => self.watch_playlist = b,
                     None => errors.push(format!("{key}: expected true or false")),
                 },
                 "colors" => match value.as_table() {
