@@ -4,14 +4,14 @@
 # Border style: "double" (╔═╗), "single" (┌─┐) or "rounded" (╭─╮)
 border_style = "double"
 
-# Progress bar cell: one character, one column wide (default "🬋").
-# Examples: "━", "─", "■". A bar made of any other character than the
-# default one has no playhead and advances by whole cells.
+# Progress bar cell: one character, one column wide (default "▬").
+# Only color and intensity show the progress: played part in `progress`,
+# remainder dimmed in `progress_bg`; the bar advances by whole cells.
+# Examples: "━", "─", "■", or "🬋" for a playhead (see below).
 # progress_char = "━"
 
-# Mark the playback position with a full-height playhead (▌), at a half-cell
-# resolution; otherwise the bar advances by whole cells (default true).
-# Only applies to the default "🬋" bar.
+# With progress_char = "🬋" only: mark the playback position with a
+# full-height playhead (▌), at a half-cell resolution (default true).
 # progress_playhead = false
 
 # Seconds before a confirmation or warning leaves the status line; errors stay

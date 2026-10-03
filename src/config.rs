@@ -69,7 +69,7 @@ pub struct Config {
 }
 
 fn default_border_style() -> String { "double".to_string() }
-pub fn default_progress_char() -> String { "🬋".to_string() }
+pub fn default_progress_char() -> String { "▬".to_string() }
 fn default_progress_playhead() -> bool { true }
 fn default_message_timeout() -> u64 { 4 }
 

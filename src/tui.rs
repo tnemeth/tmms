@@ -123,9 +123,9 @@ impl Tui {
         } else {
             default_progress_char()
         };
-        // The playhead glyphs (▌, 🬫) only match the default 🬋 cell: any other
-        // cell goes without playhead
-        let playhead = config.progress_playhead && progress_char == default_progress_char();
+        // The playhead glyphs (▌, 🬫) only match the 🬋 cell: any other cell
+        // goes without playhead
+        let playhead = config.progress_playhead && progress_char == PLAYHEAD_CELL;
         Tui { rows, cols, border, progress_char, playhead }
     }
 
@@ -277,8 +277,9 @@ impl Tui {
         addstr(self.border.vert);
         attroff(COLOR_PAIR(CP_BORDER));
 
-        // Progress bar line (row 3): " 🬋🬋🬋▌🬋🬋 " — played part and playhead
-        // in CP_PROGRESS, remaining part dimmed in CP_PROGRESS_BG
+        // Progress bar line (row 3): " ▬▬▬▬▬▬ " — played part (and playhead
+        // with a 🬋 bar) in CP_PROGRESS, remaining part dimmed in
+        // CP_PROGRESS_BG
         mv(3, 0);
         attron(COLOR_PAIR(CP_BORDER));
         addstr(self.border.vert);
@@ -524,6 +525,8 @@ fn fmt_time(secs: f64) -> String {
     format!("{:02}:{:02}", s / 60, s % 60)
 }
 
+/// The only bar cell that gets a playhead
+const PLAYHEAD_CELL: &str = "🬋";
 /// Playhead on the left half of a cell
 const PLAYHEAD_LEFT: &str = "▌";
 /// Playhead on the right half of a cell, its left half played
