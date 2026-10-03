@@ -417,7 +417,7 @@ impl Tui {
         mv(rows - 1, 0);
         attron(A_REVERSE());
         let cmd_str = if command_mode {
-            format!("{}{}", command_prompt, command_buffer)
+            input_line(command_prompt, command_buffer, cols.max(0) as usize)
         } else if !command_line.is_empty() {
             command_line.to_string()
         } else {
@@ -546,6 +546,36 @@ fn truncate_str(s: &str, max_width: usize) -> String {
             width <= max_width
         })
         .collect()
+}
+
+/// Longest suffix of `s` that fits in `max_width` terminal cells.
+fn tail_str(s: &str, max_width: usize) -> String {
+    let mut width = 0;
+    let mut tail: Vec<char> = s.chars()
+        .rev()
+        .take_while(|c| {
+            width += c.width().unwrap_or(0);
+            width <= max_width
+        })
+        .collect();
+    tail.reverse();
+    tail.into_iter().collect()
+}
+
+/// Prompt and typed text for a `width`-cell line, keeping a free cell for
+/// the cursor. Text too long to fit loses its start, so that what is being
+/// typed stays visible: "prompt…end of text", or only the end of the whole
+/// line when the prompt takes more than half of it.
+fn input_line(prompt: &str, buffer: &str, width: usize) -> String {
+    let room = width.saturating_sub(1);
+    let line = format!("{prompt}{buffer}");
+    if line.width() <= room {
+        line
+    } else if prompt.width() < room / 2 {
+        format!("{prompt}…{}", tail_str(buffer, room - prompt.width() - 1))
+    } else {
+        tail_str(&line, room)
+    }
 }
 
 /// `s` truncated or padded with spaces to exactly `width` terminal cells.
