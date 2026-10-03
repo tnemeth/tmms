@@ -243,30 +243,52 @@ pub fn load_playlist(source: &Path) -> Vec<Track> {
     }
 }
 
-pub fn sort_by_artist(tracks: &mut [Track]) {
-    tracks.sort_by(|a, b| {
+// The reordering functions below return the order they applied: the track
+// now at position `i` was at position `order[i]`. Callers use it to follow
+// tracks known by index (the playing one, the selection).
+
+pub fn sort_by_artist(tracks: &mut Vec<Track>) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..tracks.len()).collect();
+    order.sort_by(|&a, &b| {
+        let (a, b) = (&tracks[a], &tracks[b]);
         a.artist.to_lowercase().cmp(&b.artist.to_lowercase())
             .then(a.title.to_lowercase().cmp(&b.title.to_lowercase()))
     });
+    apply_order(tracks, &order);
+    order
 }
 
-pub fn sort_by_title(tracks: &mut [Track]) {
-    tracks.sort_by(|a, b| a.title.to_lowercase().cmp(&b.title.to_lowercase()));
+pub fn sort_by_title(tracks: &mut Vec<Track>) -> Vec<usize> {
+    let mut order: Vec<usize> = (0..tracks.len()).collect();
+    order.sort_by(|&a, &b| {
+        tracks[a].title.to_lowercase().cmp(&tracks[b].title.to_lowercase())
+    });
+    apply_order(tracks, &order);
+    order
 }
 
-pub fn randomize(tracks: &mut [Track]) {
+pub fn randomize(tracks: &mut Vec<Track>) -> Vec<usize> {
     // Simple Fisher-Yates using std
     use std::time::{SystemTime, UNIX_EPOCH};
     let seed = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map(|d| d.subsec_nanos() as u64)
         .unwrap_or(42);
-    let n = tracks.len();
+    let mut order: Vec<usize> = (0..tracks.len()).collect();
     let mut state = seed;
-    for i in (1..n).rev() {
+    for i in (1..order.len()).rev() {
         // LCG random
         state = state.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
         let j = (state >> 33) as usize % (i + 1);
-        tracks.swap(i, j);
+        order.swap(i, j);
     }
+    apply_order(tracks, &order);
+    order
+}
+
+/// Rearrange `tracks` so that the track at position `i` is the one that was
+/// at `order[i]`.
+fn apply_order(tracks: &mut Vec<Track>, order: &[usize]) {
+    let mut slots: Vec<Option<Track>> = std::mem::take(tracks).into_iter().map(Some).collect();
+    *tracks = order.iter().filter_map(|&i| slots[i].take()).collect();
 }

@@ -233,6 +233,17 @@ impl App {
         }
     }
 
+    /// After the playlist was reordered (`order[new] == old`), point the
+    /// playing track and the selection at the same tracks as before.
+    fn follow_order(&mut self, order: &[usize]) {
+        let mut new_pos = vec![0; order.len()];
+        for (new, &old) in order.iter().enumerate() {
+            new_pos[old] = new;
+        }
+        self.current_index = self.current_index.and_then(|i| new_pos.get(i).copied());
+        self.selected = self.selected.iter().filter_map(|&i| new_pos.get(i).copied()).collect();
+    }
+
     fn toggle_pause(&mut self) {
         self.player.toggle_pause();
         self.paused = !self.paused;
@@ -604,8 +615,8 @@ impl App {
                 }
                 // r: shuffle
                 x if x == 'r' as i32 => {
-                    playlist::randomize(&mut self.tracks);
-                    self.current_index = None;
+                    let order = playlist::randomize(&mut self.tracks);
+                    self.follow_order(&order);
                     self.cursor = 0;
                     self.scroll_offset = 0;
                     self.sort_order = SortOrder::Shuffled;
@@ -626,7 +637,8 @@ impl App {
                 }
                 // a: sort by artist
                 x if x == 'a' as i32 => {
-                    playlist::sort_by_artist(&mut self.tracks);
+                    let order = playlist::sort_by_artist(&mut self.tracks);
+                    self.follow_order(&order);
                     self.cursor = 0;
                     self.scroll_offset = 0;
                     self.sort_order = SortOrder::Artist;
@@ -634,7 +646,8 @@ impl App {
                 }
                 // t: sort by title
                 x if x == 't' as i32 => {
-                    playlist::sort_by_title(&mut self.tracks);
+                    let order = playlist::sort_by_title(&mut self.tracks);
+                    self.follow_order(&order);
                     self.cursor = 0;
                     self.scroll_offset = 0;
                     self.sort_order = SortOrder::Title;
