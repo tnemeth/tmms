@@ -6,7 +6,7 @@ use std::time::{Duration, Instant, SystemTime};
 use crate::config::Config;
 use crate::player::{Player, PlayerEvent};
 use crate::playlist::{self, SortKey, Track};
-use crate::spectrum::Analysis;
+use crate::spectrum::{Analysis, AnalysisState};
 use crate::state::{self, RepeatMode};
 use crate::tui::{Tui, View};
 use crate::watch::SourceWatcher;
@@ -50,6 +50,8 @@ pub struct App {
     pub source: Option<SourceState>,
     /// Frequency analysis of the playing track, for the spectrum analyzer
     pub analysis: Option<Analysis>,
+    /// Analysis of the track that will follow, started ahead
+    pub next_analysis: Option<Analysis>,
     pub player: Player,
     pub tui: Tui,
 }
@@ -162,6 +164,7 @@ impl App {
             playlist_path: None,
             source: None,
             analysis: None,
+            next_analysis: None,
             player,
             tui,
         };
@@ -243,11 +246,36 @@ impl App {
         self.sort_order = SortOrder::None;
     }
 
-    /// Start analyzing the track at `path`, unless it is already; the
-    /// analysis of another track stops.
+    /// Start analyzing the track at `path`, unless it is already, taking over
+    /// the analysis made ahead for it if any; the analysis of another track
+    /// stops.
     fn analyze(&mut self, path: &Path) {
-        if self.analysis.as_ref().map(|a| a.path.as_path()) != Some(path) {
-            self.analysis = Some(Analysis::start(path.to_path_buf()));
+        if self.analysis.as_ref().map(|a| a.path.as_path()) == Some(path) {
+            return;
+        }
+        self.analysis = match self.next_analysis.take() {
+            Some(next) if next.path == path => Some(next),
+            _ => Some(Analysis::start(path.to_path_buf())),
+        };
+    }
+
+    /// Once the playing track is analyzed, analyze the one that will follow
+    /// it (the one `n` would play), so that its spectrum is ready from its
+    /// first seconds. A change of what follows replaces it.
+    fn analyze_ahead(&mut self) {
+        let Some(current) = &self.analysis else { return };
+        if current.state() == AnalysisState::Running || self.repeat == RepeatMode::Track {
+            return;
+        }
+        let Some(path) = self.next_track_index()
+            .and_then(|i| self.tracks.get(i))
+            .map(|t| t.path.clone())
+            .filter(|p| *p != current.path)
+        else {
+            return;
+        };
+        if self.next_analysis.as_ref().map(|a| &a.path) != Some(&path) {
+            self.next_analysis = Some(Analysis::start(path));
         }
     }
 
@@ -788,6 +816,7 @@ impl App {
             }
 
             self.expire_status();
+            self.analyze_ahead();
 
             // Merge the changes of the playlist source once they settle
             if self.source.as_mut()
