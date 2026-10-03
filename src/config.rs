@@ -136,11 +136,37 @@ impl GlyphsConfig {
     }
 }
 
-/// Where settings come from: a theme only holds the appearance.
+/// The two kinds of themes, each in its own directory of themes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ThemeKind {
+    /// Shapes: border style, progress bar, glyphs
+    Style,
+    /// Colors only
+    Color,
+}
+
+impl ThemeKind {
+    fn dir(self) -> &'static str {
+        match self {
+            ThemeKind::Style => "styles",
+            ThemeKind::Color => "colors",
+        }
+    }
+
+    fn builtins(self) -> &'static [(&'static str, &'static str)] {
+        match self {
+            ThemeKind::Style => BUILTIN_STYLE_THEMES,
+            ThemeKind::Color => BUILTIN_COLOR_THEMES,
+        }
+    }
+}
+
+/// Where settings come from: config.toml holds them all, a theme only those
+/// of its kind.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum Source {
     Config,
-    Theme,
+    Theme(ThemeKind),
 }
 
 #[derive(Debug, Clone)]
@@ -158,6 +184,10 @@ pub struct Config {
     pub library: Option<PathBuf>,
     /// Follow the changes of the playlist source (m3u file or directory)
     pub watch_playlist: bool,
+    /// Color themes: one, or several to cycle through, one per launch
+    pub color_theme: Vec<String>,
+    /// Position in `color_theme` of the colors in use, saved to cycle
+    pub colors_index: Option<usize>,
     /// Mark the playback position with a full-height playhead
     pub progress_playhead: bool,
 }
@@ -178,6 +208,8 @@ impl Default for Config {
             message_timeout: default_message_timeout(),
             library: None,
             watch_playlist: true,
+            color_theme: Vec::new(),
+            colors_index: None,
         }
     }
 }
@@ -185,16 +217,29 @@ impl Default for Config {
 impl Config {
     /// Apply the settings of a parsed config or theme file over the current
     /// ones. An invalid setting keeps its current value and is described in
-    /// `errors`. The `theme` setting itself is handled by `load_config`.
+    /// `errors`. Which themes to load is handled by `load_config`.
     pub fn apply(&mut self, table: &Table, source: Source, errors: &mut Vec<String>) {
         for (key, value) in table {
+            let allowed = match source {
+                Source::Config => true,
+                Source::Theme(ThemeKind::Style) => matches!(
+                    key.as_str(),
+                    "border_style" | "progress_char" | "progress_playhead" | "glyphs"),
+                Source::Theme(ThemeKind::Color) => key == "colors",
+            };
+            if !allowed {
+                let kind = if source == Source::Theme(ThemeKind::Style) { "style" } else { "color" };
+                errors.push(format!("'{key}' is not a {kind} theme setting"));
+                continue;
+            }
             match key.as_str() {
-                "theme" | "message_timeout" | "library" | "watch_playlist"
-                    if source == Source::Theme =>
-                {
-                    errors.push(format!("'{key}' is not a theme setting"));
+                "theme" => errors.push(
+                    "'theme' is now 'style_theme' (shapes) and 'color_theme' (colors)".to_string()),
+                "style_theme" => {
+                    if value.as_str().filter(|n| valid_theme_name(n)).is_none() {
+                        errors.push(format!("{key}: expected a theme name"));
+                    }
                 }
-                "theme" => {}
                 "library" => match value.as_str() {
                     Some(path) => {
                         let path = expand_home(path);
@@ -227,6 +272,23 @@ impl Config {
                     Some(b) => self.progress_playhead = b,
                     None => errors.push(format!("{key}: expected true or false")),
                 },
+                "color_theme" => {
+                    let names: Option<Vec<String>> = match value {
+                        Value::String(name) => Some(vec![name.clone()]),
+                        Value::Array(names) => names.iter()
+                            .map(|n| n.as_str().map(str::to_string))
+                            .collect(),
+                        _ => None,
+                    };
+                    match names {
+                        Some(names) if !names.is_empty()
+                            && names.iter().all(|n| valid_theme_name(n)) =>
+                        {
+                            self.color_theme = names;
+                        }
+                        _ => errors.push(format!("{key}: expected a theme name or a list of them")),
+                    }
+                }
                 "watch_playlist" => match value.as_bool() {
                     Some(b) => self.watch_playlist = b,
                     None => errors.push(format!("{key}: expected true or false")),
@@ -357,14 +419,16 @@ fn dirs_home() -> PathBuf {
 }
 
 /// Themes shipped in the binary, found after the user's own themes.
-const BUILTIN_THEMES: &[(&str, &str)] = &[
-    ("ascii", include_str!("../themes/ascii.toml")),
-    ("amber", include_str!("../themes/amber.toml")),
-    ("green", include_str!("../themes/green.toml")),
-    ("cyan", include_str!("../themes/cyan.toml")),
-    ("blue", include_str!("../themes/blue.toml")),
-    ("white", include_str!("../themes/white.toml")),
-    ("violet", include_str!("../themes/violet.toml")),
+const BUILTIN_STYLE_THEMES: &[(&str, &str)] = &[
+    ("ascii", include_str!("../files/styles/ascii.toml")),
+];
+const BUILTIN_COLOR_THEMES: &[(&str, &str)] = &[
+    ("amber", include_str!("../files/colors/amber.toml")),
+    ("green", include_str!("../files/colors/green.toml")),
+    ("cyan", include_str!("../files/colors/cyan.toml")),
+    ("blue", include_str!("../files/colors/blue.toml")),
+    ("violet", include_str!("../files/colors/violet.toml")),
+    ("white", include_str!("../files/colors/white.toml")),
 ];
 
 /// What loading the configuration found.
@@ -372,9 +436,12 @@ const BUILTIN_THEMES: &[(&str, &str)] = &[
 pub struct ConfigReport {
     /// Whether `config.toml` exists
     pub config_found: bool,
-    /// The theme in use and where it came from: "perso (/path/perso.toml)"
-    pub theme: Option<String>,
-    /// Problems, by file: ("config.toml", [...]), ("theme perso", [...])
+    /// The style theme in use and where it came from:
+    /// "perso (/path/style/perso.toml)"
+    pub style_theme: Option<String>,
+    /// The color theme in use and where it came from
+    pub color_theme: Option<String>,
+    /// Problems, by file: ("config.toml", [...]), ("style theme x", [...])
     pub problems: Vec<(String, Vec<String>)>,
 }
 
@@ -387,10 +454,14 @@ impl ConfigReport {
     }
 }
 
-/// The configuration: the defaults, then the theme named by `theme` in
-/// `config.toml` if any, then `config.toml` itself. Also reports what was
-/// found, problems included (the other settings of a file still apply).
-pub fn load_config() -> (Config, ConfigReport) {
+/// The configuration: the defaults, then the style theme and the color
+/// theme named in `config.toml` if any, then `config.toml` itself. Also
+/// reports what was found, problems included (the other settings of a file
+/// still apply).
+///
+/// With several color themes, the one after `last_colors` (the position used
+/// at the previous launch) is picked, cycling.
+pub fn load_config(last_colors: Option<usize>) -> (Config, ConfigReport) {
     let mut config = Config::default();
     let mut report = ConfigReport::default();
     let mut errors = Vec::new();
@@ -409,23 +480,54 @@ pub fn load_config() -> (Config, ConfigReport) {
         }
     };
     if let Some(table) = table {
-        // The theme first, so that config.toml settings apply over it
-        match table.get("theme").map(|t| t.as_str()) {
-            Some(Some(name)) => {
-                let mut theme_errors = Vec::new();
-                match load_theme(name) {
-                    Ok((theme, origin)) => {
-                        report.theme = Some(format!("{name} ({origin})"));
-                        config.apply(&theme, Source::Theme, &mut theme_errors);
-                    }
-                    Err(e) => theme_errors.push(e),
+        // The themes first, so that config.toml settings apply over them
+        // (both settings are checked when config.toml is applied below)
+        if let Some(name) = table.get("style_theme").and_then(|t| t.as_str()) {
+            let mut theme_errors = Vec::new();
+            match load_theme(ThemeKind::Style, name) {
+                Ok((theme, origin)) => {
+                    report.style_theme = Some(format!("{name} ({origin})"));
+                    config.apply(&theme, Source::Theme(ThemeKind::Style), &mut theme_errors);
                 }
-                if !theme_errors.is_empty() {
-                    report.problems.push((format!("theme {name}"), theme_errors));
-                }
+                Err(e) => theme_errors.push(e),
             }
-            Some(None) => errors.push("theme: expected a theme name".to_string()),
-            None => {}
+            if !theme_errors.is_empty() {
+                report.problems.push((format!("style theme {name}"), theme_errors));
+            }
+        }
+        let mut wanted = Config::default();
+        wanted.apply(&table.iter()
+            .filter(|(key, _)| *key == "color_theme")
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .collect(), Source::Config, &mut Vec::new());
+        let names = wanted.color_theme;
+        if !names.is_empty() {
+            let index = match last_colors {
+                Some(last) if names.len() > 1 => (last + 1) % names.len(),
+                _ => 0,
+            };
+            let name = &names[index];
+            config.colors_index = Some(index);
+            let mut theme_errors = Vec::new();
+            match load_theme(ThemeKind::Color, name) {
+                Ok((theme, origin)) => {
+                    report.color_theme = Some(format!("{name} ({origin})"));
+                    config.apply(&theme, Source::Theme(ThemeKind::Color), &mut theme_errors);
+                }
+                Err(e) => theme_errors.push(e),
+            }
+            if !theme_errors.is_empty() {
+                report.problems.push((format!("color theme {name}"), theme_errors));
+            }
+            // The others are only checked, so that a wrong name shows before
+            // the cycle reaches it
+            let unknown: Vec<String> = names.iter()
+                .filter(|n| *n != name && load_theme(ThemeKind::Color, n).is_err())
+                .map(|n| format!("'{n}' not found"))
+                .collect();
+            if !unknown.is_empty() {
+                report.problems.push(("color_theme".to_string(), unknown));
+            }
         }
         config.apply(&table, Source::Config, &mut errors);
     }
@@ -435,18 +537,18 @@ pub fn load_config() -> (Config, ConfigReport) {
     (config, report)
 }
 
-/// The settings of theme `name`: `themes/<name>.toml` in the config
-/// directory, or else the built-in theme of that name; with where they came
-/// from (the file path, or "built-in").
-fn load_theme(name: &str) -> Result<(Table, String), String> {
+/// The settings of theme `name` of `kind`: `styles/<name>.toml` or
+/// `colors/<name>.toml` in the config directory, or else the built-in theme of that name; with where
+/// they came from (the file path, or "built-in").
+fn load_theme(kind: ThemeKind, name: &str) -> Result<(Table, String), String> {
     if !valid_theme_name(name) {
         return Err("invalid theme name".to_string());
     }
-    let path = themes_dir().join(format!("{name}.toml"));
+    let path = themes_dir(kind).join(format!("{name}.toml"));
     let (content, origin) = match fs::read_to_string(&path) {
         Ok(content) => (content, path.display().to_string()),
         Err(e) if e.kind() == ErrorKind::NotFound => {
-            match BUILTIN_THEMES.iter().find(|(n, _)| *n == name) {
+            match kind.builtins().iter().find(|(n, _)| *n == name) {
                 Some((_, content)) => (content.to_string(), "built-in".to_string()),
                 None => return Err("not found".to_string()),
             }
@@ -471,7 +573,7 @@ pub struct MadeTheme {
     pub merged_shades: bool,
 }
 
-/// Write `themes/<name>.toml`, a monochrome theme in shades of `base`
+/// Write `colors/<name>.toml`, a monochrome color theme in shades of `base`
 /// (`#RRGGBB`), laid out like the built-in ones: the base mixed half with
 /// white for the playing track, the base itself, then 80 % and 45 % of it.
 /// An existing file is never overwritten.
@@ -495,16 +597,16 @@ pub fn make_theme(name: &str, base: &str) -> Result<MadeTheme, String> {
         shade(&|c| c * 0.45),
     ];
     let palette: HashSet<Option<i16>> = shades.iter().map(|s| parse_color(s)).collect();
-    let path = themes_dir().join(format!("{name}.toml"));
+    let path = themes_dir(ThemeKind::Color).join(format!("{name}.toml"));
     if path.exists() {
         return Err(format!("{} already exists", path.display()));
     }
     let [l0, l1, l2, l4] = &shades;
-    let content = format!(r##"# tmms theme "{name}": made by `tmms --make-theme {name} {base}`, in shades
-# of a single color, from the brightest (playing track) to the dimmest
-# (borders). Select it with `theme = "{name}"` in config.toml. Best on a dark
-# terminal with 256 colors; on fewer, each shade falls back on the nearest
-# basic color.
+    let content = format!(r##"# tmms color theme "{name}": made by `tmms --make-theme {name} {base}`, in
+# shades of a single color, from the brightest (playing track) to the dimmest
+# (borders). Select it with `color_theme = "{name}"` in config.toml. Best on a
+# dark terminal with 256 colors; on fewer, each shade falls back on the
+# nearest basic color.
 
 [colors]
 now_playing = {{ fg = "{l0}", bold = true }}
@@ -519,16 +621,17 @@ progress_bg = "{l4}"
 cursor      = {{ fg = "#000000", bg = "{l1}" }}
 error       = {{ fg = "{l0}", bold = true, reverse = true }}
 "##);
-    fs::create_dir_all(themes_dir()).map_err(|e| e.to_string())?;
+    fs::create_dir_all(themes_dir(ThemeKind::Color)).map_err(|e| e.to_string())?;
     fs::write(&path, content).map_err(|e| e.to_string())?;
     Ok(MadeTheme { path, merged_shades: palette.len() < shades.len(), shades })
 }
 
-/// Directory of the user's themes
-pub fn themes_dir() -> PathBuf {
+/// Directory of the user's themes of `kind`: `styles/` or `colors/` in the
+/// config directory, laid out like `files/` in the sources
+pub fn themes_dir(kind: ThemeKind) -> PathBuf {
     let mut p = dirs_config();
     p.push("tmms");
-    p.push("themes");
+    p.push(kind.dir());
     p
 }
 

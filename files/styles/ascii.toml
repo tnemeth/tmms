@@ -1,6 +1,6 @@
-# tmms built-in theme "ascii": plain ASCII only, for fonts or terminals
+# tmms built-in style theme "ascii": plain ASCII only, for fonts or terminals
 # without the Unicode box drawing and symbol characters.
-# Select it with `theme = "ascii"` in config.toml.
+# Select it with `style_theme = "ascii"` in config.toml.
 
 border_style = "ascii"
 progress_char = "="

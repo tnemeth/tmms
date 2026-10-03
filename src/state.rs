@@ -35,6 +35,9 @@ pub struct State {
     // Missing from state files written before repeat modes existed
     #[serde(default)]
     pub repeat: RepeatMode,
+    /// Position in `colors_from` of the colors last used, to cycle
+    #[serde(default)]
+    pub colors_index: Option<usize>,
 }
 
 fn state_path() -> PathBuf {
@@ -70,6 +73,7 @@ pub fn save_state(
     time_position: Option<f64>,
     selected: &HashSet<usize>,
     repeat: RepeatMode,
+    colors_index: Option<usize>,
 ) {
     let path = state_path();
     if let Some(parent) = path.parent() {
@@ -85,6 +89,7 @@ pub fn save_state(
             v
         },
         repeat,
+        colors_index,
     };
     if let Ok(json) = serde_json::to_string_pretty(&state) {
         let _ = fs::write(&path, json);

@@ -672,6 +672,7 @@ impl App {
             Some(self.time_pos),
             &self.selected,
             self.repeat,
+            self.config.colors_index,
         );
     }
 

@@ -19,11 +19,12 @@ binary works on desktop Linux and on Android/Termux — see
 tmms/
 ├── Cargo.toml          External dependencies
 ├── Makefile            Build / install / uninstall / clean targets
-├── files/
-│   └── config.toml     Default configuration file (shipped with the binary)
-├── themes/             Built-in themes, embedded in the binary
-│   ├── ascii.toml      Plain ASCII only
-│   └── amber.toml …    Monochrome: amber, green, cyan, blue, violet, white
+├── files/              Laid out like ~/.config/tmms/, ready to copy there
+│   ├── config.toml     Default configuration file (shipped with the binary)
+│   ├── styles/         Built-in style themes, embedded in the binary
+│   │   └── ascii.toml  Plain ASCII only
+│   └── colors/         Built-in color themes, embedded in the binary
+│       └── amber.toml …  Monochrome: amber, green, cyan, blue, violet, white
 └── src/
     ├── main.rs         Entry point, signal handlers, panic hook
     ├── keys.rs         Key binding list, shared by --help and the help overlay
@@ -47,7 +48,7 @@ tmms/
 | `tui` | Stateless rendering: takes a `View` of the app state and paints the ncurses screen each frame. Each piece of the screen (status, time, volume, position, title, progress bar, list info, track rows, status line) is a widget function returning text or `Span`s (text + attributes) for a given width; `draw` lays them out |
 | `player` | Resolve the socket path, spawn mpv, maintain the Unix socket connection, send IPC commands, relay events and failures via channel |
 | `playlist` | `Track` struct, load m3u / scan directory / load single file, parallel tag reading (title, artist, album, genre, year, track number), save m3u, sort (`sort_by` a `SortKey`, untagged values last), shuffle |
-| `config` | `Config` + `ColorsConfig` (one `Style` per color role: colors, background, attributes) + `GlyphsConfig` structs; themes (`load_theme`: the user's `themes/<name>.toml`, else a built-in one), applied before `config.toml`; TOML parsing key by key (`Config::apply`: an invalid or unknown setting is reported and skipped, the others still apply), color name / `colorN` / `#RRGGBB` (nearest of the 256-color palette) → ncurses color, falling back on the nearest basic color when the terminal has fewer (`COLORS`) |
+| `config` | `Config` + `ColorsConfig` (one `Style` per color role: colors, background, attributes) + `GlyphsConfig` structs; two kinds of themes (`ThemeKind`), both applied before `config.toml`: a style theme (`style_theme`: border style, progress bar, glyphs) and a color theme (`color_theme`: colors only, one or a list cycled per launch, the position kept in `state.json`), each loaded by `load_theme` from the user's `styles/<name>.toml` or `colors/<name>.toml`, else a built-in one; TOML parsing key by key (`Config::apply`: an invalid or unknown setting is reported and skipped, the others still apply), color name / `colorN` / `#RRGGBB` (nearest of the 256-color palette) → ncurses color, falling back on the nearest basic color when the terminal has fewer (`COLORS`) |
 | `keys` | `KEYS` table of `(key, description)` pairs, printed by `--help` and drawn by the help overlay |
 | `state` | `State` struct, JSON serialize/deserialize to `~/.config/tmms/state.json` |
 | `watch` | `SourceWatcher`: `notify` watch of the playlist source (a directory recursively, a file through its parent directory), reporting a change once it has been quiet for 0.5 s |
@@ -264,6 +265,8 @@ classDiagram
         +bool progress_playhead
         +u64 message_timeout
         +Option~PathBuf~ library
+        +Vec~String~ color_theme
+        +Option~usize~ colors_index
         +bool watch_playlist
     }
 
@@ -293,6 +296,7 @@ classDiagram
         +Option~f64~ time_position
         +Vec~usize~ selected_indices
         +RepeatMode repeat
+        +Option~usize~ colors_index
     }
 
     class RepeatMode {
@@ -365,7 +369,7 @@ graph TD
 flowchart TD
     A([main]) --> A2{parse_args}
     A2 -- "-h / --help" --> A3[print_help: usage +\nkeys::KEYS to stdout\nexit 0]
-    A2 -- "--check-config" --> A5[load_config, print the\nconfig, theme and problems\nexit 0 / 1]
+    A2 -- "--check-config" --> A5[load_config, print the\nconfig, themes and problems\nexit 0 / 1]
     A2 -- unknown flag --> A4[message on stderr\nexit 2]
     A2 -- ok --> B[Install panic hook\ncalls endwin on crash]
     B --> C[Install SIGINT/SIGTERM handler\nsets INTERRUPTED flag]
@@ -470,7 +474,8 @@ flowchart TD
 - **Bottom border** (`draw_bottom_border`): the status line on the left (see
   *Status line messages*), the sort order and genre filter on the right.
 
-Every symbol comes from the theme's glyphs, every color from its color roles.
+Every symbol comes from the glyphs of the style theme, every color from the
+color roles of the color theme.
 
 ---
 
@@ -517,8 +522,8 @@ tmms [OPTIONS] [PATH]
 |---|---|
 | `PATH` | Directory to scan, `.m3u` playlist or single audio file. Without it, the playlist of the last session is restored, or else, if there is none (or it no longer exists), the `library` set in `config.toml` is loaded |
 | `-h`, `--help` | Print usage and the keymap on stdout, exit 0 |
-| `--make-theme NAME #RRGGBB` | Write `themes/NAME.toml` in the config directory, a monochrome theme laid out like the built-in ones, in shades of the given color: half mixed with white, the color, 80 % and 45 % of it (`config::make_theme`). Never overwrites a file; warns when two shades fall on the same of the 256 colors. Exit 0 if written, 1 otherwise |
-| `--check-config` | Load `config.toml` and its theme as tmms would, print the config path, the theme in use and where it comes from, then each problem found; exit 0 if none, 1 otherwise. Neither ncurses nor mpv is started |
+| `--make-theme NAME #RRGGBB` | Write `colors/NAME.toml` in the config directory, a monochrome color theme laid out like the built-in ones, in shades of the given color: half mixed with white, the color, 80 % and 45 % of it (`config::make_theme`). Never overwrites a file; warns when two shades fall on the same of the 256 colors. Exit 0 if written, 1 otherwise |
+| `--check-config` | Load `config.toml` and its themes as tmms would, print the config path, the style and color themes in use (for a cycle, the one of the next launch, without moving it) and where they come from, then each problem found; exit 0 if none, 1 otherwise. Neither ncurses nor mpv is started |
 
 Parsing happens in `main` **before** ncurses is initialized, so help text
 reaches a normal terminal. An unknown flag or a second positional argument is
@@ -575,13 +580,14 @@ m3u source, only the playlist file itself is watched, not the tracks it lists.
 ## Persistence
 
 Two files are written to `$XDG_CONFIG_HOME/tmms/` (defaults to `~/.config/tmms/`),
-and themes are read from there:
+and themes are read from there, laid out like `files/` in the sources:
 
 | File | Format | Content |
 |---|---|---|
-| `config.toml` | TOML | Theme, UI colors, border style, glyphs, progress bar, message timeout, default library |
-| `themes/<name>.toml` | TOML | Appearance only (border style, progress bar, `[colors]`, `[glyphs]`); read, never written |
-| `state.json` | JSON | Last playlist path, current track index, playback position, selected indices, repeat mode |
+| `config.toml` | TOML | Style and color themes, UI colors, border style, glyphs, progress bar, message timeout, default library |
+| `styles/<name>.toml` | TOML | Style theme: border style, progress bar, `[glyphs]`; read, never written |
+| `colors/<name>.toml` | TOML | Color theme: `[colors]` only; read, written only by `--make-theme` |
+| `state.json` | JSON | Last playlist path, current track index, playback position, selected indices, repeat mode, position in the color theme cycle |
 
 State is saved on every clean exit (`q`, SIGINT, SIGTERM) and on panic via the
 panic hook.

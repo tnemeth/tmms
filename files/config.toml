@@ -1,14 +1,24 @@
 # tmms configuration file
 # Copy to ~/.config/tmms/config.toml; check it with `tmms --check-config`
 
-# Theme: ~/.config/tmms/themes/<name>.toml, or a built-in theme: "ascii"
-# (plain ASCII characters only, for limited fonts), or the monochrome "amber",
-# "green", "cyan", "blue", "violet" and "white" (best with 256 colors).
-# `tmms --make-theme NAME "#RRGGBB"` writes a monochrome theme in shades of any
-# color to ~/.config/tmms/themes/NAME.toml. A theme holds the appearance
-# settings below (border_style, progress_char, progress_playhead, [colors],
-# [glyphs]); the settings of this file apply over it.
-# theme = "name"
+# Themes come in two kinds, applied in this order, then the settings of this
+# file over them:
+#
+# Style theme: ~/.config/tmms/styles/<name>.toml, or the built-in "ascii"
+# (plain ASCII characters only, for limited fonts). It holds the shapes:
+# border_style, progress_char, progress_playhead and [glyphs].
+# style_theme = "name"
+#
+# Color theme: ~/.config/tmms/colors/<name>.toml, or the built-in monochrome
+# "amber", "green", "cyan", "blue", "violet" and "white" (best with 256
+# colors). It holds [colors] only. `tmms --make-theme NAME "#RRGGBB"` writes a
+# monochrome one in shades of any color. With a list, the next one is used at
+# each launch.
+# color_theme = "name"
+# color_theme = ["amber", "green", "cyan"]
+#
+# The files/styles and files/colors directories of the sources hold the
+# built-in themes, ready to copy there and edit.
 
 # Music loaded at startup when no path is given and there is no last session
 # to resume: a directory, an .m3u playlist or a single file ("~" stands for

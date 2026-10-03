@@ -28,8 +28,9 @@ OPTIONS:
     --check-config   check config.toml and its theme, print the problems
                      found and exit (status 1 if any)
     --make-theme NAME #RRGGBB
-                     write themes/NAME.toml, a monochrome theme in shades
-                     of the given color, and exit
+                     write colors/NAME.toml in the config directory, a
+                     monochrome color theme in shades of the given color,
+                     and exit
 
 KEYS:
 ";
@@ -86,14 +87,16 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Invocation {
 /// Load the configuration as tmms would, print what was found and the
 /// problems, one per line. Exit status: 0 if none, 1 otherwise.
 fn check_config() -> i32 {
-    let (config, report) = config::load_config();
+    // The colors the next launch would use: the cycle does not move here
+    let (config, report) = config::load_config(state::load_state().colors_index);
     let path = config::config_path();
     if report.config_found {
         println!("config:  {}", path.display());
     } else {
         println!("config:  {} (not found, defaults apply)", path.display());
     }
-    println!("theme:   {}", report.theme.as_deref().unwrap_or("none"));
+    println!("style:   {}", report.style_theme.as_deref().unwrap_or("none"));
+    println!("colors:  {}", report.color_theme.as_deref().unwrap_or("none"));
     match &config.library {
         Some(library) => println!("library: {}", library.display()),
         None => println!("library: none"),
@@ -120,7 +123,7 @@ fn make_theme(name: &str, color: &str) -> i32 {
             if made.merged_shades {
                 println!("note: some shades fall on the same of the 256 terminal colors");
             }
-            println!("select it with: theme = \"{name}\"");
+            println!("select it with: color_theme = \"{name}\"");
             0
         }
         Err(e) => {
@@ -164,7 +167,7 @@ fn main() {
         libc::signal(libc::SIGTERM, handle_signal as *const () as libc::sighandler_t);
     }
 
-    let (config, config_report) = config::load_config();
+    let (config, config_report) = config::load_config(state::load_state().colors_index);
     crate::tui::init_ncurses(&config);
 
     let mut application = app::App::new(config.clone(), initial_path, config_report.summary());
