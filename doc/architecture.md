@@ -43,7 +43,7 @@ tmms/
 | `tui` | Stateless rendering: takes a `View` of the app state and paints the ncurses screen each frame. Each piece of the screen (status, time, volume, position, title, progress bar, list info, track rows, status line) is a widget function returning text or `Span`s (text + attributes) for a given width; `draw` lays them out |
 | `player` | Resolve the socket path, spawn mpv, maintain the Unix socket connection, send IPC commands, relay events and failures via channel |
 | `playlist` | `Track` struct, load m3u / scan directory / load single file, parallel tag reading, save m3u, sort, shuffle |
-| `config` | `Config` + `ColorsConfig` structs, TOML parsing key by key (`Config::apply`: an invalid or unknown setting is reported and skipped, the others still apply), color name → ncurses constant |
+| `config` | `Config` + `ColorsConfig` (one `Style` per color role: colors, background, attributes) structs, TOML parsing key by key (`Config::apply`: an invalid or unknown setting is reported and skipped, the others still apply), color name → ncurses constant |
 | `keys` | `KEYS` table of `(key, description)` pairs, printed by `--help` and drawn by the help overlay |
 | `state` | `State` struct, JSON serialize/deserialize to `~/.config/tmms/state.json` |
 
@@ -172,6 +172,7 @@ classDiagram
         +i32 rows
         +i32 cols
         +Glyphs glyphs
+        +Roles roles
         +bool playhead
         +new(Config) Tui
         +resize()
@@ -235,15 +236,16 @@ classDiagram
     }
 
     class ColorsConfig {
-        +String border
-        +String status
-        +String now_playing
-        +String times
-        +String filenames
-        +String selected
-        +String error
-        +Option~String~ progress
-        +Option~String~ progress_bg
+        +Style border, status, now_playing
+        +Style times, filenames, selected
+        +Style error, progress, progress_bg
+        +Style cursor, status_line
+    }
+
+    class Style {
+        +Option~String~ fg
+        +Option~String~ bg
+        +bool bold, dim, reverse, underline
     }
 
     class State {
@@ -276,6 +278,8 @@ classDiagram
     Player --> PlayerEvent : sends via channel
     App --> PlayerEvent : receives via channel
     Config *-- ColorsConfig : owns
+    ColorsConfig *-- Style : one per color role
+    Tui *-- Roles : owns
     State --> App : loaded into on startup
     App --> State : saved on quit
     App --> RepeatMode : uses

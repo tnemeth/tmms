@@ -1,21 +1,97 @@
 use ncurses::*;
-use crate::config::{Config, color_to_ncurses};
+use crate::config::{Config, ColorsConfig, Style, color_to_ncurses};
 use crate::keys::KEYS;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::playlist::Track;
 use crate::state::RepeatMode;
 use std::collections::HashSet;
 
-// Color pair IDs
+// Color pair IDs, one per color role
 pub const CP_BORDER: i16 = 1;
 pub const CP_STATUS: i16 = 2;
 pub const CP_NOW_PLAYING: i16 = 3;
 pub const CP_TIMES: i16 = 4;
 pub const CP_FILENAMES: i16 = 5;
-pub const CP_CURSOR: i16 = 6;
+pub const CP_SELECTED: i16 = 6;
 pub const CP_PROGRESS: i16 = 7;
 pub const CP_PROGRESS_BG: i16 = 8;
 pub const CP_ERROR: i16 = 9;
+pub const CP_CURSOR: i16 = 10;
+pub const CP_STATUS_LINE: i16 = 11;
+
+/// Each color role with its pair ID, the progress bar colors falling back on
+/// the `times` and `border` ones.
+fn role_styles(c: &ColorsConfig) -> [(i16, Style); 11] {
+    let fallback = |style: &Style, colors_of: &Style| Style {
+        fg: style.fg.clone().or_else(|| colors_of.fg.clone()),
+        bg: style.bg.clone().or_else(|| colors_of.bg.clone()),
+        ..style.clone()
+    };
+    [
+        (CP_BORDER, c.border.clone()),
+        (CP_STATUS, c.status.clone()),
+        (CP_NOW_PLAYING, c.now_playing.clone()),
+        (CP_TIMES, c.times.clone()),
+        (CP_FILENAMES, c.filenames.clone()),
+        (CP_SELECTED, c.selected.clone()),
+        (CP_PROGRESS, fallback(&c.progress, &c.times)),
+        (CP_PROGRESS_BG, fallback(&c.progress_bg, &c.border)),
+        (CP_ERROR, c.error.clone()),
+        (CP_CURSOR, c.cursor.clone()),
+        (CP_STATUS_LINE, c.status_line.clone()),
+    ]
+}
+
+/// Text attributes of a style, without its colors.
+fn style_attrs(style: &Style) -> attr_t {
+    let mut attrs = A_NORMAL();
+    for (on, attr) in [(style.bold, A_BOLD()), (style.dim, A_DIM()),
+                       (style.reverse, A_REVERSE()), (style.underline, A_UNDERLINE())] {
+        if on {
+            attrs |= attr;
+        }
+    }
+    attrs
+}
+
+/// Full attributes (color pair and text attributes) of each color role.
+pub struct Roles {
+    pub border: attr_t,
+    pub status: attr_t,
+    pub now_playing: attr_t,
+    pub times: attr_t,
+    pub filenames: attr_t,
+    pub selected: attr_t,
+    pub progress: attr_t,
+    pub progress_bg: attr_t,
+    pub error: attr_t,
+    pub cursor: attr_t,
+    pub status_line: attr_t,
+    /// Whether the cursor role has colors of its own
+    cursor_colored: bool,
+    /// Text attributes of the cursor role, added to the playing track or
+    /// duration under the cursor when the cursor has no colors of its own
+    cursor_attrs: attr_t,
+}
+
+impl Roles {
+    fn new(c: &ColorsConfig) -> Self {
+        let [border, status, now_playing, times, filenames, selected, progress,
+             progress_bg, error, cursor, status_line] =
+            role_styles(c).map(|(pair, style)| COLOR_PAIR(pair) | style_attrs(&style));
+        Roles {
+            border, status, now_playing, times, filenames, selected, progress,
+            progress_bg, error, cursor, status_line,
+            cursor_colored: c.cursor.fg.is_some() || c.cursor.bg.is_some(),
+            cursor_attrs: style_attrs(&c.cursor),
+        }
+    }
+
+    /// `base` under the cursor
+    fn under_cursor(&self, base: attr_t) -> attr_t {
+        if self.cursor_colored { self.cursor } else { base | self.cursor_attrs }
+    }
+}
 
 pub struct BorderChars {
     pub top_left:    String,
@@ -127,17 +203,10 @@ pub fn reinit_ncurses(config: &Config) {
 }
 
 fn init_color_pairs(config: &Config) {
-    let c = &config.colors;
-    let bg = -1i16; // transparent background
-    init_pair(CP_BORDER,      color_to_ncurses(&c.border),      bg);
-    init_pair(CP_STATUS,      color_to_ncurses(&c.status),       bg);
-    init_pair(CP_NOW_PLAYING, color_to_ncurses(&c.now_playing),  bg);
-    init_pair(CP_TIMES,       color_to_ncurses(&c.times),        bg);
-    init_pair(CP_FILENAMES,   color_to_ncurses(&c.filenames),    bg);
-    init_pair(CP_CURSOR,      color_to_ncurses(&c.selected),     bg);
-    init_pair(CP_PROGRESS,    color_to_ncurses(c.progress.as_ref().unwrap_or(&c.times)),     bg);
-    init_pair(CP_PROGRESS_BG, color_to_ncurses(c.progress_bg.as_ref().unwrap_or(&c.border)), bg);
-    init_pair(CP_ERROR,       color_to_ncurses(&c.error),        bg);
+    // Unset colors are the terminal's own (-1)
+    for (pair, style) in role_styles(&config.colors) {
+        init_pair(pair, color_to_ncurses(style.fg.as_deref()), color_to_ncurses(style.bg.as_deref()));
+    }
 }
 
 pub fn cleanup_ncurses() {
@@ -174,6 +243,7 @@ pub struct Tui {
     pub rows: i32,
     pub cols: i32,
     pub glyphs: Glyphs,
+    pub roles: Roles,
     /// Whether a playhead marks the position on the progress bar
     pub playhead: bool,
 }
@@ -187,7 +257,8 @@ impl Tui {
         // The playhead glyphs (▌, 🬫) only match the 🬋 cell: any other cell
         // goes without playhead
         let playhead = config.progress_playhead && glyphs.progress == PLAYHEAD_CELL;
-        Tui { rows, cols, glyphs, playhead }
+        let roles = Roles::new(&config.colors);
+        Tui { rows, cols, glyphs, roles, playhead }
     }
 
     pub fn resize(&mut self) {
@@ -203,8 +274,8 @@ impl Tui {
     /// matching ╡…╞ is drawn in that color pair.
     #[allow(clippy::too_many_arguments)]
     fn draw_hline(&self, y: i32, left: &str, fill: &str, right: &str,
-                  title: Option<&str>, title_color: Option<i16>,
-                  right_title: Option<&str>, right_title_color: Option<i16>) {
+                  title: Option<&str>, title_attr: Option<attr_t>,
+                  right_title: Option<&str>, right_title_attr: Option<attr_t>) {
         let cols = self.cols as usize;
         mv(y, 0);
         let framed_len = |t: Option<&str>| t.filter(|t| !t.is_empty())
@@ -213,24 +284,24 @@ impl Tui {
         let fill_count = inner.saturating_sub(framed_len(title) + framed_len(right_title));
 
         addstr(left);
-        self.draw_framed(title, title_color);
+        self.draw_framed(title, title_attr);
         addstr(&fill.repeat(fill_count));
-        self.draw_framed(right_title, right_title_color);
+        self.draw_framed(right_title, right_title_attr);
         addstr(right);
     }
 
     /// Draw "╡ text ╞" in the current (border) color, the text itself in
     /// `color` if given. Nothing is drawn for a missing or empty text.
-    fn draw_framed(&self, text: Option<&str>, color: Option<i16>) {
+    fn draw_framed(&self, text: Option<&str>, attr: Option<attr_t>) {
         let Some(text) = text.filter(|t| !t.is_empty()) else { return };
         let b = &self.glyphs.border;
         addstr(&format!("{} ", b.title_left));
-        if let Some(cp) = color {
-            attroff(COLOR_PAIR(CP_BORDER));
-            attron(COLOR_PAIR(cp));
+        if let Some(attr) = attr {
+            attroff(self.roles.border);
+            attron(attr);
             addstr(text);
-            attroff(COLOR_PAIR(cp));
-            attron(COLOR_PAIR(CP_BORDER));
+            attroff(attr);
+            attron(self.roles.border);
         } else {
             addstr(text);
         }
@@ -247,18 +318,18 @@ impl Tui {
         if let Some(volume) = self.volume_text(view) {
             right = format!("{volume}{}{right}", self.glyphs.separator);
         }
-        attron(COLOR_PAIR(CP_BORDER));
+        attron(self.roles.border);
         self.draw_hline(0, &b.top_left, &b.horiz, &b.top_right,
-            Some(&self.status_text(view)), Some(CP_STATUS), Some(&right), Some(CP_TIMES));
-        attroff(COLOR_PAIR(CP_BORDER));
+            Some(&self.status_text(view)), Some(self.roles.status), Some(&right), Some(self.roles.times));
+        attroff(self.roles.border);
 
         // Position of the playing track in the playlist (row 1)
         let position = format!(" {}", fit_str(&self.position_text(view), inner.saturating_sub(1)));
-        self.boxed_row(1, &[Span::new(position, COLOR_PAIR(CP_TIMES))], &b.vert);
+        self.boxed_row(1, &[Span::new(position, self.roles.times)], &b.vert);
 
         // Now playing line (row 2)
         let title = format!(" {}", fit_str(&self.title_text(view), inner.saturating_sub(1)));
-        self.boxed_row(2, &[Span::new(title, COLOR_PAIR(CP_NOW_PLAYING))], &b.vert);
+        self.boxed_row(2, &[Span::new(title, self.roles.now_playing)], &b.vert);
 
         // Progress bar line (row 3), one blank cell on each side
         let mut bar = vec![Span::plain(if inner > 0 { " " } else { "" })];
@@ -267,10 +338,10 @@ impl Tui {
         self.boxed_row(3, &bar, &b.vert);
 
         // Playlist separator (row 4)
-        attron(COLOR_PAIR(CP_BORDER));
+        attron(self.roles.border);
         self.draw_hline(4, &b.mid_left, &b.horiz, &b.mid_right,
             Some(&self.list_info_text(view)), None, None, None);
-        attroff(COLOR_PAIR(CP_BORDER));
+        attroff(self.roles.border);
 
         // === Playlist area ===
         // rows: 0=top border, 1=position, 2=now playing, 3=progress, 4=separator,
@@ -282,8 +353,8 @@ impl Tui {
         let columns = ListColumns::new(view.tracks, inner, &self.glyphs);
         for row in 0..playlist_height {
             let spans = match view.filtered.get(row + view.scroll_offset) {
-                Some(&idx) => track_row(view, idx, &columns, &self.glyphs),
-                None => vec![Span::new(" ".repeat(inner), COLOR_PAIR(CP_FILENAMES))],
+                Some(&idx) => track_row(view, idx, &columns, &self.glyphs, &self.roles),
+                None => vec![Span::new(" ".repeat(inner), self.roles.filenames)],
             };
             let on_thumb = thumb.as_ref().is_some_and(|t| t.contains(&row));
             self.boxed_row(playlist_top + row as i32, &spans,
@@ -291,12 +362,12 @@ impl Tui {
         }
 
         // Bottom border
-        attron(COLOR_PAIR(CP_BORDER));
+        attron(self.roles.border);
         self.draw_hline(self.rows - 2, &b.bot_left, &b.horiz, &b.bot_right, None, None, None, None);
-        attroff(COLOR_PAIR(CP_BORDER));
+        attroff(self.roles.border);
 
         // Command line, below the box
-        let (line, cursor_x) = status_line(view, self.cols.max(0) as usize);
+        let (line, cursor_x) = status_line(view, self.cols.max(0) as usize, &self.roles);
         mv(self.rows - 1, 0);
         put(&line);
         // The cursor, visible while typing, goes right after the text
@@ -309,13 +380,13 @@ impl Tui {
     /// border, or the scrollbar thumb).
     fn boxed_row(&self, y: i32, spans: &[Span], right: &str) {
         mv(y, 0);
-        attron(COLOR_PAIR(CP_BORDER));
+        attron(self.roles.border);
         addstr(&self.glyphs.border.vert);
-        attroff(COLOR_PAIR(CP_BORDER));
+        attroff(self.roles.border);
         put(spans);
-        attron(COLOR_PAIR(CP_BORDER));
+        attron(self.roles.border);
         addstr(right);
-        attroff(COLOR_PAIR(CP_BORDER));
+        attroff(self.roles.border);
     }
 
     // === Widgets: each one renders a piece of the view ===
@@ -387,7 +458,7 @@ impl Tui {
     }
 
     /// The progress bar, `width` cells: played part (and playhead with a 🬋
-    /// bar) in CP_PROGRESS, remaining part dimmed in CP_PROGRESS_BG
+    /// bar) in the progress role, remaining part in the progress_bg one
     fn progress_bar(&self, view: &View, width: usize) -> Vec<Span> {
         let halves = view.current_index
             .and_then(|_| progress_halves(view.time_pos, view.duration, width));
@@ -407,8 +478,8 @@ impl Tui {
         played_text.push_str(tip.unwrap_or(""));
         let remaining = width - played - usize::from(tip.is_some());
         vec![
-            Span::new(played_text, COLOR_PAIR(CP_PROGRESS) | A_BOLD()),
-            Span::new(self.glyphs.progress.repeat(remaining), COLOR_PAIR(CP_PROGRESS_BG) | A_DIM()),
+            Span::new(played_text, self.roles.progress),
+            Span::new(self.glyphs.progress.repeat(remaining), self.roles.progress_bg),
         ]
     }
 
@@ -454,32 +525,32 @@ impl Tui {
         let y0 = ((self.rows - 1) - visible as i32 - 2).max(0) / 2;
 
         let footer = if visible < KEYS.len() { "↑↓ scroll · h/? close" } else { "h/? close" };
-        attron(COLOR_PAIR(CP_BORDER));
+        attron(self.roles.border);
         mvaddstr(y0, x0, &self.box_line(&b.top_left, &b.top_right, "Keys", inner, false));
-        attroff(COLOR_PAIR(CP_BORDER));
+        attroff(self.roles.border);
 
         for (row, (key, desc)) in KEYS.iter().skip(scroll).take(visible).enumerate() {
             let y = y0 + 1 + row as i32;
-            attron(COLOR_PAIR(CP_BORDER));
+            attron(self.roles.border);
             mvaddstr(y, x0, &b.vert);
-            attroff(COLOR_PAIR(CP_BORDER));
+            attroff(self.roles.border);
             let key_cell = truncate_str(&format!(" {key:<key_w$}  "), inner);
             let desc_room = inner.saturating_sub(key_cell.width() + 1);
-            attron(COLOR_PAIR(CP_TIMES) | A_BOLD());
+            attron(self.roles.times | A_BOLD());
             addstr(&key_cell);
-            attroff(COLOR_PAIR(CP_TIMES) | A_BOLD());
-            attron(COLOR_PAIR(CP_FILENAMES));
+            attroff(self.roles.times | A_BOLD());
+            attron(self.roles.filenames);
             addstr(&format!("{} ", fit_str(desc, desc_room)));
-            attroff(COLOR_PAIR(CP_FILENAMES));
-            attron(COLOR_PAIR(CP_BORDER));
+            attroff(self.roles.filenames);
+            attron(self.roles.border);
             addstr(&b.vert);
-            attroff(COLOR_PAIR(CP_BORDER));
+            attroff(self.roles.border);
         }
 
-        attron(COLOR_PAIR(CP_BORDER));
+        attron(self.roles.border);
         mvaddstr(y0 + 1 + visible as i32, x0,
                  &self.box_line(&b.bot_left, &b.bot_right, footer, inner, true));
-        attroff(COLOR_PAIR(CP_BORDER));
+        attroff(self.roles.border);
     }
 }
 
@@ -530,28 +601,24 @@ impl ListColumns {
 }
 
 /// One playlist row: markers, artist and title columns, duration.
-fn track_row(view: &View, idx: usize, columns: &ListColumns, glyphs: &Glyphs) -> Vec<Span> {
+fn track_row(view: &View, idx: usize, columns: &ListColumns, glyphs: &Glyphs,
+             roles: &Roles) -> Vec<Span> {
     let is_cursor = idx == view.cursor;
     let is_selected = view.selected.contains(&idx);
     let is_playing = view.current_index == Some(idx);
 
     let name_attr = if is_cursor && is_playing {
-        COLOR_PAIR(CP_NOW_PLAYING) | A_REVERSE()
+        roles.under_cursor(roles.now_playing)
     } else if is_cursor {
-        A_REVERSE()
+        roles.cursor
     } else if is_playing {
-        COLOR_PAIR(CP_NOW_PLAYING)
+        roles.now_playing
     } else if is_selected {
-        COLOR_PAIR(CP_CURSOR)   // "selected" color as plain text, no reverse
+        roles.selected
     } else {
-        COLOR_PAIR(CP_FILENAMES)
+        roles.filenames
     };
-    // Times: reverse only on cursor row, plain CP_TIMES otherwise
-    let time_attr = if is_cursor {
-        COLOR_PAIR(CP_TIMES) | A_REVERSE()
-    } else {
-        COLOR_PAIR(CP_TIMES)
-    };
+    let time_attr = if is_cursor { roles.under_cursor(roles.times) } else { roles.times };
 
     let marker = |glyph: &str, on: bool| {
         if on { glyph.to_string() } else { " ".repeat(glyph.width()) }
@@ -572,13 +639,13 @@ fn track_row(view: &View, idx: usize, columns: &ListColumns, glyphs: &Glyphs) ->
 }
 
 /// The status line, `width` cells: what is being typed, or else the message,
-/// search reminder or hint. Reverse video, in the error color for an error.
+/// search reminder or hint, in the status_line role (error role for an error).
 /// Also returns where the cursor goes while typing.
-fn status_line(view: &View, width: usize) -> (Vec<Span>, Option<usize>) {
+fn status_line(view: &View, width: usize, roles: &Roles) -> (Vec<Span>, Option<usize>) {
     let attr = if view.command_is_error && !view.command_mode {
-        COLOR_PAIR(CP_ERROR) | A_REVERSE()
+        roles.error
     } else {
-        A_REVERSE()
+        roles.status_line
     };
     let text = if view.command_mode {
         input_line(view.command_prompt, view.command_buffer, width)
