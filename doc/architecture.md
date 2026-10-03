@@ -180,7 +180,12 @@ classDiagram
         +resize()
         +draw(View)
         -boxed_row(y, spans, right)
-        -status_text(View) String
+        -header_row(y, left, right)
+        -draw_bottom_border(View, inner)
+        -title_cell(View, width) Vec~Span~
+        -bar_cell(View, width) Vec~Span~
+        -state_text(View) String
+        -repeat_text(View) String
         -time_text(View) String
         -volume_text(View) Option~String~
         -position_text(View) String
@@ -197,7 +202,7 @@ classDiagram
         +BorderChars border
         +String play, pause, stop
         +String repeat_track, repeat_list
-        +String volume, list, separator
+        +String volume, separator
         +String playing, selected
         +String scroll_thumb, arrows, progress
         +from_config(Config) Glyphs
@@ -248,7 +253,7 @@ classDiagram
     class GlyphsConfig {
         +String play, pause, stop
         +String repeat_track, repeat_list
-        +String volume, list, separator
+        +String volume, separator
         +String playing, selected, scroll_thumb, arrows
     }
 
@@ -413,6 +418,34 @@ flowchart TD
 
 ---
 
+## Screen Layout
+
+```
+╭───────────┬──────────────────────────────────────────────╮  row 0
+│ ▶   01:23 │ Artist - Title (04:56)                       │  row 1
+│ ⟳1   7/89 │ ▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬ 🔊 70% │  row 2
+├───────────┴──────────────────────────────────────────────┤  row 3
+│>  Artist     Title                                 04:56 │  rows 4 …
+│  +Artist     Title                                 03:12 ┃
+╰┤ Repeat track ├─────────────────────────┤ artist · rock ├╯  last row
+```
+
+- **Header, left panel** (`Tui::draw`, `spread`): playback state and elapsed
+  (or, with `m`, remaining) time; repeat mode and position of the playing
+  track in the playlist. Its width fits the widest row, with at least
+  `HEADER_GAP` cells between the two pieces.
+- **Header, right panel** (`title_cell`, `bar_cell`): title of the playing
+  track and its duration; progress bar and volume. The duration and the
+  volume are left out when they do not fit.
+- **Playlist**: one row per visible track (`track_row`), the scrollbar thumb
+  on the right border.
+- **Bottom border** (`draw_bottom_border`): the status line on the left (see
+  *Status line messages*), the sort order and genre filter on the right.
+
+Every symbol comes from the theme's glyphs, every color from its color roles.
+
+---
+
 ## Keymap Reference
 
 | Key | Mode | Action |
@@ -478,10 +511,9 @@ re-filtering on its own. Cursor positions stay playlist indices, never
 positions in the filtered view; `reset_to_first_visible()` moves the cursor
 back onto a visible track after a filter change.
 
-The playlist separator shows the cursor position in the visible list, then
-the sort order (`artist`, `title` or `shuffled`; nothing for the loaded order,
-or after an insertion) and the active genre, if any:
-`≣ 12/240 · artist · genre: rock`. When the visible list is longer than the
+The right end of the bottom border shows the sort order (`artist`, `title` or
+`shuffled`; nothing for the loaded order, or after an insertion) and the active
+genre, if any: `┤ artist · rock ├`. When the visible list is longer than the
 screen, a `┃` thumb on the right border shows where the view is.
 
 ---
@@ -577,14 +609,21 @@ check before issuing a command.
 
 ### Status line messages
 
+The status line is the left end of the bottom border: the message, or else the
+search reminder `/ query`; nothing at all otherwise. While typing (search,
+genre, paths), the input takes the whole border, cursor after the text. A
+message too long for the room left by the sort order and genre is cut with
+`…`.
+
 `App::info` and `App::error` set the status line message (`StatusMessage`).
 Confirmations and warnings (`Loaded …`, `Path not found: …`) leave on their own
 after `message_timeout` seconds (`config.toml`, 4 by default, 0 to keep them);
 errors (`Error: …`, `mpv: …`, `mpv disconnected`) are drawn in the `error`
-color and stay until the next key press; a confirmation does not replace a
-pending error. Problems found in `config.toml` are shown as such an error at
-startup: `Error: config.toml: colors.border: unknown color 'pink'; …`. A message shows over the search
-reminder `/ query (ESC to clear)`, which comes back once the message is gone.
+color and stay until the next key press (a terminal resize does not count); a
+confirmation does not replace a pending error. Problems found in `config.toml`
+or the theme are shown as such an error at startup:
+`Error: config.toml: colors.border: unknown color 'pink'; …`. A message shows
+over the search reminder, which comes back once the message is gone.
 
 ---
 

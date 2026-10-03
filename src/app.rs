@@ -272,8 +272,8 @@ impl App {
 
     fn playlist_height(&self) -> usize {
         let rows = self.tui.rows;
-        // top border(1) + position(1) + now playing(1) + progress(1) + separator(1) + bottom border(1) + command(1) = 7
-        (rows - 7).max(0) as usize
+        // top border(1) + header(2) + separator(1) + bottom border(1) = 5
+        (rows - 5).max(0) as usize
     }
 
     fn visible_track_count(&self) -> usize {
@@ -491,10 +491,10 @@ impl App {
         let cmd_line = if let Some(status) = &self.status {
             status.text.as_str()
         } else if self.search_mode && !self.search_query.is_empty() {
-            search_hint = format!("/ {} (ESC to clear)", self.search_query);
+            search_hint = format!("/ {}", self.search_query);
             search_hint.as_str()
         } else {
-            "> h/? help"
+            ""
         };
         let cmd_is_error = self.status.as_ref().is_some_and(|s| s.error);
         let filtered = self.filtered_indices();

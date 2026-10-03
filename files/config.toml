@@ -47,11 +47,11 @@ now_playing = "light_green"  # currently playing track title
 times       = "light_white"  # elapsed / total time display
 filenames   = "white"        # playlist track names
 selected    = "light_blue"   # text color of selected (+) tracks
-error       = "red"          # error messages in the status line (reversed)
+error       = "red"          # error messages in the bottom border (bold)
 # progress    = "light_white"  # played part of the progress bar, bold (default color: times)
 # progress_bg = "cyan"         # remaining part, dimmed (default color: border)
 # cursor      = { reverse = true }       # playlist row under the cursor
-# status_line = { reverse = true }       # status line below the box
+# status_line = { }                     # messages and input in the bottom border
 
 [glyphs]
 # Symbols drawn on screen (defaults shown):
@@ -61,7 +61,6 @@ error       = "red"          # error messages in the status line (reversed)
 # repeat_track = "⟳1"
 # repeat_list  = "⟳"
 # volume       = "🔊"
-# list         = "≣"      # before the playlist information
 # separator    = " · "    # between pieces of information
 # playing      = "> "     # playlist row of the playing track
 # selected     = "+"      # playlist row of a selected track

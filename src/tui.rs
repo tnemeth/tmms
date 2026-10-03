@@ -94,6 +94,10 @@ impl Roles {
 }
 
 pub struct BorderChars {
+    /// Joins of the header panels' vertical line with the top border and
+    /// with the separator below them
+    pub top_tee:     String,
+    pub bot_tee:     String,
     pub top_left:    String,
     pub top_right:   String,
     pub bot_left:    String,
@@ -109,14 +113,16 @@ pub struct BorderChars {
 impl BorderChars {
     /// From a `border_style` name: "single", "rounded", "ascii", else "double"
     pub fn from_style(style: &str) -> Self {
-        // corners top / bottom, middle T junctions, lines, title frame
-        let [tl, tr, bl, br, ml, mr, h, v, ttl, ttr] = match style.to_lowercase().as_str() {
-            "single" => ["┌", "┐", "└", "┘", "├", "┤", "─", "│", "┤", "├"],
-            "rounded" => ["╭", "╮", "╰", "╯", "├", "┤", "─", "│", "┤", "├"],
-            "ascii" => ["+", "+", "+", "+", "+", "+", "-", "|", "[", "]"],
-            _ => ["╔", "╗", "╚", "╝", "╠", "╣", "═", "║", "╡", "╞"],
+        // corners top / bottom, middle T junctions, lines, title frame,
+        // header panels' joins
+        let [tl, tr, bl, br, ml, mr, h, v, ttl, ttr, tt, bt] = match style.to_lowercase().as_str() {
+            "single" => ["┌", "┐", "└", "┘", "├", "┤", "─", "│", "┤", "├", "┬", "┴"],
+            "rounded" => ["╭", "╮", "╰", "╯", "├", "┤", "─", "│", "┤", "├", "┬", "┴"],
+            "ascii" => ["+", "+", "+", "+", "+", "+", "-", "|", "[", "]", "+", "+"],
+            _ => ["╔", "╗", "╚", "╝", "╠", "╣", "═", "║", "╡", "╞", "╦", "╩"],
         };
         BorderChars {
+            top_tee: tt.into(), bot_tee: bt.into(),
             top_left: tl.into(), top_right: tr.into(),
             bot_left: bl.into(), bot_right: br.into(),
             mid_left: ml.into(), mid_right: mr.into(),
@@ -139,8 +145,6 @@ pub struct Glyphs {
     pub repeat_list: String,
     /// Before the volume
     pub volume: String,
-    /// Before the playlist information in the separator
-    pub list: String,
     /// Between pieces of information sharing a border title
     pub separator: String,
     /// Playlist row markers: playing track, selected track
@@ -165,7 +169,6 @@ impl Glyphs {
             repeat_track: g.repeat_track.clone(),
             repeat_list: g.repeat_list.clone(),
             volume: g.volume.clone(),
-            list: g.list.clone(),
             separator: g.separator.clone(),
             playing: g.playing.clone(),
             selected: g.selected.clone(),
@@ -232,7 +235,7 @@ pub struct View<'a> {
     pub volume: Option<f64>,
     pub repeat: RepeatMode,
     pub selected: &'a HashSet<usize>,
-    /// Status line text when not typing: message, search reminder or hint
+    /// Status line text when not typing: message or search reminder
     pub command_line: &'a str,
     pub command_is_error: bool,
     /// Indices of the visible tracks, in playlist order
@@ -318,41 +321,35 @@ impl Tui {
         let inner = (self.cols - 2).max(0) as usize;
         let b = &self.glyphs.border;
 
-        // Top border (row 0): status on the left, volume and time on the right
-        let mut right = self.time_text(view);
-        if let Some(volume) = self.volume_text(view) {
-            right = format!("{volume}{}{right}", self.glyphs.separator);
-        }
-        attron(self.roles.border);
-        self.draw_hline(0, &b.top_left, &b.horiz, &b.top_right,
-            Some(&self.status_text(view)), Some(self.roles.status), Some(&right), Some(self.roles.times));
-        attroff(self.roles.border);
-
-        // Position of the playing track in the playlist (row 1)
-        let position = format!(" {}", fit_str(&self.position_text(view), inner.saturating_sub(1)));
-        self.boxed_row(1, &[Span::new(position, self.roles.times)], &b.vert);
-
-        // Now playing line (row 2)
-        let title = format!(" {}", fit_str(&self.title_text(view), inner.saturating_sub(1)));
-        self.boxed_row(2, &[Span::new(title, self.roles.now_playing)], &b.vert);
-
-        // Progress bar line (row 3), one blank cell on each side
-        let mut bar = vec![Span::plain(if inner > 0 { " " } else { "" })];
-        bar.extend(self.progress_bar(view, inner.saturating_sub(2)));
-        bar.push(Span::plain(if inner > 1 { " " } else { "" }));
-        self.boxed_row(3, &bar, &b.vert);
-
-        // Playlist separator (row 4)
-        attron(self.roles.border);
-        self.draw_hline(4, &b.mid_left, &b.horiz, &b.mid_right,
-            Some(&self.list_info_text(view)), None, None, None);
-        attroff(self.roles.border);
+        // rows: 0=top border, 1-2=header panels, 3=separator,
+        //       4..rows-2=tracks, rows-1=bottom border with the status line
+        // Header: state and time, then repeat mode and position on the left;
+        // title and duration, then progress bar and volume on the right
+        let (state, time) = (self.state_text(view), self.time_text(view));
+        let (repeat, position) = (self.repeat_text(view), self.position_text(view));
+        let left = [(&state, &time), (&repeat, &position)].iter()
+            .map(|(l, r)| l.width() + r.width() + HEADER_GAP + 2)
+            .max()
+            .unwrap_or(0)
+            .min(inner);
+        let right = inner.saturating_sub(left + 1);
+        let tee_line = |y: i32, l: &str, tee: &str, r: &str| {
+            attron(self.roles.border);
+            mvaddstr(y, 0, &format!("{l}{}{tee}{}{r}", b.horiz.repeat(left), b.horiz.repeat(right)));
+            attroff(self.roles.border);
+        };
+        tee_line(0, &b.top_left, &b.top_tee, &b.top_right);
+        self.header_row(1,
+            &spread(Span::new(state, self.roles.status), Span::new(time, self.roles.times), left),
+            &self.title_cell(view, right));
+        self.header_row(2,
+            &spread(Span::new(repeat, self.roles.status), Span::new(position, self.roles.times), left),
+            &self.bar_cell(view, right));
+        tee_line(3, &b.mid_left, &b.bot_tee, &b.mid_right);
 
         // === Playlist area ===
-        // rows: 0=top border, 1=position, 2=now playing, 3=progress, 4=separator,
-        //       5..rows-3=tracks, rows-2=bottom border, rows-1=command line
-        let playlist_top = 5;
-        let playlist_bottom = self.rows - 2; // exclusive
+        let playlist_top = 4;
+        let playlist_bottom = self.rows - 1; // exclusive
         let playlist_height = (playlist_bottom - playlist_top).max(0) as usize;
         let thumb = scrollbar_thumb(view.filtered.len(), playlist_height, view.scroll_offset);
         let columns = ListColumns::new(view.tracks, inner, &self.glyphs);
@@ -366,19 +363,95 @@ impl Tui {
                            if on_thumb { &self.glyphs.scroll_thumb } else { &b.vert });
         }
 
-        // Bottom border
-        attron(self.roles.border);
-        self.draw_hline(self.rows - 2, &b.bot_left, &b.horiz, &b.bot_right, None, None, None, None);
-        attroff(self.roles.border);
+        self.draw_bottom_border(view, inner);
+    }
 
-        // Command line, below the box
-        let (line, cursor_x) = status_line(view, self.cols.max(0) as usize, &self.roles);
-        mv(self.rows - 1, 0);
-        put(&line);
-        // The cursor, visible while typing, goes right after the text
-        if let Some(x) = cursor_x {
-            mv(self.rows - 1, x as i32);
+    /// One header row: left panel, right panel, each framed by borders.
+    fn header_row(&self, y: i32, left: &[Span], right: &[Span]) {
+        let b = &self.glyphs.border;
+        self.boxed_row(y, left, &b.vert);
+        put(right);
+        attron(self.roles.border);
+        addstr(&b.vert);
+        attroff(self.roles.border);
+    }
+
+    /// The bottom border carries the status line: what is being typed over
+    /// the whole width, or else the message (or search reminder) on the left
+    /// and the sort order and genre filter on the right.
+    fn draw_bottom_border(&self, view: &View, inner: usize) {
+        let b = &self.glyphs.border;
+        let y = self.rows - 1;
+        if view.command_mode {
+            // "┤ " + input + " ├"
+            let room = inner.saturating_sub(4);
+            let text = input_line(view.command_prompt, view.command_buffer, room);
+            attron(self.roles.border);
+            mvaddstr(y, 0, &format!("{}{} ", b.bot_left, b.title_left));
+            attroff(self.roles.border);
+            put(&[Span::new(fit_str(&text, room), self.roles.status_line)]);
+            attron(self.roles.border);
+            addstr(&format!(" {}{}", b.title_right, b.bot_right));
+            attroff(self.roles.border);
+            // The cursor, visible while typing, goes right after the text
+            mv(y, (b.bot_left.width() + b.title_left.width() + 1 + text.width()) as i32);
+            return;
         }
+        let info = self.list_info_text(view);
+        // A framed title takes its text plus 4 cells ("┤ " and " ├"); keep
+        // at least one cell of border between the two
+        let framed = |t: &str| if t.is_empty() { 0 } else { t.width() + 4 };
+        let room = inner.saturating_sub(framed(&info) + 4 + 1);
+        let message = ellipsize(view.command_line, room);
+        let attr = if view.command_is_error { self.roles.error } else { self.roles.status_line };
+        attron(self.roles.border);
+        self.draw_hline(y, &b.bot_left, &b.horiz, &b.bot_right,
+            Some(&message), Some(attr), Some(&info), Some(self.roles.times));
+        attroff(self.roles.border);
+    }
+
+    /// Right panel, first row: " Artist - Title (04:56) ", the duration left
+    /// out when it does not fit
+    fn title_cell(&self, view: &View, width: usize) -> Vec<Span> {
+        let title = self.title_text(view);
+        let mut duration = if title.is_empty() {
+            String::new()
+        } else {
+            format!(" ({})", fmt_time(view.duration))
+        };
+        if duration.width() + 2 > width {
+            duration.clear();
+        }
+        let room = width.saturating_sub(2 + duration.width());
+        let title = truncate_str(&title, room);
+        let used = 1 + title.width() + duration.width();
+        vec![
+            Span::plain(if width > 0 { " " } else { "" }),
+            Span::new(title, self.roles.now_playing),
+            Span::new(duration, self.roles.times),
+            Span::plain(" ".repeat(width.saturating_sub(used))),
+        ]
+    }
+
+    /// Right panel, second row: " ▬▬▬▬▬▬▬▬▬ 🔊 70% ", the volume left out
+    /// when it does not fit
+    fn bar_cell(&self, view: &View, width: usize) -> Vec<Span> {
+        let mut volume = self.volume_text(view).unwrap_or_default();
+        if volume.width() + 3 > width {
+            volume.clear();
+        }
+        // The volume and a blank cell before it
+        let volume_room = if volume.is_empty() { 0 } else { volume.width() + 1 };
+        let bar_width = width.saturating_sub(2 + volume_room);
+        let mut spans = vec![Span::plain(if width > 0 { " " } else { "" })];
+        spans.extend(self.progress_bar(view, bar_width));
+        if !volume.is_empty() {
+            spans.push(Span::plain(" "));
+            spans.push(Span::new(volume, self.roles.times));
+        }
+        let used = usize::from(width > 0) + bar_width + volume_room;
+        spans.push(Span::plain(" ".repeat(width.saturating_sub(used))));
+        spans
     }
 
     /// One row inside the box: left border, `spans`, then `right` (the right
@@ -396,31 +469,35 @@ impl Tui {
 
     // === Widgets: each one renders a piece of the view ===
 
-    /// Playback state, then the repeat mode: "▶ ⟳1"
-    fn status_text(&self, view: &View) -> String {
+    /// Playback state: "▶"
+    fn state_text(&self, view: &View) -> String {
         let g = &self.glyphs;
         let symbol = if view.current_index.is_some() {
             if view.paused { &g.pause } else { &g.play }
         } else {
             &g.stop
         };
+        symbol.to_string()
+    }
+
+    /// Repeat mode: "⟳1", "⟳" or nothing
+    fn repeat_text(&self, view: &View) -> String {
         match view.repeat {
-            RepeatMode::Off => symbol.to_string(),
-            RepeatMode::Track => format!("{symbol} {}", g.repeat_track),
-            RepeatMode::List => format!("{symbol} {}", g.repeat_list),
+            RepeatMode::Off => String::new(),
+            RepeatMode::Track => self.glyphs.repeat_track.clone(),
+            RepeatMode::List => self.glyphs.repeat_list.clone(),
         }
     }
 
-    /// Elapsed (or remaining) time and duration: "01:23 / 04:56"
+    /// Elapsed (or remaining) time: "01:23" or "-03:33"
     fn time_text(&self, view: &View) -> String {
-        let shown = if !view.show_remaining {
+        if !view.show_remaining {
             fmt_time(view.time_pos)
         } else if view.duration > 0.0 && view.time_pos.is_finite() {
             format!("-{}", fmt_time((view.duration - view.time_pos).max(0.0)))
         } else {
             fmt_time(-1.0)
-        };
-        format!("{} / {}", shown, fmt_time(view.duration))
+        }
     }
 
     /// "🔊 70%", once mpv has told the volume
@@ -444,22 +521,16 @@ impl Tui {
             .unwrap_or_default()
     }
 
-    /// Cursor position in the visible list, then the sort order and the
-    /// genre filter if any: "≣ 12/240 · artist · genre: rock"
+    /// Sort order and genre filter, if any: "artist · rock"
     fn list_info_text(&self, view: &View) -> String {
         let mut parts = Vec::new();
-        if let Some(pos) = view.filtered.iter().position(|&i| i == view.cursor) {
-            parts.push(format!("{}/{}", pos + 1, view.filtered.len()));
-        }
         if let Some(sort) = view.sort_label {
-            parts.push(sort.to_string());
+            parts.push(sort);
         }
         if !view.genre_filter.is_empty() {
-            parts.push(format!("genre: {}", view.genre_filter));
+            parts.push(view.genre_filter);
         }
-        format!("{} {}", self.glyphs.list, parts.join(&self.glyphs.separator))
-            .trim_end()
-            .to_string()
+        parts.join(&self.glyphs.separator)
     }
 
     /// The progress bar, `width` cells: played part (and playhead with a 🬋
@@ -504,8 +575,8 @@ impl Tui {
 
     /// Number of key lines the help overlay can show at once.
     pub fn help_visible_lines(&self) -> usize {
-        // Keep the command line free; 2 rows for the box borders.
-        (self.rows - 3).max(0) as usize
+        // 2 rows for the box borders
+        (self.rows - 2).max(0) as usize
     }
 
     /// Largest useful scroll offset for the help overlay.
@@ -527,7 +598,7 @@ impl Tui {
         }
         let scroll = scroll.min(self.help_max_scroll());
         let x0 = (self.cols - inner as i32 - 2) / 2;
-        let y0 = ((self.rows - 1) - visible as i32 - 2).max(0) / 2;
+        let y0 = (self.rows - visible as i32 - 2).max(0) / 2;
 
         let g = &self.glyphs;
         let footer = if visible < KEYS.len() {
@@ -648,24 +719,35 @@ fn track_row(view: &View, idx: usize, columns: &ListColumns, glyphs: &Glyphs,
     ]
 }
 
-/// The status line, `width` cells: what is being typed, or else the message,
-/// search reminder or hint, in the status_line role (error role for an error).
-/// Also returns where the cursor goes while typing.
-fn status_line(view: &View, width: usize, roles: &Roles) -> (Vec<Span>, Option<usize>) {
-    let attr = if view.command_is_error && !view.command_mode {
-        roles.error
+/// Gap between the two pieces of a header left panel row
+const HEADER_GAP: usize = 3;
+
+/// " left   right ": `left` and `right` spread over `width` cells, with a
+/// blank cell on each side.
+fn spread(left: Span, right: Span, width: usize) -> Vec<Span> {
+    let used = left.text.width() + right.text.width() + 2;
+    if used > width {
+        let text = fit_str(&format!(" {}", left.text), width);
+        return vec![Span::new(text, left.attr)];
+    }
+    vec![
+        Span::plain(" "),
+        left,
+        Span::plain(" ".repeat(width - used)),
+        right,
+        Span::plain(" "),
+    ]
+}
+
+/// `s` cut to `max_width` cells, ending with "…" when shortened.
+fn ellipsize(s: &str, max_width: usize) -> String {
+    if s.width() <= max_width {
+        s.to_string()
+    } else if max_width == 0 {
+        String::new()
     } else {
-        roles.status_line
-    };
-    let text = if view.command_mode {
-        input_line(view.command_prompt, view.command_buffer, width)
-    } else if !view.command_line.is_empty() {
-        view.command_line.to_string()
-    } else {
-        "> ".to_string()
-    };
-    let cursor_x = view.command_mode.then(|| text.width());
-    (vec![Span::new(fit_str(&text, width), attr)], cursor_x)
+        format!("{}…", truncate_str(s, max_width - 1))
+    }
 }
 
 fn fmt_time(secs: f64) -> String {

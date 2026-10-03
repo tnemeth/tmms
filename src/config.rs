@@ -39,7 +39,7 @@ pub struct ColorsConfig {
     pub progress_bg: Style,
     /// Playlist row under the cursor
     pub cursor: Style,
-    /// Status line below the box
+    /// Messages and input in the bottom border
     pub status_line: Style,
 }
 
@@ -52,11 +52,11 @@ impl Default for ColorsConfig {
             times: Style::fg("white"),
             filenames: Style::fg("white"),
             selected: Style::fg("blue"),
-            error: Style { reverse: true, ..Style::fg("red") },
+            error: Style { bold: true, ..Style::fg("red") },
             progress: Style { bold: true, ..Style::default() },
             progress_bg: Style { dim: true, ..Style::default() },
             cursor: Style { reverse: true, ..Style::default() },
-            status_line: Style { reverse: true, ..Style::default() },
+            status_line: Style::default(),
         }
     }
 }
@@ -74,8 +74,6 @@ pub struct GlyphsConfig {
     pub repeat_list: String,
     /// Before the volume
     pub volume: String,
-    /// Before the playlist information in the separator
-    pub list: String,
     /// Between pieces of information sharing a border title
     pub separator: String,
     /// Playlist row markers: playing track, selected track
@@ -96,7 +94,6 @@ impl Default for GlyphsConfig {
             repeat_track: "⟳1".into(),
             repeat_list: "⟳".into(),
             volume: "🔊".into(),
-            list: "≣".into(),
             separator: " · ".into(),
             playing: "> ".into(),
             selected: "+".into(),
@@ -117,7 +114,6 @@ impl GlyphsConfig {
                 "repeat_track" => &mut self.repeat_track,
                 "repeat_list" => &mut self.repeat_list,
                 "volume" => &mut self.volume,
-                "list" => &mut self.list,
                 "separator" => &mut self.separator,
                 "playing" => &mut self.playing,
                 "selected" => &mut self.selected,
