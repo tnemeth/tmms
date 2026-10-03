@@ -19,6 +19,7 @@ pub struct App {
     pub show_remaining: bool,
     pub volume: Option<f64>,
     pub repeat: RepeatMode,
+    pub sort_order: SortOrder,
     pub selected: HashSet<usize>,
     pub config: Config,
     pub search_mode: bool,
@@ -38,6 +39,28 @@ pub struct App {
 
 /// Volume change per + / - key press, in percent
 const VOLUME_STEP: f64 = 2.0;
+
+/// How the playlist is currently ordered.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SortOrder {
+    /// As loaded, or no longer sorted after an insertion
+    None,
+    Artist,
+    Title,
+    Shuffled,
+}
+
+impl SortOrder {
+    /// Shown next to the genre filter; nothing for the loaded order
+    pub fn label(self) -> Option<&'static str> {
+        match self {
+            SortOrder::None => None,
+            SortOrder::Artist => Some("artist"),
+            SortOrder::Title => Some("title"),
+            SortOrder::Shuffled => Some("shuffled"),
+        }
+    }
+}
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommandAction {
@@ -67,6 +90,7 @@ impl App {
             show_remaining: false,
             volume: None,
             repeat: RepeatMode::Off,
+            sort_order: SortOrder::None,
             selected: HashSet::new(),
             config,
             search_mode: false,
@@ -131,6 +155,7 @@ impl App {
         self.scroll_offset = 0;
         self.selected.clear();
         self.current_index = None;
+        self.sort_order = SortOrder::None;
     }
 
     fn play_track(&mut self, index: usize) {
@@ -373,6 +398,8 @@ impl App {
                             self.current_index = Some(ci + count);
                         }
                     }
+                    // Inserted tracks break any sort order
+                    self.sort_order = SortOrder::None;
                     self.status_message = format!(
                         "Inserted {} track{}", count, if count == 1 { "" } else { "s" });
                 } else {
@@ -431,6 +458,7 @@ impl App {
             cmd_line,
             &self.filtered_indices(),
             &self.genre_filter,
+            self.sort_order.label(),
             self.command_mode,
             &self.command_prompt,
             &self.command_buffer,
@@ -540,6 +568,7 @@ impl App {
                     self.current_index = None;
                     self.cursor = 0;
                     self.scroll_offset = 0;
+                    self.sort_order = SortOrder::Shuffled;
                     self.status_message = "Playlist shuffled".to_string();
                 }
                 // L: cycle repeat mode
@@ -561,6 +590,7 @@ impl App {
                     playlist::sort_by_artist(&mut self.tracks);
                     self.cursor = 0;
                     self.scroll_offset = 0;
+                    self.sort_order = SortOrder::Artist;
                     self.status_message = "Sorted by artist".to_string();
                 }
                 // t: sort by title
@@ -568,6 +598,7 @@ impl App {
                     playlist::sort_by_title(&mut self.tracks);
                     self.cursor = 0;
                     self.scroll_offset = 0;
+                    self.sort_order = SortOrder::Title;
                     self.status_message = "Sorted by title".to_string();
                 }
                 // g: filter by genre

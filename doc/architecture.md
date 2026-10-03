@@ -69,6 +69,7 @@ classDiagram
         +bool search_mode
         +String search_query
         +String genre_filter
+        +SortOrder sort_order
         +bool command_mode
         +String command_prompt
         +String command_buffer
@@ -104,6 +105,15 @@ classDiagram
         -handle_help_input(i32)
         -handle_command_input(i32)
         -handle_search_input(i32)
+    }
+
+    class SortOrder {
+        <<enumeration>>
+        None
+        Artist
+        Title
+        Shuffled
+        +label() Option~str~
     }
 
     class CommandAction {
@@ -224,6 +234,7 @@ classDiagram
     App o-- Track : Vec
     TrackMeta --> Track : tags feed build_track
     App --> CommandAction : uses
+    App --> SortOrder : uses
     Player --> PlayerEvent : sends via channel
     App --> PlayerEvent : receives via channel
     Config *-- ColorsConfig : owns
@@ -413,10 +424,11 @@ re-filtering on its own. Cursor positions stay playlist indices, never
 positions in the filtered view; `reset_to_first_visible()` moves the cursor
 back onto a visible track after a filter change.
 
-The playlist separator shows the cursor position in the visible list and the
-active genre, if any: `≣ 12/240 · genre: rock`. When the visible list is
-longer than the screen, a `┃` thumb on the right border shows where the view
-is.
+The playlist separator shows the cursor position in the visible list, then
+the sort order (`artist`, `title` or `shuffled`; nothing for the loaded order,
+or after an insertion) and the active genre, if any:
+`≣ 12/240 · artist · genre: rock`. When the visible list is longer than the
+screen, a `┃` thumb on the right border shows where the view is.
 
 ---
 

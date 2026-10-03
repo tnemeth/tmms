@@ -191,6 +191,7 @@ impl Tui {
         command_line: &str,
         filtered: &[usize],
         genre_filter: &str,
+        sort_label: Option<&str>,
         command_mode: bool,
         command_prompt: &str,
         command_buffer: &str,
@@ -308,10 +309,13 @@ impl Tui {
         attroff(COLOR_PAIR(CP_BORDER));
 
         // Playlist separator (row 4), showing the cursor position in the
-        // visible list and the active genre filter if any
+        // visible list, then the sort order and the genre filter if any
         let mut parts = Vec::new();
         if let Some(pos) = filtered.iter().position(|&i| i == cursor) {
             parts.push(format!("{}/{}", pos + 1, filtered.len()));
+        }
+        if let Some(sort) = sort_label {
+            parts.push(sort.to_string());
         }
         if !genre_filter.is_empty() {
             parts.push(format!("genre: {}", genre_filter));
