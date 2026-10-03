@@ -247,6 +247,10 @@ pub struct View<'a> {
     pub command_mode: bool,
     pub command_prompt: &'a str,
     pub command_buffer: &'a str,
+    /// A list to pick from while typing (label, count), and its highlighted
+    /// entry
+    pub picker: Option<&'a [(String, String)]>,
+    pub picker_selected: usize,
 }
 
 pub struct Tui {
@@ -361,7 +365,54 @@ impl Tui {
                            if on_thumb { &self.glyphs.scroll_thumb } else { &b.vert });
         }
 
+        if let Some(items) = view.picker {
+            self.draw_picker("Genres", items, view.picker_selected);
+        }
         self.draw_bottom_border(view, inner);
+    }
+
+    /// A list over the playlist, just above the bottom border: label on the
+    /// left, count on the right, the highlighted entry in the cursor role.
+    fn draw_picker(&self, title: &str, items: &[(String, String)], selected: usize) {
+        let b = &self.glyphs.border;
+        let label_w = items.iter().map(|(l, _)| l.width()).max().unwrap_or(0).max(title.width() + 4);
+        let count_w = items.iter().map(|(_, c)| c.width()).max().unwrap_or(0);
+        // " label  count "
+        let inner = (label_w + count_w + 4).min((self.cols - 2).max(0) as usize);
+        // Between the header separator (row 3) and the bottom border
+        let visible = items.len().min((self.rows - 6).max(0) as usize);
+        if inner < 4 || visible == 0 {
+            return;
+        }
+        let selected = selected.min(items.len() - 1);
+        let scroll = (selected + 1).saturating_sub(visible);
+        let x0 = (self.cols - inner as i32 - 2) / 2;
+        let y0 = self.rows - 1 - visible as i32 - 2;
+        attron(self.roles.border);
+        mvaddstr(y0, x0, &self.box_line(&b.top_left, &b.top_right, title, inner, false));
+        attroff(self.roles.border);
+        for (row, (label, count)) in items.iter().enumerate().skip(scroll).take(visible) {
+            let y = y0 + 1 + (row - scroll) as i32;
+            let (label_attr, count_attr) = if row == selected {
+                (self.roles.cursor, self.roles.under_cursor(self.roles.times))
+            } else {
+                (self.roles.filenames, self.roles.times)
+            };
+            let label_room = inner.saturating_sub(count_w + 4);
+            attron(self.roles.border);
+            mvaddstr(y, x0, &b.vert);
+            attroff(self.roles.border);
+            put(&[
+                Span::new(format!(" {}  ", fit_str(label, label_room)), label_attr),
+                Span::new(format!("{:>count_w$} ", count), count_attr),
+            ]);
+            attron(self.roles.border);
+            addstr(&b.vert);
+            attroff(self.roles.border);
+        }
+        attron(self.roles.border);
+        mvaddstr(y0 + 1 + visible as i32, x0, &self.box_line(&b.bot_left, &b.bot_right, "", inner, true));
+        attroff(self.roles.border);
     }
 
     /// Width of the header left panel, from the widest each of its pieces
@@ -580,7 +631,7 @@ impl Tui {
         let b = &self.glyphs.border;
         let framed = format!("{} {} {}", b.title_left, title, b.title_right);
         let len = framed.width();
-        if len + 2 > inner {
+        if title.is_empty() || len + 2 > inner {
             return format!("{left}{}{right}", b.horiz.repeat(inner));
         }
         let (before, after) = if on_right { (inner - len - 1, 1) } else { (1, inner - len - 1) };

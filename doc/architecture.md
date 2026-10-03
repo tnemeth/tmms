@@ -74,6 +74,8 @@ classDiagram
         +bool search_mode
         +String search_query
         +String genre_filter
+        +bool genre_exact
+        +usize genre_pick
         +SortOrder sort_order
         +bool command_mode
         +String command_prompt
@@ -207,6 +209,7 @@ classDiagram
         -list_info_text(View) String
         -progress_bar(View, width) Vec~Span~
         +draw_help(scroll)
+        -draw_picker(title, items, selected)
         +help_max_scroll() usize
         +help_visible_lines() usize
         -draw_hline(y, left, fill, right, ...)
@@ -229,6 +232,7 @@ classDiagram
         +genre_filter, sort_label
         +command_line, command_is_error
         +command_mode, command_prompt, command_buffer
+        +picker, picker_selected
     }
 
     class Track {
@@ -490,7 +494,7 @@ Every symbol comes from the theme's glyphs, every color from its color roles.
 | `+` / `-` | normal | Volume up / down by 2 %, shown in the top border |
 | `l` | normal | Cycle repeat mode: off → track (`⟳1`) → playlist (`⟳`) |
 | `/` | normal | Enter search (filter playlist in place) |
-| `g` | normal | Filter by genre; empty input lifts the filter. Combines with `/` |
+| `g` | normal | Filter by genre: a list of the playlist's genres (with track counts) opens above the input; typing narrows it, `↑` `↓` `PgUp` `PgDn` move, `Enter` picks the highlighted genre (or "(all genres)" to lift the filter), or applies the typed text when nothing matches. Combines with `/` |
 | `ESC` | search / command | Cancel, restore full list |
 | `L` | normal | Prompt: load playlist or directory |
 | `S` | normal | Prompt: save playlist as .m3u |
@@ -527,7 +531,7 @@ Two independent filters narrow the playlist, and they compose:
 | Filter | Set by | Matches on |
 |---|---|---|
 | Search | `/` then a query, `ESC` clears | `display_name()`, case-insensitive substring |
-| Genre | `g` then a genre, empty input clears | `Track::genre`, case-insensitive substring |
+| Genre | `g`, then a genre picked in the list ("(all genres)" clears), or typed text matching none | `Track::genre`, case-insensitive: the whole genre when picked (`genre_exact`), a substring when typed |
 
 `App::filtered_indices()` is the **single place** either filter is applied; it
 returns the indices of the visible tracks, in playlist order. Everything else

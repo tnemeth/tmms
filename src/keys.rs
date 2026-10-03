@@ -13,7 +13,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("+, -",        "volume up / down"),
     ("l",           "cycle repeat: off / track / playlist"),
     ("/",           "search titles (ESC restores the full list)"),
-    ("g",           "filter by genre (empty input lifts the filter)"),
+    ("g",           "filter by genre: pick one in the list or type part of one"),
     ("G",           "show / hide the genre column"),
     ("L",           "load a playlist, a directory or a single file"),
     ("S",           "save the playlist as .m3u"),

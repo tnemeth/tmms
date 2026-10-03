@@ -30,6 +30,11 @@ pub struct App {
     pub search_mode: bool,
     pub search_query: String,
     pub genre_filter: String,
+    /// The genre filter matches whole genres (picked from the list) rather
+    /// than any genre containing it (typed)
+    pub genre_exact: bool,
+    /// Highlighted entry of the genre list shown while typing a genre
+    pub genre_pick: usize,
     pub command_mode: bool,
     pub command_prompt: String,
     pub command_buffer: String,
@@ -139,6 +144,8 @@ impl App {
             search_mode: false,
             search_query: String::new(),
             genre_filter: String::new(),
+            genre_exact: false,
+            genre_pick: 0,
             command_mode: false,
             command_prompt: String::new(),
             command_buffer: String::new(),
@@ -458,6 +465,29 @@ impl App {
 
     /// Indices of the tracks currently shown: the search query and the genre
     /// filter combine, and this is the only place either is applied.
+    /// The genre list shown while typing a genre: the genres of the playlist
+    /// containing the typed text, with their number of tracks, sorted; first,
+    /// when nothing is typed yet, `None` for all genres.
+    fn genre_choices(&self) -> Vec<(Option<String>, usize)> {
+        let mut genres: HashMap<String, (String, usize)> = HashMap::new();
+        for track in self.tracks.iter().filter(|t| !t.genre.is_empty()) {
+            genres.entry(track.genre.to_lowercase())
+                .or_insert_with(|| (track.genre.clone(), 0))
+                .1 += 1;
+        }
+        let typed = self.command_buffer.to_lowercase();
+        let mut choices: Vec<(String, (String, usize))> = genres.into_iter()
+            .filter(|(key, _)| key.contains(&typed))
+            .collect();
+        choices.sort_by(|a, b| a.0.cmp(&b.0));
+        let mut list: Vec<(Option<String>, usize)> = Vec::new();
+        if typed.is_empty() {
+            list.push((None, self.tracks.len()));
+        }
+        list.extend(choices.into_iter().map(|(_, (name, count))| (Some(name), count)));
+        list
+    }
+
     fn filtered_indices(&self) -> Vec<usize> {
         let query = if self.search_mode && !self.search_query.is_empty() {
             Some(self.search_query.to_lowercase())
@@ -478,6 +508,7 @@ impl App {
                 None => true,
             })
             .filter(|(_, t)| match &genre {
+                Some(g) if self.genre_exact => t.genre.to_lowercase() == *g,
                 Some(g) => t.genre.to_lowercase().contains(g),
                 None => true,
             })
@@ -615,6 +646,7 @@ impl App {
             }
             CommandAction::GenreFilter => {
                 self.genre_filter = input;
+                self.genre_exact = false;
                 self.reset_to_first_visible();
                 if self.visible_track_count() == 0 {
                     self.info(format!("No track with genre '{}'", self.genre_filter));
@@ -651,6 +683,14 @@ impl App {
         };
         let cmd_is_error = self.status.as_ref().is_some_and(|s| s.error);
         let filtered = self.filtered_indices();
+        let picker: Option<Vec<(String, String)>> =
+            (self.command_mode && self.command_action == CommandAction::GenreFilter).then(|| {
+                self.genre_choices().into_iter()
+                    .map(|(genre, count)| {
+                        (genre.unwrap_or_else(|| "(all genres)".to_string()), count.to_string())
+                    })
+                    .collect()
+            });
         self.tui.draw(&View {
             tracks: &self.tracks,
             current_index: self.current_index,
@@ -672,6 +712,8 @@ impl App {
             command_mode: self.command_mode,
             command_prompt: &self.command_prompt,
             command_buffer: &self.command_buffer,
+            picker: picker.as_deref(),
+            picker_selected: self.genre_pick,
         });
         if self.help_open {
             self.tui.draw_help(self.help_scroll);
@@ -827,6 +869,7 @@ impl App {
                 }
                 // g: filter by genre
                 x if x == 'g' as i32 => {
+                    self.genre_pick = 0;
                     self.enter_command_mode("Genre: ", CommandAction::GenreFilter);
                 }
                 // i: insert at cursor
@@ -998,6 +1041,32 @@ impl App {
                 }
                 self.exit_command_mode();
             }
+            // Enter on the genre list: filter by the highlighted genre
+            WchResult::KeyCode(KEY_ENTER) | WchResult::Char(10 | 13)
+                if self.command_action == CommandAction::GenreFilter
+                    && !self.genre_choices().is_empty() =>
+            {
+                let choices = self.genre_choices();
+                let (genre, _) = &choices[self.genre_pick.min(choices.len() - 1)];
+                self.genre_filter = genre.clone().unwrap_or_default();
+                self.genre_exact = true;
+                self.exit_command_mode();
+                self.reset_to_first_visible();
+            }
+            // Moving in the genre list
+            WchResult::KeyCode(code @ (KEY_UP | KEY_DOWN | KEY_PPAGE | KEY_NPAGE))
+                if self.command_action == CommandAction::GenreFilter =>
+            {
+                let last = self.genre_choices().len().saturating_sub(1);
+                let page = self.playlist_height().max(1);
+                self.genre_pick = match code {
+                    KEY_UP => self.genre_pick.saturating_sub(1),
+                    KEY_DOWN => self.genre_pick + 1,
+                    KEY_PPAGE => self.genre_pick.saturating_sub(page),
+                    _ => self.genre_pick + page,
+                }
+                .min(last);
+            }
             // Enter: execute
             WchResult::KeyCode(KEY_ENTER) | WchResult::Char(10 | 13) => {
                 if self.command_action == CommandAction::Search {
@@ -1008,11 +1077,13 @@ impl App {
             // Backspace
             WchResult::KeyCode(KEY_BACKSPACE) | WchResult::Char(127 | 8) => {
                 self.command_buffer.pop();
+                self.genre_pick = 0;
             }
             // Regular character
             WchResult::Char(c) if c >= 32 => {
                 if let Some(ch) = char::from_u32(c) {
                     self.command_buffer.push(ch);
+                    self.genre_pick = 0;
                 }
             }
             _ => {}
