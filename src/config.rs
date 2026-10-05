@@ -346,7 +346,8 @@ impl Config {
                     _ => errors.push(format!("{key}: expected frames per second from 1 to 60")),
                 },
                 "spectrum_offset" => match value.as_integer() {
-                    Some(n) if n.abs() <= 5000 => self.spectrum_offset = n,
+                    // A range, not n.abs(): i64::MIN has no absolute value
+                    Some(n @ -5000..=5000) => self.spectrum_offset = n,
                     _ => errors.push(format!("{key}: expected milliseconds from -5000 to 5000")),
                 },
                 "watch_playlist" => match value.as_bool() {
@@ -804,4 +805,24 @@ pub fn parse_color(name: &str) -> Option<i16> {
         "light_white"    | "bright_white"        => 15,
         _                => return None,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn spectrum_offset_bounds() {
+        let offset = |setting: &str| {
+            let mut config = Config::default();
+            let mut errors = Vec::new();
+            config.apply(&setting.parse().unwrap(), Source::Config, &mut errors);
+            (config.spectrum_offset, errors.len())
+        };
+        assert_eq!(offset("spectrum_offset = -5000"), (-5000, 0));
+        assert_eq!(offset("spectrum_offset = 5000"), (5000, 0));
+        assert_eq!(offset("spectrum_offset = 5001"), (0, 1));
+        // Its absolute value overflows: refused, not a panic
+        assert_eq!(offset("spectrum_offset = -9223372036854775808"), (0, 1));
+    }
 }
