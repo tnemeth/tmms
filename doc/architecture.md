@@ -46,12 +46,12 @@ tmms/
 
 | Module | Responsibility |
 |---|---|
-| `main` | Parse the command line (`-h`/`--help`, `--check-config`, `--make-theme`, optional path), install panic hook and signal handlers, init ncurses, run the app, cleanup |
+| `main` | Parse the command line (`-h`/`--help`, `--check-config`, `--make-theme`, `--style-theme`, `--color-theme`, optional path), install panic hook and signal handlers, init ncurses, pick the forced themes (the `white` colors on a terminal without colors), load the config, run the app, cleanup |
 | `app` | Own all runtime state (`App`), run the event loop, dispatch keystrokes, drive player and TUI |
 | `tui` | Stateless rendering: takes a `View` of the app state and paints the ncurses screen each frame. Each piece of the screen (status, time, volume, position, title, progress bar, list info, track rows, status line) is a widget function returning text or `Span`s (text + attributes) for a given width; `draw` lays them out |
 | `player` | Resolve the socket path, spawn mpv, maintain the Unix socket connection, send IPC commands, relay events and failures via channel |
 | `playlist` | `Track` struct, load m3u / scan directory / load single file, parallel tag reading (title, artist, album, genre, year, track number), save m3u, sort (`sort_by` a `SortKey`, untagged values last), shuffle |
-| `config` | `Config` + `ColorsConfig` (one `Style` per color role: colors, background, attributes) + `GlyphsConfig` structs; two kinds of themes (`ThemeKind`), both applied before `config.toml`: a style theme (`style_theme`: border style, progress bar, glyphs) and a color theme (`color_theme`: colors only, one or a list cycled per launch, the position kept in `state.json`), each loaded by `load_theme` from the user's `styles/<name>.toml` or `colors/<name>.toml`, else a built-in one; TOML parsing key by key (`Config::apply`: an invalid or unknown setting is reported and skipped, the others still apply), color name / `colorN` / `#RRGGBB` (nearest of the 256-color palette) → ncurses color, falling back on the nearest basic color when the terminal has fewer (`COLORS`) |
+| `config` | `Config` + `ColorsConfig` (one `Style` per color role: colors, background, attributes) + `GlyphsConfig` structs; two kinds of themes (`ThemeKind`), both applied before `config.toml` unless forced (`ForcedThemes`: command line, or `white` without colors, applied after it): a style theme (`style_theme`: border style, progress bar, glyphs) and a color theme (`color_theme`: colors only, one or a list cycled per launch, the position kept in `state.json`), each loaded by `load_theme` from the user's `styles/<name>.toml` or `colors/<name>.toml`, else a built-in one; TOML parsing key by key (`Config::apply`: an invalid or unknown setting is reported and skipped, the others still apply), color name / `colorN` / `#RRGGBB` (nearest of the 256-color palette) → ncurses color, falling back on the nearest basic color when the terminal has fewer (`COLORS`) |
 | `keys` | `KEYS` table of `(key, description)` pairs, printed by `--help` and drawn by the help overlay |
 | `spectrum` | Frequency analysis of a track for the spectrum analyzer: decodes it with `symphonia` (MP3, FLAC, Ogg Vorbis, WAV, AAC, ALAC) or, for files symphonia cannot open (Opus, WMA…), with the `ffmpeg` command when installed (mono float samples on its output, the process killed when the analysis is dropped), mixes it to mono and cuts it into frames of 2048 samples, ~30 per second; each frame's FFT (`rustfft`, Hann window) is grouped into `BANDS` (64) logarithmic bands from 40 Hz to 16 kHz, each a level 0–255: the band's energy (sum of its bins' power, so that pink noise shows flat), tilted by +1.5 dB per octave above 1 kHz (and lowered below) to make up for the music's weaker highs, mapped from −48 to −12 dB relative to a full-scale sine (both fitted on a sample of music). `Spectrum::at` gives the frame for a playback time. `Analysis` runs it in a thread of its own, sharing the frames as they come |
 | `state` | `State` struct, JSON serialize/deserialize to `~/.config/tmms/state.json` |
@@ -395,9 +395,10 @@ flowchart TD
     A2 -- unknown flag --> A4[message on stderr\nexit 2]
     A2 -- ok --> B[Install panic hook\ncalls endwin on crash]
     B --> C[Install SIGINT/SIGTERM handler\nsets INTERRUPTED flag]
-    C --> D[load_config\nTOML or defaults]
-    D --> E[init_ncurses\ncolors, keypad, halfdelay]
-    E --> F[App::new]
+    C --> E[init_ncurses\nkeypad, timeout]
+    E --> D[load_config\nTOML or defaults,\nwhite without colors]
+    D --> E2[init_color_pairs]
+    E2 --> F[App::new]
     F --> M[Player::spawn\nresolve socket path\nremove stale socket\nlaunch mpv --idle --no-video\n--input-ipc-server=…\nreturns immediately]
     M --> G{CLI arg\ngiven?}
     G -- yes --> H[load_playlist_from path]
@@ -581,6 +582,7 @@ tmms [OPTIONS] [PATH]
 | `-h`, `--help` | Print usage and the keymap on stdout, exit 0 |
 | `-v`, `--version` | Print `tmms 1.0 (branch, commit, clean\|dirty)`: the version on two digits (`Cargo.toml` keeps a three-part one), then the git branch, short commit and state of the tracked files when built, recorded by `build.rs` (`unknown` without git), exit 0 |
 | `--make-theme NAME #RRGGBB` | Write `colors/NAME.toml` in the config directory, a monochrome color theme laid out like the built-in ones, in shades of the given color: half mixed with white, the color, 80 % and 45 % of it (`config::make_theme`). Never overwrites a file; warns when two shades fall on the same of the 256 colors. Exit 0 if written, 1 otherwise |
+| `--style-theme NAME`, `--color-theme NAME` | Apply that theme after `config.toml`, in place of its `style_theme` / `color_theme` (`config::ForcedThemes`); a forced color theme keeps the cycle position of `state.json`. Without `--color-theme`, a terminal without colors (`has_colors()`) gets the built-in `white` theme this way. Also taken into account by `--check-config` |
 | `--check-config` | Load `config.toml` and its themes as tmms would, print the config path, the style and color themes in use (for a cycle, the one of the next launch, without moving it) and where they come from, then each problem found; exit 0 if none, 1 otherwise. Neither ncurses nor mpv is started |
 
 Parsing happens in `main` **before** ncurses is initialized, so help text

@@ -19,6 +19,10 @@
 #
 # The files/styles and files/colors directories of the sources hold the
 # built-in themes, ready to copy there and edit.
+#
+# The --style-theme and --color-theme options apply a theme over this whole
+# file. On a terminal without colors, the "white" theme is applied that way
+# unless --color-theme is given.
 
 # Music loaded at startup when no path is given and there is no last session
 # to resume: a directory, an .m3u playlist or a single file ("~" stands for

@@ -3,9 +3,17 @@
 tmms \- terminal music player driving mpv
 .SH SYNOPSIS
 .B tmms
+.RB [ \-\-style\-theme
+.IR NAME ]
+.RB [ \-\-color\-theme
+.IR NAME ]
 .RI [ PATH ]
 .br
 .B tmms
+.RB [ \-\-style\-theme
+.IR NAME ]
+.RB [ \-\-color\-theme
+.IR NAME ]
 .B \-\-check\-config
 .br
 .B tmms
@@ -52,6 +60,27 @@ Load the configuration and its themes as
 would, print the configuration file, the style and color themes in use
 and where they come from, the library, then each problem found, and exit.
 The exit status is 1 if a problem was found.
+.TP
+.BI \-\-style\-theme " NAME"
+Use the style theme
+.IR NAME ,
+instead of the
+.B style_theme
+of the configuration and over its style settings
+.RB ( border_style ", " progress_char ", " progress_playhead ", " [glyphs] ).
+.TP
+.BI \-\-color\-theme " NAME"
+Use the color theme
+.IR NAME ,
+instead of the
+.B color_theme
+of the configuration and over its
+.B [colors]
+settings. The cycle of a
+.B color_theme
+list does not move. On a terminal without colors, the built-in
+.B white
+theme is used this way when this option is not given.
 .TP
 .BI \-\-make\-theme " NAME #RRGGBB"
 Write
@@ -160,8 +189,15 @@ and
 .BI watch_playlist " = true\fR|\fPfalse"
 Follow the changes of the loaded directory or playlist.
 .PP
-Settings apply in this order: defaults, style theme, color theme, then
-.IR config.toml .
+Settings apply in this order: defaults, style theme, color theme,
+.IR config.toml ,
+then the themes given by
+.B \-\-style\-theme
+and
+.B \-\-color\-theme
+(or
+.B white
+on a terminal without colors).
 Colors are names, \fBcolor0\fP to \fBcolor255\fP, or \fB#RRGGBB\fP (the
 nearest of the terminal's 256 colors).
 .SH FILES
