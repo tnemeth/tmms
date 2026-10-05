@@ -4,7 +4,6 @@ use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::Duration;
 
@@ -25,7 +24,7 @@ pub enum PlayerEvent {
 
 pub struct Player {
     pub process: Option<Child>,
-    pub stream: Option<Arc<Mutex<UnixStream>>>,
+    pub stream: Option<UnixStream>,
     pub sender: std::sync::mpsc::Sender<PlayerEvent>,
     pub receiver: std::sync::mpsc::Receiver<PlayerEvent>,
     socket: PathBuf,
@@ -162,7 +161,7 @@ impl Player {
                             return;
                         }
                     };
-                    self.stream = Some(Arc::new(Mutex::new(write_half)));
+                    self.stream = Some(write_half);
                     let tx = self.sender.clone();
                     let _ = tx.send(PlayerEvent::Connected);
                     thread::spawn(move || {
@@ -197,17 +196,17 @@ impl Player {
         self.next_request_id.fetch_add(1, Ordering::SeqCst)
     }
 
-    pub fn send_command(&self, cmd: &Value) -> Option<u64> {
-        let stream = self.stream.as_ref()?;
-        let mut s = stream.lock().ok()?;
+    /// Write one command to mpv; fails when not connected.
+    pub fn send_command(&self, cmd: &Value) -> std::io::Result<()> {
+        let mut stream = self.stream.as_ref()
+            .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotConnected, "mpv not connected"))?;
         let mut json = cmd.to_string();
         json.push('\n');
-        s.write_all(json.as_bytes()).ok()
-            .map(|_| 0)
+        stream.write_all(json.as_bytes())
     }
 
     #[allow(dead_code)]
-    pub fn send_command_with_id(&self, args: &[Value]) -> Option<u64> {
+    pub fn send_command_with_id(&self, args: &[Value]) -> std::io::Result<u64> {
         let id = self.next_request_id();
         let mut obj = serde_json::json!({
             "command": args,
@@ -218,7 +217,7 @@ impl Player {
             map.insert("request_id".to_string(), Value::Number(id.into()));
         }
         self.send_command(&obj)?;
-        Some(id)
+        Ok(id)
     }
 
     pub fn load_file(&self, path: &str) {
@@ -267,7 +266,7 @@ impl Player {
     }
 
     #[allow(dead_code)]
-    pub fn request_time_pos(&self) -> Option<u64> {
+    pub fn request_time_pos(&self) -> std::io::Result<u64> {
         self.send_command_with_id(&[
             Value::String("get_property".to_string()),
             Value::String("time-pos".to_string()),
@@ -275,7 +274,7 @@ impl Player {
     }
 
     #[allow(dead_code)]
-    pub fn request_duration(&self) -> Option<u64> {
+    pub fn request_duration(&self) -> std::io::Result<u64> {
         self.send_command_with_id(&[
             Value::String("get_property".to_string()),
             Value::String("duration".to_string()),
@@ -283,7 +282,7 @@ impl Player {
     }
 
     #[allow(dead_code)]
-    pub fn request_pause_state(&self) -> Option<u64> {
+    pub fn request_pause_state(&self) -> std::io::Result<u64> {
         self.send_command_with_id(&[
             Value::String("get_property".to_string()),
             Value::String("pause".to_string()),
@@ -332,7 +331,7 @@ impl Player {
     /// Stop mpv and wait for it. Does nothing the second time.
     pub fn quit(&mut self) {
         let Some(mut child) = self.process.take() else { return };
-        if self.send_command(&serde_json::json!({"command": ["quit"]})).is_none() {
+        if self.send_command(&serde_json::json!({"command": ["quit"]})).is_err() {
             // Not connected: mpv cannot be asked to quit, stop it
             let _ = child.kill();
         }
