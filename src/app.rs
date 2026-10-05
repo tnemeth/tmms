@@ -1119,8 +1119,10 @@ impl App {
                 x if x == 'n' as i32 => {
                     if let Some(next) = self.next_track_index() {
                         self.play_track(next);
-                    } else if !self.tracks.is_empty() && self.current_index.is_none() {
-                        self.play_track(0);
+                    } else if self.current_index.is_none() {
+                        if let Some(first) = (0..self.tracks.len()).find(|&i| self.is_playable(i)) {
+                            self.play_track(first);
+                        }
                     }
                 }
                 // b: previous track
