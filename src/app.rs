@@ -950,7 +950,8 @@ impl App {
                 continue;
             }
 
-            if self.search_mode {
+            // q quits from the search results too: the match below does it
+            if self.search_mode && ch != 'q' as i32 {
                 self.handle_search_input(ch);
                 continue;
             }
@@ -1286,13 +1287,6 @@ impl App {
                     self.search_mode = false;
                     self.search_query = String::new();
                 }
-            }
-            x if x == 'q' as i32 => {
-                self.save_state();
-                self.player.quit();
-                // signal quit by some mechanism
-                // We handle this by exiting search and then the outer loop handles 'q'
-                self.search_mode = false;
             }
             _ => {}
         }
