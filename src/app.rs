@@ -939,6 +939,14 @@ impl App {
                 self.status = None;
             }
 
+            // A terminal resize applies whatever the mode: the modes below
+            // would each have to handle it, and the search and command input
+            // did not
+            if matches!(key, WchResult::KeyCode(KEY_RESIZE)) {
+                self.handle_resize();
+                continue;
+            }
+
             if self.command_mode {
                 self.handle_command_input(key);
                 continue;
@@ -1121,15 +1129,22 @@ impl App {
                         self.play_track(prev);
                     }
                 }
-                // Resize
-                KEY_RESIZE => {
-                    crate::tui::reinit_ncurses(&self.config);
-                    self.tui.resize();
-                    self.clamp_scroll();
-                }
                 _ => {}
             }
         }
+    }
+
+    /// Take the new size of the terminal. ncurses is set up again, which
+    /// resets the cursor and the key timeout: command input wants them back.
+    fn handle_resize(&mut self) {
+        crate::tui::reinit_ncurses(&self.config);
+        if self.command_mode {
+            curs_set(ncurses::CURSOR_VISIBILITY::CURSOR_VISIBLE);
+            timeout(-1);
+        }
+        self.tui.resize();
+        self.clamp_scroll();
+        self.help_scroll = self.help_scroll.min(self.tui.help_max_scroll());
     }
 
     fn handle_player_event(&mut self, evt: PlayerEvent, end_file: &mut bool) {
@@ -1164,12 +1179,6 @@ impl App {
 
     /// The key after `s`: sort by the order it names; any other key cancels.
     fn handle_sort_menu_input(&mut self, ch: i32) {
-        if ch == KEY_RESIZE {
-            crate::tui::reinit_ncurses(&self.config);
-            self.tui.resize();
-            self.clamp_scroll();
-            return;
-        }
         self.sort_menu = false;
         let key = match char::from_u32(ch as u32) {
             Some('a') => SortKey::Artist,
@@ -1200,12 +1209,6 @@ impl App {
             KEY_DOWN => self.help_scroll = (self.help_scroll + 1).min(max),
             KEY_PPAGE => self.help_scroll = self.help_scroll.saturating_sub(page),
             KEY_NPAGE => self.help_scroll = (self.help_scroll + page).min(max),
-            KEY_RESIZE => {
-                crate::tui::reinit_ncurses(&self.config);
-                self.tui.resize();
-                self.clamp_scroll();
-                self.help_scroll = self.help_scroll.min(self.tui.help_max_scroll());
-            }
             _ => {}
         }
     }
