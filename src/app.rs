@@ -201,7 +201,11 @@ impl App {
                 app.load_playlist_from(&pb);
                 app.restore_tracks(&saved);
                 if let Some(idx) = app.current_index {
+                    // On screen, centered like `j` does: no filter is on yet,
+                    // so the track's position in the list is `idx`
                     app.cursor = idx;
+                    app.scroll_offset = idx.saturating_sub(app.playlist_height() / 2);
+                    app.clamp_scroll();
                 }
             } else if let Some(library) = app.config.library.clone() {
                 app.load_playlist_from(&library);
