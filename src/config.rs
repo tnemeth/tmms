@@ -519,14 +519,23 @@ impl ConfigReport {
     }
 }
 
+/// Themes applied over everything else, `config.toml` included: given on the
+/// command line, or the fallback on a terminal without colors.
+#[derive(Debug, Default, Clone)]
+pub struct ForcedThemes {
+    pub style: Option<String>,
+    pub colors: Option<String>,
+}
+
 /// The configuration: the defaults, then the style theme and the color
-/// theme named in `config.toml` if any, then `config.toml` itself. Also
-/// reports what was found, problems included (the other settings of a file
-/// still apply).
+/// theme named in `config.toml` if any, then `config.toml` itself, then the
+/// `forced` themes, which replace those of `config.toml`. Also reports what
+/// was found, problems included (the other settings of a file still apply).
 ///
 /// With several color themes, the one after `last_colors` (the position used
-/// at the previous launch) is picked, cycling.
-pub fn load_config(last_colors: Option<usize>) -> (Config, ConfigReport) {
+/// at the previous launch) is picked, cycling; a forced color theme leaves
+/// that position as it was.
+pub fn load_config(last_colors: Option<usize>, forced: &ForcedThemes) -> (Config, ConfigReport) {
     let mut config = Config::default();
     let mut report = ConfigReport::default();
     let mut errors = Vec::new();
@@ -544,20 +553,15 @@ pub fn load_config(last_colors: Option<usize>) -> (Config, ConfigReport) {
             None
         }
     };
+    if forced.colors.is_some() {
+        config.colors_index = last_colors;
+    }
     if let Some(table) = table {
         // The themes first, so that config.toml settings apply over them
         // (both settings are checked when config.toml is applied below)
-        if let Some(name) = table.get("style_theme").and_then(|t| t.as_str()) {
-            let mut theme_errors = Vec::new();
-            match load_theme(ThemeKind::Style, name) {
-                Ok((theme, origin)) => {
-                    report.style_theme = Some(format!("{name} ({origin})"));
-                    config.apply(&theme, Source::Theme(ThemeKind::Style), &mut theme_errors);
-                }
-                Err(e) => theme_errors.push(e),
-            }
-            if !theme_errors.is_empty() {
-                report.problems.push((format!("style theme {name}"), theme_errors));
+        if forced.style.is_none() {
+            if let Some(name) = table.get("style_theme").and_then(|t| t.as_str()) {
+                apply_theme(&mut config, &mut report, ThemeKind::Style, name);
             }
         }
         let mut wanted = Config::default();
@@ -567,27 +571,20 @@ pub fn load_config(last_colors: Option<usize>) -> (Config, ConfigReport) {
             .collect(), Source::Config, &mut Vec::new());
         let names = wanted.color_theme;
         if !names.is_empty() {
-            let index = match last_colors {
-                Some(last) if names.len() > 1 => (last + 1) % names.len(),
-                _ => 0,
-            };
-            let name = &names[index];
-            config.colors_index = Some(index);
-            let mut theme_errors = Vec::new();
-            match load_theme(ThemeKind::Color, name) {
-                Ok((theme, origin)) => {
-                    report.color_theme = Some(format!("{name} ({origin})"));
-                    config.apply(&theme, Source::Theme(ThemeKind::Color), &mut theme_errors);
-                }
-                Err(e) => theme_errors.push(e),
-            }
-            if !theme_errors.is_empty() {
-                report.problems.push((format!("color theme {name}"), theme_errors));
+            let mut name = None;
+            if forced.colors.is_none() {
+                let index = match last_colors {
+                    Some(last) if names.len() > 1 => (last + 1) % names.len(),
+                    _ => 0,
+                };
+                config.colors_index = Some(index);
+                apply_theme(&mut config, &mut report, ThemeKind::Color, &names[index]);
+                name = Some(&names[index]);
             }
             // The others are only checked, so that a wrong name shows before
             // the cycle reaches it
             let unknown: Vec<String> = names.iter()
-                .filter(|n| *n != name && load_theme(ThemeKind::Color, n).is_err())
+                .filter(|n| Some(*n) != name && load_theme(ThemeKind::Color, n).is_err())
                 .map(|n| format!("'{n}' not found"))
                 .collect();
             if !unknown.is_empty() {
@@ -599,7 +596,34 @@ pub fn load_config(last_colors: Option<usize>) -> (Config, ConfigReport) {
     if !errors.is_empty() {
         report.problems.push(("config.toml".to_string(), errors));
     }
+    if let Some(name) = &forced.style {
+        apply_theme(&mut config, &mut report, ThemeKind::Style, name);
+    }
+    if let Some(name) = &forced.colors {
+        apply_theme(&mut config, &mut report, ThemeKind::Color, name);
+    }
     (config, report)
+}
+
+/// Apply theme `name` of `kind` over `config`, recording in `report` where it
+/// came from and its problems.
+fn apply_theme(config: &mut Config, report: &mut ConfigReport, kind: ThemeKind, name: &str) {
+    let mut theme_errors = Vec::new();
+    match load_theme(kind, name) {
+        Ok((theme, origin)) => {
+            let used = Some(format!("{name} ({origin})"));
+            match kind {
+                ThemeKind::Style => report.style_theme = used,
+                ThemeKind::Color => report.color_theme = used,
+            }
+            config.apply(&theme, Source::Theme(kind), &mut theme_errors);
+        }
+        Err(e) => theme_errors.push(e),
+    }
+    if !theme_errors.is_empty() {
+        let kind = if kind == ThemeKind::Style { "style" } else { "color" };
+        report.problems.push((format!("{kind} theme {name}"), theme_errors));
+    }
 }
 
 /// The settings of theme `name` of `kind`: `styles/<name>.toml` or
@@ -824,5 +848,42 @@ mod tests {
         assert_eq!(offset("spectrum_offset = 5001"), (0, 1));
         // Its absolute value overflows: refused, not a panic
         assert_eq!(offset("spectrum_offset = -9223372036854775808"), (0, 1));
+    }
+
+    #[test]
+    fn forced_themes_apply_over_config_toml() {
+        // The only test reading a config.toml: point it to a scratch one
+        let dir = std::env::temp_dir().join(format!("tmms-test-config-{}", std::process::id()));
+        fs::create_dir_all(dir.join("tmms")).unwrap();
+        fs::write(dir.join("tmms/config.toml"), r#"
+            style_theme = "ascii"
+            color_theme = ["amber", "green"]
+            border_style = "single"
+            [colors]
+            border = "red"
+        "#).unwrap();
+        std::env::set_var("XDG_CONFIG_HOME", &dir);
+
+        let (config, report) = load_config(Some(0), &ForcedThemes::default());
+        assert!(report.problems.is_empty(), "{:?}", report.problems);
+        assert_eq!(config.colors_index, Some(1));
+        assert_eq!(config.colors.border.fg.as_deref(), Some("red"));
+        assert_eq!(config.border_style, "single");
+        assert_eq!(config.progress_char, "=");
+
+        let forced = ForcedThemes { style: Some("ascii".into()), colors: Some("white".into()) };
+        let (config, report) = load_config(Some(0), &forced);
+        assert!(report.problems.is_empty(), "{:?}", report.problems);
+        // The cycle does not move, the forced themes win over config.toml
+        assert_eq!(config.colors_index, Some(0));
+        assert_eq!(config.colors.border.fg.as_deref(), Some("#6C6C6C"));
+        assert_eq!(config.border_style, "ascii");
+        assert!(report.color_theme.unwrap().starts_with("white "));
+
+        let forced = ForcedThemes { style: None, colors: Some("nope".into()) };
+        let (_, report) = load_config(None, &forced);
+        assert_eq!(report.problems, vec![("color theme nope".to_string(), vec!["not found".to_string()])]);
+
+        fs::remove_dir_all(&dir).unwrap();
     }
 }

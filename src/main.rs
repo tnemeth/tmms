@@ -33,6 +33,11 @@ OPTIONS:
                      write colors/NAME.toml in the config directory, a
                      monochrome color theme in shades of the given color,
                      and exit
+    --style-theme NAME
+                     use style theme NAME, over the style settings of
+                     config.toml
+    --color-theme NAME
+                     use color theme NAME, over the colors of config.toml
 
 KEYS:
 ";
@@ -53,21 +58,30 @@ fn print_help() {
 
 /// What the command line asked for.
 enum Invocation {
-    Run(Option<PathBuf>),
+    Run(Option<PathBuf>, config::ForcedThemes),
     Help,
     Version,
-    CheckConfig,
+    CheckConfig(config::ForcedThemes),
     MakeTheme(String, String),
     Error(String),
 }
 
 fn parse_args(mut args: impl Iterator<Item = String>) -> Invocation {
     let mut path: Option<PathBuf> = None;
+    let mut forced = config::ForcedThemes::default();
+    let mut check = false;
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => return Invocation::Help,
             "-v" | "--version" => return Invocation::Version,
-            "--check-config" => return Invocation::CheckConfig,
+            "--check-config" => check = true,
+            "--style-theme" | "--color-theme" => {
+                let Some(name) = args.next() else {
+                    return Invocation::Error(format!("{arg} expects a theme name"));
+                };
+                let slot = if arg == "--style-theme" { &mut forced.style } else { &mut forced.colors };
+                *slot = Some(name);
+            }
             "--make-theme" => {
                 return match (args.next(), args.next()) {
                     (Some(name), Some(color)) => Invocation::MakeTheme(name, color),
@@ -85,7 +99,11 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Invocation {
             }
         }
     }
-    Invocation::Run(path)
+    if check {
+        Invocation::CheckConfig(forced)
+    } else {
+        Invocation::Run(path, forced)
+    }
 }
 
 /// "tmms X.Y (master, 12ab3c4, clean)": the version on two digits, then the
@@ -99,9 +117,9 @@ fn version() -> String {
 
 /// Load the configuration as tmms would, print what was found and the
 /// problems, one per line. Exit status: 0 if none, 1 otherwise.
-fn check_config() -> i32 {
+fn check_config(forced: &config::ForcedThemes) -> i32 {
     // The colors the next launch would use: the cycle does not move here
-    let (config, report) = config::load_config(state::load_state().colors_index);
+    let (config, report) = config::load_config(state::load_state().colors_index, forced);
     let path = config::config_path();
     if report.config_found {
         println!("config:  {}", path.display());
@@ -153,8 +171,8 @@ extern "C" fn handle_signal(_: libc::c_int) {
 fn main() {
     // Command line first: -h must print to a plain terminal, before ncurses
     // takes it over.
-    let initial_path = match parse_args(std::env::args().skip(1)) {
-        Invocation::Run(path) => path,
+    let (initial_path, forced) = match parse_args(std::env::args().skip(1)) {
+        Invocation::Run(path, forced) => (path, forced),
         Invocation::Help => {
             print_help();
             return;
@@ -163,7 +181,7 @@ fn main() {
             println!("{}", version());
             return;
         }
-        Invocation::CheckConfig => std::process::exit(check_config()),
+        Invocation::CheckConfig(forced) => std::process::exit(check_config(&forced)),
         Invocation::MakeTheme(name, color) => std::process::exit(make_theme(&name, &color)),
         Invocation::Error(message) => {
             eprintln!("tmms: {message}");
@@ -184,7 +202,7 @@ fn main() {
         libc::signal(libc::SIGTERM, handle_signal as *const () as libc::sighandler_t);
     }
 
-    let (config, config_report) = config::load_config(state::load_state().colors_index);
+    let (config, config_report) = config::load_config(state::load_state().colors_index, &forced);
     crate::tui::init_ncurses(&config);
 
     let mut application = app::App::new(config.clone(), initial_path, config_report.summary());
