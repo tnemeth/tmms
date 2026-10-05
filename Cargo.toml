@@ -17,3 +17,6 @@ unicode-width = "0.2"
 notify = { version = "7", default-features = false }
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "flac", "ogg", "vorbis", "wav", "pcm", "aac", "isomp4", "alac", "mkv"] }
 rustfft = "6"
+
+[profile.release]
+strip = true
