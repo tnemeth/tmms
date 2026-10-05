@@ -38,6 +38,7 @@ OPTIONS:
                      config.toml
     --color-theme NAME
                      use color theme NAME, over the colors of config.toml
+                     (default on a terminal without colors: \"white\")
 
 KEYS:
 ";
@@ -171,7 +172,7 @@ extern "C" fn handle_signal(_: libc::c_int) {
 fn main() {
     // Command line first: -h must print to a plain terminal, before ncurses
     // takes it over.
-    let (initial_path, forced) = match parse_args(std::env::args().skip(1)) {
+    let (initial_path, mut forced) = match parse_args(std::env::args().skip(1)) {
         Invocation::Run(path, forced) => (path, forced),
         Invocation::Help => {
             print_help();
@@ -202,8 +203,13 @@ fn main() {
         libc::signal(libc::SIGTERM, handle_signal as *const () as libc::sighandler_t);
     }
 
+    // ncurses first: whether the terminal has colors decides the theme
+    crate::tui::init_ncurses();
+    if !ncurses::has_colors() && forced.colors.is_none() {
+        forced.colors = Some("white".to_string());
+    }
     let (config, config_report) = config::load_config(state::load_state().colors_index, &forced);
-    crate::tui::init_ncurses(&config);
+    crate::tui::init_color_pairs(&config);
 
     let mut application = app::App::new(config.clone(), initial_path, config_report.summary());
     application.run();

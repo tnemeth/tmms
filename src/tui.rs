@@ -209,7 +209,7 @@ impl Glyphs {
     }
 }
 
-pub fn init_ncurses(config: &Config) {
+pub fn init_ncurses() {
     // Enable UTF-8 locale support before initscr
     setlocale(LcCategory::all, "");
     initscr();
@@ -221,26 +221,15 @@ pub fn init_ncurses(config: &Config) {
     curs_set(CURSOR_VISIBILITY::CURSOR_INVISIBLE);
     // timeout(500) = 500ms get_wch wait; more portable than halfdelay on Termux
     timeout(500);
-
-    init_color_pairs(config);
 }
 
 pub fn reinit_ncurses(config: &Config) {
     endwin();
-    // Re-enable UTF-8 and reinit
-    setlocale(LcCategory::all, "");
-    initscr();
-    cbreak();
-    noecho();
-    keypad(stdscr(), true);
-    start_color();
-    use_default_colors();
-    curs_set(CURSOR_VISIBILITY::CURSOR_INVISIBLE);
-    timeout(500);
+    init_ncurses();
     init_color_pairs(config);
 }
 
-fn init_color_pairs(config: &Config) {
+pub fn init_color_pairs(config: &Config) {
     // Unset colors are the terminal's own (-1)
     for (pair, style) in role_styles(&config.colors) {
         init_pair(pair, color_to_ncurses(style.fg.as_deref()), color_to_ncurses(style.bg.as_deref()));
