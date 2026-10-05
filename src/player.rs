@@ -329,12 +329,23 @@ impl Player {
         }));
     }
 
+    /// Stop mpv and wait for it. Does nothing the second time.
     pub fn quit(&mut self) {
-        let _ = self.send_command(&serde_json::json!({"command": ["quit"]}));
-        if let Some(ref mut child) = self.process {
-            let _ = child.wait();
+        let Some(mut child) = self.process.take() else { return };
+        if self.send_command(&serde_json::json!({"command": ["quit"]})).is_none() {
+            // Not connected: mpv cannot be asked to quit, stop it
+            let _ = child.kill();
         }
+        let _ = child.wait();
+        self.stream = None;
         let _ = std::fs::remove_file(&self.socket);
+    }
+}
+
+impl Drop for Player {
+    /// mpv would otherwise outlive tmms, after a panic for instance
+    fn drop(&mut self) {
+        self.quit();
     }
 }
 
