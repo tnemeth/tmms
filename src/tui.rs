@@ -88,16 +88,27 @@ pub struct Roles {
 impl Roles {
     fn new(c: &ColorsConfig) -> Self {
         let [border, status, now_playing, times, filenames, selected, progress,
-             progress_bg, error, cursor, status_line, spectrum_low, spectrum_mid,
+             progress_bg, error, mut cursor, status_line, spectrum_low, spectrum_mid,
              spectrum_high, spectrum_peak] =
             role_styles(c).map(|(pair, style)| COLOR_PAIR(pair) | style_attrs(&style));
+        let mut cursor_colored = c.cursor.fg.is_some() || c.cursor.bg.is_some();
+        let mut cursor_attrs = style_attrs(&c.cursor);
+        // Without colors, a cursor drawn by its colors only would not show:
+        // it falls back on reverse video
+        if !has_colors() {
+            cursor_colored = false;
+            if cursor_attrs == A_NORMAL() {
+                cursor_attrs = A_REVERSE();
+                cursor |= A_REVERSE();
+            }
+        }
         Roles {
             border, status, now_playing, times, filenames, selected, progress,
             progress_bg, error, cursor, status_line,
             spectrum: [spectrum_low, spectrum_mid, spectrum_high],
             spectrum_peak,
-            cursor_colored: c.cursor.fg.is_some() || c.cursor.bg.is_some(),
-            cursor_attrs: style_attrs(&c.cursor),
+            cursor_colored,
+            cursor_attrs,
         }
     }
 
