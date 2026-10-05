@@ -1279,6 +1279,8 @@ impl App {
             KEY_DOWN => self.move_cursor_down(),
             KEY_PPAGE => self.move_cursor_page_up(),
             KEY_NPAGE => self.move_cursor_page_down(),
+            KEY_HOME => self.move_cursor_home(),
+            KEY_END => self.move_cursor_end(),
             x if x == 'j' as i32 => self.jump_to_playing(),
             KEY_ENTER | 10 | 13 => {
                 let idx = self.cursor.min(self.tracks.len().saturating_sub(1));
