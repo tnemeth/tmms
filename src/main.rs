@@ -45,8 +45,10 @@ KEYS:
 
 const HELP_TAIL: &str = "
 FILES:
-    ~/.config/tmms/config.toml    colors, border style, progress bar character
-    ~/.config/tmms/state.json     last session: playlist, track, position
+    ~/.config/tmms/config.toml      configuration: themes, library, spectrum
+    ~/.config/tmms/styles/*.toml    style themes
+    ~/.config/tmms/colors/*.toml    color themes
+    ~/.config/tmms/state.json       last session: playlist, track, position
 ";
 
 fn print_help() {
