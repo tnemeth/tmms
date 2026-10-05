@@ -196,14 +196,13 @@ impl App {
         if let Some(path) = initial_path {
             app.load_playlist_from(&path);
         } else {
-            let session = saved.playlist_path.map(PathBuf::from).filter(|p| p.exists());
+            let session = saved.playlist_path.as_ref().map(PathBuf::from).filter(|p| p.exists());
             if let Some(pb) = session {
                 app.load_playlist_from(&pb);
-                app.current_index = saved.current_index;
+                app.restore_tracks(&saved);
                 if let Some(idx) = app.current_index {
                     app.cursor = idx;
                 }
-                app.selected = saved.selected_indices.into_iter().collect();
             } else if let Some(library) = app.config.library.clone() {
                 app.load_playlist_from(&library);
             }
@@ -262,6 +261,12 @@ impl App {
         self.selected.clear();
         self.current_index = None;
         self.sort_order = SortOrder::None;
+    }
+
+    /// Point the playing track and the selection at the tracks of the last
+    /// session in the reloaded playlist.
+    fn restore_tracks(&mut self, saved: &state::State) {
+        (self.current_index, self.selected) = saved_tracks(&self.tracks, saved);
     }
 
     /// Start analyzing the track at `path`, unless it is already, taking over
@@ -802,10 +807,13 @@ impl App {
     fn save_state(&self) {
         let mut selected_indices: Vec<usize> = self.selected.iter().copied().collect();
         selected_indices.sort();
+        let path_of = |i: &usize| self.tracks.get(*i).map(|t| t.path.to_string_lossy().into_owned());
         state::save_state(&state::State {
             playlist_path: self.playlist_path.as_ref().map(|p| p.to_string_lossy().to_string()),
             current_index: self.current_index,
             time_position: Some(self.time_pos),
+            current_track: self.current_index.as_ref().and_then(path_of),
+            selected_tracks: Some(selected_indices.iter().filter_map(path_of).collect()),
             selected_indices,
             repeat: self.repeat,
             colors_index: self.config.colors_index,
@@ -1295,6 +1303,28 @@ impl App {
     }
 }
 
+/// The playing track and the selected ones of the `saved` session, among
+/// `tracks`: found by path, since the playlist is reloaded in the order of
+/// its source. State files written before paths were saved give positions,
+/// kept if still in the list.
+fn saved_tracks(tracks: &[Track], saved: &state::State) -> (Option<usize>, HashSet<usize>) {
+    // The first track of each path, a playlist listing one twice
+    let positions: HashMap<&Path, usize> = tracks.iter().enumerate().rev()
+        .map(|(i, t)| (t.path.as_path(), i))
+        .collect();
+    let find = |path: &String| positions.get(Path::new(path)).copied();
+    let in_list = |&i: &usize| i < tracks.len();
+    let current = match &saved.current_track {
+        Some(path) => find(path),
+        None => saved.current_index.filter(in_list),
+    };
+    let selected = match &saved.selected_tracks {
+        Some(paths) => paths.iter().filter_map(find).collect(),
+        None => saved.selected_indices.iter().copied().filter(in_list).collect(),
+    };
+    (current, selected)
+}
+
 /// Last component of `path` for messages, or the whole path if it has none
 /// (such as "/").
 fn file_name(path: &Path) -> String {
@@ -1325,5 +1355,61 @@ mod tests {
         assert_eq!(extrapolate(59.8, half, true, 60.0), 60.0, "past the end");
         assert_eq!(extrapolate(10.0, half, true, 0.0), 10.5, "unknown duration");
         assert!(extrapolate(f64::NAN, half, true, 60.0).is_nan());
+    }
+
+    fn track(path: &str) -> Track {
+        Track {
+            path: PathBuf::from(path),
+            title: String::new(),
+            artist: String::new(),
+            album: String::new(),
+            genre: String::new(),
+            year: None,
+            track_number: None,
+            duration_secs: 0.0,
+        }
+    }
+
+    #[test]
+    fn saved_tracks_are_found_by_path() {
+        // Sorted when saved, reloaded in the order of the source
+        let tracks = [track("/m/a.flac"), track("/m/b.flac"), track("/m/c.flac")];
+        let saved = state::State {
+            current_index: Some(0),
+            current_track: Some("/m/c.flac".to_string()),
+            selected_indices: vec![0, 2],
+            selected_tracks: Some(vec!["/m/b.flac".to_string(), "/m/gone.flac".to_string()]),
+            ..Default::default()
+        };
+        let (current, selected) = saved_tracks(&tracks, &saved);
+        assert_eq!(current, Some(2));
+        assert_eq!(selected, HashSet::from([1]), "gone tracks are dropped");
+        // The playing track's file is gone
+        let gone = state::State { current_track: Some("/m/gone.flac".to_string()), ..saved };
+        assert_eq!(saved_tracks(&tracks, &gone).0, None);
+    }
+
+    #[test]
+    fn older_state_files_give_positions() {
+        let tracks = [track("/m/a.flac"), track("/m/b.flac")];
+        let saved = state::State {
+            current_index: Some(1),
+            selected_indices: vec![0, 5],
+            ..Default::default()
+        };
+        let (current, selected) = saved_tracks(&tracks, &saved);
+        assert_eq!(current, Some(1));
+        assert_eq!(selected, HashSet::from([0]), "positions beyond the list are dropped");
+        let beyond = state::State { current_index: Some(7), ..saved };
+        assert_eq!(saved_tracks(&tracks, &beyond).0, None);
+    }
+
+    #[test]
+    fn state_files_without_paths_still_load() {
+        let json = r#"{"playlist_path": "/m", "current_index": 3, "time_position": 1.5,
+                       "selected_indices": [1], "repeat": "list"}"#;
+        let saved: state::State = serde_json::from_str(json).unwrap();
+        assert_eq!(saved.current_track, None);
+        assert_eq!(saved.selected_tracks, None);
     }
 }

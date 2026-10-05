@@ -28,9 +28,21 @@ impl RepeatMode {
 #[derive(Debug, Serialize, Deserialize, Default)]
 pub struct State {
     pub playlist_path: Option<String>,
+    /// Position of the playing track, for state files without
+    /// `current_track`; still written for older versions of tmms
     pub current_index: Option<usize>,
     pub time_position: Option<f64>,
+    /// Positions of the selected tracks, for state files without
+    /// `selected_tracks`; still written for older versions of tmms
     pub selected_indices: Vec<usize>,
+    /// Path of the playing track: the playlist is reloaded in the order of
+    /// its source, where a position would point to another track once the
+    /// playlist was sorted or shuffled, or its source changed
+    #[serde(default)]
+    pub current_track: Option<String>,
+    /// Paths of the selected tracks; None in state files written before
+    #[serde(default)]
+    pub selected_tracks: Option<Vec<String>>,
     // Missing from state files written before repeat modes existed
     #[serde(default)]
     pub repeat: RepeatMode,
