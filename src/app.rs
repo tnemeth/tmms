@@ -697,6 +697,20 @@ impl App {
         self.clamp_scroll();
     }
 
+    fn move_cursor_home(&mut self) {
+        let indices = self.filtered_indices();
+        if indices.is_empty() { return; }
+        self.cursor = indices[0];
+        self.clamp_scroll();
+    }
+
+    fn move_cursor_end(&mut self) {
+        let indices = self.filtered_indices();
+        if indices.is_empty() { return; }
+        self.cursor = indices[indices.len() - 1];
+        self.clamp_scroll();
+    }
+
     fn enter_command_mode(&mut self, prompt: &str, action: CommandAction) {
         self.command_mode = true;
         self.command_prompt = prompt.to_string();
@@ -1051,6 +1065,14 @@ impl App {
                 // Page Down
                 KEY_NPAGE => {
                     self.move_cursor_page_down();
+                }
+                // Home
+                KEY_HOME => {
+                    self.move_cursor_home();
+                }
+                // End
+                KEY_END => {
+                    self.move_cursor_end();
                 }
                 // Right arrow: fast forward 5s
                 KEY_RIGHT => {
