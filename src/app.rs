@@ -275,9 +275,13 @@ impl App {
 
     /// Start analyzing the track at `path`, unless it is already, taking over
     /// the analysis made ahead for it if any; the analysis of another track
-    /// stops.
+    /// stops. A stream cannot be read ahead: it gets no analysis.
     fn analyze(&mut self, path: &Path) {
         if self.analysis.as_ref().map(|a| a.path.as_path()) == Some(path) {
+            return;
+        }
+        if playlist::is_stream(path) {
+            self.analysis = None;
             return;
         }
         self.analysis = match self.next_analysis.take() {
@@ -297,7 +301,7 @@ impl App {
         let Some(path) = self.next_track_index()
             .and_then(|i| self.tracks.get(i))
             .map(|t| t.path.clone())
-            .filter(|p| *p != current.path)
+            .filter(|p| *p != current.path && !playlist::is_stream(p))
         else {
             return;
         };

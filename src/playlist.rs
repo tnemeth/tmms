@@ -248,6 +248,64 @@ pub fn load_playlist(source: &Path) -> Vec<Track> {
     load_entries(source_entries(source))
 }
 
+/// Whether `path` is a stream URL ("https://…") rather than a file: it
+/// starts with a scheme, a letter then letters, digits, `+`, `-` or `.`,
+/// followed by "://".
+pub fn is_stream(path: &Path) -> bool {
+    let Some(text) = path.to_str() else { return false };
+    let Some((scheme, _)) = text.split_once("://") else { return false };
+    scheme.starts_with(|c: char| c.is_ascii_alphabetic())
+        && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
+}
+
+/// The radio stations of a radios.rc file, in the order of the file. Each
+/// `[section]` with a `stream` key is a station, titled by its `station` key
+/// or else by its URL. Other keys are ignored: the file belongs to other
+/// applications too, and tmms never writes it.
+pub fn load_radios(path: &Path) -> std::io::Result<Vec<Track>> {
+    Ok(parse_radios(&std::fs::read_to_string(path)?))
+}
+
+fn parse_radios(content: &str) -> Vec<Track> {
+    // (station, stream) of each section, in order
+    let mut sections: Vec<(Option<String>, Option<String>)> = Vec::new();
+    for line in content.lines().map(str::trim) {
+        if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
+            continue;
+        }
+        if line.starts_with('[') && line.ends_with(']') {
+            sections.push((None, None));
+            continue;
+        }
+        // Keys before the first section belong to none
+        let (Some(section), Some((key, value))) = (sections.last_mut(), line.split_once('=')) else {
+            continue;
+        };
+        let value = value.trim().to_string();
+        match key.trim() {
+            "station" => section.0 = Some(value),
+            "stream" => section.1 = Some(value),
+            _ => {}
+        }
+    }
+    sections.into_iter()
+        .filter_map(|(station, stream)| {
+            let stream = stream.filter(|s| !s.is_empty())?;
+            let title = station.filter(|s| !s.is_empty()).unwrap_or_else(|| stream.clone());
+            Some(Track {
+                path: PathBuf::from(stream),
+                title,
+                artist: String::new(),
+                album: String::new(),
+                genre: String::new(),
+                year: None,
+                track_number: None,
+                duration_secs: 0.0,
+            })
+        })
+        .collect()
+}
+
 // The reordering functions below return the order they applied: the track
 // now at position `i` was at position `order[i]`. Callers use it to follow
 // tracks known by index (the playing one, the selection).
@@ -329,4 +387,63 @@ pub fn randomize(tracks: &mut Vec<Track>) -> Vec<usize> {
 fn apply_order(tracks: &mut Vec<Track>, order: &[usize]) {
     let mut slots: Vec<Option<Track>> = std::mem::take(tracks).into_iter().map(Some).collect();
     *tracks = order.iter().filter_map(|&i| slots[i].take()).collect();
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn streams_are_told_from_files() {
+        assert!(is_stream(Path::new("https://icecast.rtl.fr/rtl-1-44-128")));
+        assert!(is_stream(Path::new("http://host:8000/live")));
+        assert!(is_stream(Path::new("rtmp+tls://host/live")));
+        assert!(!is_stream(Path::new("/home/me/Music/a.flac")));
+        assert!(!is_stream(Path::new("Music/a.flac")));
+        assert!(!is_stream(Path::new("/odd/dir://name.mp3")), "not a scheme");
+        assert!(!is_stream(Path::new("://host")), "empty scheme");
+        assert!(!is_stream(Path::new("1http://host")), "scheme starts with a digit");
+    }
+
+    const RADIOS: &str = "\
+# This file is rewritten by radio: comments are not preserved.
+[Radio 0]
+station = RTL
+stream = https://icecast.rtl.fr/rtl-1-44-128
+preload = yes
+
+; another comment style
+[Radio 1]
+station=Chérie FM
+stream=https://scdn.nrjaudio.fm/audio1/fr/30201/mp3_128.mp3?a=b
+";
+
+    #[test]
+    fn radios_are_read_in_order() {
+        let stations = parse_radios(RADIOS);
+        let found: Vec<(&str, &Path)> =
+            stations.iter().map(|t| (t.title.as_str(), t.path.as_path())).collect();
+        assert_eq!(found, [
+            ("RTL", Path::new("https://icecast.rtl.fr/rtl-1-44-128")),
+            ("Chérie FM", Path::new("https://scdn.nrjaudio.fm/audio1/fr/30201/mp3_128.mp3?a=b")),
+        ]);
+        assert!(stations.iter().all(|t| t.artist.is_empty() && t.duration_secs == 0.0));
+    }
+
+    #[test]
+    fn radios_without_stream_or_name() {
+        let content = "\
+stream = http://before/any/section
+[No stream]
+station = Silent
+[No name]
+stream = http://host/live
+[Empty stream]
+station = Empty
+stream =
+";
+        let stations = parse_radios(content);
+        assert_eq!(stations.len(), 1, "a station needs a stream, in a section");
+        assert_eq!(stations[0].title, "http://host/live", "untitled: the URL");
+    }
 }
