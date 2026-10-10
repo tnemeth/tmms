@@ -417,7 +417,7 @@ graph TD
     player -.->|"resolved at runtime"| sock[("$XDG_RUNTIME_DIR or $TMPDIR\n/tmms-mpv.sock")]
 
     config -.->|"TOML read"| cfg_file[("~/.config/tmms/config.toml")]
-    playlist -.->|"read only"| radios_file[("~/.config/radios.rc")]
+    playlist -.->|"read only"| radios_file[("~/.config/radio/stations.rc")]
     state -.->|"JSON read/write"| state_file[("~/.config/tmms/state.json")]
 ```
 
@@ -751,9 +751,12 @@ radio mode (`App::playlist`). Such a session starts again in radio mode,
 nothing playing, its playlist restored and set aside with its position, as
 `R` would do; a `PATH` asks for the playlist mode.
 
-The radio stations come from `~/.config/radios.rc` (the `radios` setting),
-a file other radio players share and rewrite: tmms reads it, never writes
-it.
+The radio stations come from `~/.config/radio/stations.rc` (the `radios`
+setting), a file the radio players radio and radioland share, and radio
+rewrites: tmms reads it, never writes it. A `[DEFAULT]` section is no
+station. When the file is missing while the `~/.config/radios.rc` of tmms 2.0
+is still there, the radio mode and `--check-config` say so and point to the
+`migration-config.sh` script of radio (`config::radios_migration_hint`).
 
 ---
 

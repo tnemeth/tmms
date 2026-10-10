@@ -234,16 +234,25 @@ Music loaded when there is no session to resume.
 .TP
 .BI radios " = path"
 The station list of the radio mode, by default
-.IR ~/.config/radios.rc ,
-a file shared with other radio players.
+.IR ~/.config/radio/stations.rc ,
+a file shared with the radio players
+.B radio
+and
+.BR radioland .
 .B tmms
 reads it and never writes it: each section with a
 .B stream
 key (the URL) is a station, named by its
 .B station
-key; other keys are ignored, and
-.B %%
-stands for
+key; a
+.B [DEFAULT]
+section and the other keys are ignored.
+.B %
+is written as is;
+.BR %% ,
+which older versions of
+.B radio
+wrote, is read as
 .BR % :
 .RS
 .nf
@@ -252,6 +261,16 @@ station = RTL
 stream = https://icecast.rtl.fr/rtl-1-44-128
 .fi
 .RE
+.IP
+The
+.I ~/.config/radios.rc
+of tmms 2.0 is moved there by the
+.B migration\-config.sh
+script of
+.BR radio ;
+until then, the radio mode and
+.B \-\-check\-config
+point to it.
 .TP
 .BI spectrum " = true\fR|\fPfalse"
 Show the spectrum analyzer at startup; also
@@ -287,7 +306,7 @@ Color themes.
 .I ~/.config/tmms/state.json
 The last session, written on exit.
 .TP
-.I ~/.config/radios.rc
+.I ~/.config/radio/stations.rc
 The radio stations, unless
 .B radios
 says otherwise; read only.
