@@ -11,11 +11,29 @@ use crate::state::{self, RepeatMode};
 use crate::tui::{Tui, View};
 use crate::watch::SourceWatcher;
 
-pub struct App {
+/// What describes a list of tracks: its tracks, the playing one, the cursor,
+/// the selection, the order and the filters shown, and its source.
+#[derive(Default)]
+pub struct ListState {
     pub tracks: Vec<Track>,
     pub current_index: Option<usize>,
     pub cursor: usize,
     pub scroll_offset: usize,
+    pub selected: HashSet<usize>,
+    pub sort_order: SortOrder,
+    pub search_mode: bool,
+    pub search_query: String,
+    pub genre_filter: String,
+    /// The genre filter matches whole genres (picked from the list) rather
+    /// than any genre containing it (typed)
+    pub genre_exact: bool,
+    pub playlist_path: Option<PathBuf>,
+    /// Files read from the playlist source, followed for changes
+    pub source: Option<SourceState>,
+}
+
+pub struct App {
+    pub list: ListState,
     pub time_pos: f64,
     /// When `time_pos` was last known, to extrapolate it while playing
     pub time_pos_at: Instant,
@@ -25,17 +43,9 @@ pub struct App {
     pub show_genre: bool,
     pub volume: Option<f64>,
     pub repeat: RepeatMode,
-    pub sort_order: SortOrder,
     /// Waiting for the key that picks the sort order, after `s`
     pub sort_menu: bool,
-    pub selected: HashSet<usize>,
     pub config: Config,
-    pub search_mode: bool,
-    pub search_query: String,
-    pub genre_filter: String,
-    /// The genre filter matches whole genres (picked from the list) rather
-    /// than any genre containing it (typed)
-    pub genre_exact: bool,
     /// Highlighted entry of the genre list shown while typing a genre
     pub genre_pick: usize,
     pub command_mode: bool,
@@ -45,9 +55,6 @@ pub struct App {
     pub status: Option<StatusMessage>,
     pub help_open: bool,
     pub help_scroll: usize,
-    pub playlist_path: Option<PathBuf>,
-    /// Files read from the playlist source, followed for changes
-    pub source: Option<SourceState>,
     /// Frequency analysis of the playing track, for the spectrum analyzer
     pub analysis: Option<Analysis>,
     /// Analysis of the track that will follow, started ahead
@@ -106,9 +113,10 @@ fn sort_key_name(key: SortKey) -> &'static str {
 }
 
 /// How the playlist is currently ordered.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortOrder {
     /// As loaded, or no longer sorted after an insertion
+    #[default]
     None,
     By(SortKey),
     Shuffled,
@@ -145,10 +153,7 @@ impl App {
         let tui = Tui::new(&config);
 
         let mut app = App {
-            tracks: Vec::new(),
-            current_index: None,
-            cursor: 0,
-            scroll_offset: 0,
+            list: ListState::default(),
             time_pos: 0.0,
             time_pos_at: Instant::now(),
             duration: 0.0,
@@ -157,14 +162,8 @@ impl App {
             show_genre: false,
             volume: None,
             repeat: RepeatMode::Off,
-            sort_order: SortOrder::None,
             sort_menu: false,
-            selected: HashSet::new(),
             config,
-            search_mode: false,
-            search_query: String::new(),
-            genre_filter: String::new(),
-            genre_exact: false,
             genre_pick: 0,
             command_mode: false,
             command_prompt: String::new(),
@@ -173,8 +172,6 @@ impl App {
             status: None,
             help_open: false,
             help_scroll: 0,
-            playlist_path: None,
-            source: None,
             analysis: None,
             next_analysis: None,
             show_spectrum: spectrum_shown,
@@ -200,11 +197,11 @@ impl App {
             if let Some(pb) = session {
                 app.load_playlist_from(&pb);
                 app.restore_tracks(&saved);
-                if let Some(idx) = app.current_index {
+                if let Some(idx) = app.list.current_index {
                     // On screen, centered like `j` does: no filter is on yet,
                     // so the track's position in the list is `idx`
-                    app.cursor = idx;
-                    app.scroll_offset = idx.saturating_sub(app.playlist_height() / 2);
+                    app.list.cursor = idx;
+                    app.list.scroll_offset = idx.saturating_sub(app.playlist_height() / 2);
                     app.clamp_scroll();
                 }
             } else if let Some(library) = app.config.library.clone() {
@@ -223,8 +220,8 @@ impl App {
         // A restored track must be loaded in mpv too, or the status would
         // claim it plays and p would pause an idle mpv. Load it paused where
         // the last session left it.
-        if let Some(idx) = app.current_index {
-            if let Some(track) = app.tracks.get(idx) {
+        if let Some(idx) = app.list.current_index {
+            if let Some(track) = app.list.tracks.get(idx) {
                 let start = saved.time_position.unwrap_or(0.0).max(0.0);
                 app.player.load_file_paused_at(&track.path.to_string_lossy(), start);
                 let path = track.path.clone();
@@ -232,7 +229,7 @@ impl App {
                 app.set_time_pos(start);
                 app.paused = true;
             } else {
-                app.current_index = None;
+                app.list.current_index = None;
             }
         }
 
@@ -246,8 +243,8 @@ impl App {
     pub fn load_playlist_from(&mut self, path: &Path) {
         let entries = playlist::source_entries(path);
         let files = entries.iter().map(|(p, _)| (p.clone(), mtime(p))).collect();
-        self.tracks = playlist::load_entries(entries);
-        self.playlist_path = Some(path.to_path_buf());
+        self.list.tracks = playlist::load_entries(entries);
+        self.list.playlist_path = Some(path.to_path_buf());
         let watcher = if self.config.watch_playlist {
             match SourceWatcher::new(path) {
                 Ok(watcher) => Some(watcher),
@@ -259,18 +256,18 @@ impl App {
         } else {
             None
         };
-        self.source = Some(SourceState { path: path.to_path_buf(), files, watcher });
-        self.cursor = 0;
-        self.scroll_offset = 0;
-        self.selected.clear();
-        self.current_index = None;
-        self.sort_order = SortOrder::None;
+        self.list.source = Some(SourceState { path: path.to_path_buf(), files, watcher });
+        self.list.cursor = 0;
+        self.list.scroll_offset = 0;
+        self.list.selected.clear();
+        self.list.current_index = None;
+        self.list.sort_order = SortOrder::None;
     }
 
     /// Point the playing track and the selection at the tracks of the last
     /// session in the reloaded playlist.
     fn restore_tracks(&mut self, saved: &state::State) {
-        (self.current_index, self.selected) = saved_tracks(&self.tracks, saved);
+        (self.list.current_index, self.list.selected) = saved_tracks(&self.list.tracks, saved);
     }
 
     /// Start analyzing the track at `path`, unless it is already, taking over
@@ -299,7 +296,7 @@ impl App {
             return;
         }
         let Some(path) = self.next_track_index()
-            .and_then(|i| self.tracks.get(i))
+            .and_then(|i| self.list.tracks.get(i))
             .map(|t| t.path.clone())
             .filter(|p| *p != current.path && !playlist::is_stream(p))
         else {
@@ -311,16 +308,16 @@ impl App {
     }
 
     fn play_track(&mut self, index: usize) {
-        if index < self.tracks.len() {
-            let path = self.tracks[index].path.to_string_lossy().to_string();
+        if index < self.list.tracks.len() {
+            let path = self.list.tracks[index].path.to_string_lossy().to_string();
             // mpv's pause outlives the file: lift it, or a track picked while
             // paused would load paused
             self.player.set_pause(false);
             self.player.load_file(&path);
-            self.current_index = Some(index);
+            self.list.current_index = Some(index);
             self.set_time_pos(0.0);
             self.paused = false;
-            let track_path = self.tracks[index].path.clone();
+            let track_path = self.list.tracks[index].path.clone();
             self.analyze(&track_path);
         }
     }
@@ -328,14 +325,14 @@ impl App {
     /// Whether `n`, `b` and the end of a track may land on track `i`: when
     /// some tracks are selected, only those are played.
     fn is_playable(&self, i: usize) -> bool {
-        self.selected.is_empty() || self.selected.contains(&i)
+        self.list.selected.is_empty() || self.list.selected.contains(&i)
     }
 
     /// Next playable track after the current one; in list repeat mode, wraps
     /// around to the first one.
     fn next_track_index(&self) -> Option<usize> {
-        let current = self.current_index?;
-        (current + 1..self.tracks.len())
+        let current = self.list.current_index?;
+        (current + 1..self.list.tracks.len())
             .find(|&i| self.is_playable(i))
             .or_else(|| {
                 (self.repeat == RepeatMode::List)
@@ -347,13 +344,13 @@ impl App {
     /// Previous playable track before the current one; in list repeat mode,
     /// wraps around to the last one.
     fn prev_track_index(&self) -> Option<usize> {
-        let current = self.current_index?;
+        let current = self.list.current_index?;
         (0..current)
             .rev()
             .find(|&i| self.is_playable(i))
             .or_else(|| {
                 (self.repeat == RepeatMode::List)
-                    .then(|| (current..self.tracks.len()).rev().find(|&i| self.is_playable(i)))
+                    .then(|| (current..self.list.tracks.len()).rev().find(|&i| self.is_playable(i)))
                     .flatten()
             })
     }
@@ -391,14 +388,14 @@ impl App {
     /// forgotten.
     fn follow_order(&mut self, order: &[usize]) {
         let old_len = order.iter().map(|&old| old + 1).max().unwrap_or(0)
-            .max(self.current_index.map_or(0, |i| i + 1))
-            .max(self.selected.iter().map(|&i| i + 1).max().unwrap_or(0));
+            .max(self.list.current_index.map_or(0, |i| i + 1))
+            .max(self.list.selected.iter().map(|&i| i + 1).max().unwrap_or(0));
         let mut new_pos = vec![None; old_len];
         for (new, &old) in order.iter().enumerate() {
             new_pos[old] = Some(new);
         }
-        self.current_index = self.current_index.and_then(|i| new_pos[i]);
-        self.selected = self.selected.iter().filter_map(|&i| new_pos[i]).collect();
+        self.list.current_index = self.list.current_index.and_then(|i| new_pos[i]);
+        self.list.selected = self.list.selected.iter().filter_map(|&i| new_pos[i]).collect();
     }
 
     /// Merge the changes of the playlist source: drop the tracks of files it
@@ -406,7 +403,7 @@ impl App {
     /// files (in place if the playlist is sorted, else at the end). Tracks
     /// inserted with `i` from elsewhere stay.
     fn sync_with_source(&mut self) {
-        let Some(source) = &self.source else { return };
+        let Some(source) = &self.list.source else { return };
         if !source.path.exists() {
             self.info(format!("Playlist source gone: {}", source.path.display()));
             return;
@@ -432,7 +429,7 @@ impl App {
             if n_modified > 0 {
                 let ext: HashMap<&PathBuf, &Option<(f64, String)>> =
                     entries.iter().map(|(p, e)| (p, e)).collect();
-                for track in self.tracks.iter_mut().filter(|t| modified.contains(&t.path)) {
+                for track in self.list.tracks.iter_mut().filter(|t| modified.contains(&t.path)) {
                     let entry = (track.path.clone(), ext[&track.path].clone());
                     if let Some(fresh) = playlist::load_entries(vec![entry]).pop() {
                         *track = fresh;
@@ -442,35 +439,35 @@ impl App {
             // Drop the removed ones, following the playing track, the
             // selection and the cursor
             if n_removed > 0 {
-                let cursor_path = self.tracks.get(self.cursor).map(|t| t.path.clone());
-                let order: Vec<usize> = (0..self.tracks.len())
-                    .filter(|&i| !removed.contains(&self.tracks[i].path))
+                let cursor_path = self.list.tracks.get(self.list.cursor).map(|t| t.path.clone());
+                let order: Vec<usize> = (0..self.list.tracks.len())
+                    .filter(|&i| !removed.contains(&self.list.tracks[i].path))
                     .collect();
-                let kept = order.iter().map(|&i| self.tracks[i].clone()).collect();
-                self.tracks = kept;
-                let was_playing = self.current_index.is_some();
+                let kept = order.iter().map(|&i| self.list.tracks[i].clone()).collect();
+                self.list.tracks = kept;
+                let was_playing = self.list.current_index.is_some();
                 self.follow_order(&order);
                 // The playing track's file is gone: stop it rather than play
                 // on a track the playlist no longer shows
-                if was_playing && self.current_index.is_none() {
+                if was_playing && self.list.current_index.is_none() {
                     self.player.stop();
                     self.set_time_pos(0.0);
                     self.duration = 0.0;
                     self.paused = false;
                 }
-                self.cursor = cursor_path
-                    .and_then(|p| self.tracks.iter().position(|t| t.path == p))
-                    .unwrap_or(self.cursor.min(self.tracks.len().saturating_sub(1)));
+                self.list.cursor = cursor_path
+                    .and_then(|p| self.list.tracks.iter().position(|t| t.path == p))
+                    .unwrap_or(self.list.cursor.min(self.list.tracks.len().saturating_sub(1)));
             }
             // Add the new ones
             if n_added > 0 {
-                self.tracks.extend(playlist::load_entries(added));
-                if let SortOrder::By(key) = self.sort_order {
-                    let cursor_path = self.tracks.get(self.cursor).map(|t| t.path.clone());
-                    let order = playlist::sort_by(&mut self.tracks, key);
+                self.list.tracks.extend(playlist::load_entries(added));
+                if let SortOrder::By(key) = self.list.sort_order {
+                    let cursor_path = self.list.tracks.get(self.list.cursor).map(|t| t.path.clone());
+                    let order = playlist::sort_by(&mut self.list.tracks, key);
                     self.follow_order(&order);
                     if let Some(p) = cursor_path {
-                        self.cursor = self.tracks.iter().position(|t| t.path == p).unwrap_or(0);
+                        self.list.cursor = self.list.tracks.iter().position(|t| t.path == p).unwrap_or(0);
                     }
                 }
             }
@@ -481,7 +478,7 @@ impl App {
             if n_modified > 0 { parts.push(format!("~{n_modified}")); }
             self.info(format!("Playlist updated: {}", parts.join(" ")));
         }
-        if let Some(source) = &mut self.source {
+        if let Some(source) = &mut self.list.source {
             source.files = files;
         }
     }
@@ -495,7 +492,7 @@ impl App {
     /// elapsed since while playing, so that it moves smoothly between two
     /// answers of mpv.
     fn playback_time(&self) -> f64 {
-        let playing = self.current_index.is_some() && !self.paused;
+        let playing = self.list.current_index.is_some() && !self.paused;
         extrapolate(self.time_pos, self.time_pos_at.elapsed(), playing, self.duration)
     }
 
@@ -505,12 +502,12 @@ impl App {
     }
 
     fn advance_track(&mut self) {
-        if let (RepeatMode::Track, Some(current)) = (self.repeat, self.current_index) {
+        if let (RepeatMode::Track, Some(current)) = (self.repeat, self.list.current_index) {
             self.play_track(current);
         } else if let Some(next) = self.next_track_index() {
             self.play_track(next);
         } else {
-            self.current_index = None;
+            self.list.current_index = None;
             self.set_time_pos(0.0);
             self.duration = 0.0;
         }
@@ -536,7 +533,9 @@ impl App {
             return;
         }
         let count = self.tui.spectrum_bar_count();
-        let playing_path = self.current_index.and_then(|i| self.tracks.get(i)).map(|t| t.path.clone());
+        let playing_path = self.list.current_index
+            .and_then(|i| self.list.tracks.get(i))
+            .map(|t| t.path.clone());
         let analysis = self.analysis.as_ref().filter(|a| Some(&a.path) == playing_path.as_ref());
         let time = self.playback_time() + self.config.spectrum_offset as f64 / 1000.0;
         let targets = analysis
@@ -554,7 +553,7 @@ impl App {
     /// Wait for a key this long: a frame of the analyzer while it moves,
     /// else 500 ms.
     fn key_timeout_ms(&self) -> i32 {
-        let playing = self.current_index.is_some() && !self.paused;
+        let playing = self.list.current_index.is_some() && !self.paused;
         if self.spectrum_on_screen() && (playing || self.spectrum_moving) {
             (1000 / self.config.spectrum_fps.max(1)) as i32
         } else {
@@ -570,23 +569,23 @@ impl App {
         let h = self.playlist_height();
         let visible = self.visible_track_count();
         if visible == 0 {
-            self.scroll_offset = 0;
+            self.list.scroll_offset = 0;
             return;
         }
         let cursor_pos = self.cursor_filtered_pos();
-        if cursor_pos < self.scroll_offset {
-            self.scroll_offset = cursor_pos;
-        } else if cursor_pos >= self.scroll_offset + h {
-            self.scroll_offset = cursor_pos + 1 - h;
+        if cursor_pos < self.list.scroll_offset {
+            self.list.scroll_offset = cursor_pos;
+        } else if cursor_pos >= self.list.scroll_offset + h {
+            self.list.scroll_offset = cursor_pos + 1 - h;
         }
-        if self.scroll_offset + h > visible {
-            self.scroll_offset = visible.saturating_sub(h);
+        if self.list.scroll_offset + h > visible {
+            self.list.scroll_offset = visible.saturating_sub(h);
         }
     }
 
     /// Put the cursor on the playing track, centered in the list view.
     fn jump_to_playing(&mut self) {
-        let Some(idx) = self.current_index else {
+        let Some(idx) = self.list.current_index else {
             self.info("Nothing playing");
             return;
         };
@@ -594,15 +593,15 @@ impl App {
             self.info("Playing track hidden by the filter");
             return;
         };
-        self.cursor = idx;
-        self.scroll_offset = pos.saturating_sub(self.playlist_height() / 2);
+        self.list.cursor = idx;
+        self.list.scroll_offset = pos.saturating_sub(self.playlist_height() / 2);
         self.clamp_scroll();
     }
 
     fn cursor_filtered_pos(&self) -> usize {
         self.filtered_indices()
             .iter()
-            .position(|&i| i == self.cursor)
+            .position(|&i| i == self.list.cursor)
             .unwrap_or(0)
     }
 
@@ -613,7 +612,7 @@ impl App {
     /// when nothing is typed yet, `None` for all genres.
     fn genre_choices(&self) -> Vec<(Option<String>, usize)> {
         let mut genres: HashMap<String, (String, usize)> = HashMap::new();
-        for track in self.tracks.iter().filter(|t| !t.genre.is_empty()) {
+        for track in self.list.tracks.iter().filter(|t| !t.genre.is_empty()) {
             genres.entry(track.genre.to_lowercase())
                 .or_insert_with(|| (track.genre.clone(), 0))
                 .1 += 1;
@@ -625,25 +624,25 @@ impl App {
         choices.sort_by(|a, b| a.0.cmp(&b.0));
         let mut list: Vec<(Option<String>, usize)> = Vec::new();
         if typed.is_empty() {
-            list.push((None, self.tracks.len()));
+            list.push((None, self.list.tracks.len()));
         }
         list.extend(choices.into_iter().map(|(_, (name, count))| (Some(name), count)));
         list
     }
 
     fn filtered_indices(&self) -> Vec<usize> {
-        let query = if self.search_mode && !self.search_query.is_empty() {
-            Some(self.search_query.to_lowercase())
+        let query = if self.list.search_mode && !self.list.search_query.is_empty() {
+            Some(self.list.search_query.to_lowercase())
         } else {
             None
         };
-        let genre = if self.genre_filter.is_empty() {
+        let genre = if self.list.genre_filter.is_empty() {
             None
         } else {
-            Some(self.genre_filter.to_lowercase())
+            Some(self.list.genre_filter.to_lowercase())
         };
 
-        self.tracks
+        self.list.tracks
             .iter()
             .enumerate()
             .filter(|(_, t)| match &query {
@@ -651,7 +650,7 @@ impl App {
                 None => true,
             })
             .filter(|(_, t)| match &genre {
-                Some(g) if self.genre_exact => t.genre.to_lowercase() == *g,
+                Some(g) if self.list.genre_exact => t.genre.to_lowercase() == *g,
                 Some(g) => t.genre.to_lowercase().contains(g),
                 None => true,
             })
@@ -662,19 +661,19 @@ impl App {
     /// Put the cursor back on a visible track after a filter change.
     fn reset_to_first_visible(&mut self) {
         if let Some(&first) = self.filtered_indices().first() {
-            self.cursor = first;
+            self.list.cursor = first;
         }
-        self.scroll_offset = 0;
+        self.list.scroll_offset = 0;
         self.clamp_scroll();
     }
 
     fn move_cursor_up(&mut self) {
         let indices = self.filtered_indices();
         if indices.is_empty() { return; }
-        let pos = indices.iter().position(|&i| i == self.cursor)
+        let pos = indices.iter().position(|&i| i == self.list.cursor)
             .unwrap_or(0);
         if pos > 0 {
-            self.cursor = indices[pos - 1];
+            self.list.cursor = indices[pos - 1];
         }
         self.clamp_scroll();
     }
@@ -682,10 +681,10 @@ impl App {
     fn move_cursor_down(&mut self) {
         let indices = self.filtered_indices();
         if indices.is_empty() { return; }
-        let pos = indices.iter().position(|&i| i == self.cursor)
+        let pos = indices.iter().position(|&i| i == self.list.cursor)
             .unwrap_or(0);
         if pos + 1 < indices.len() {
-            self.cursor = indices[pos + 1];
+            self.list.cursor = indices[pos + 1];
         }
         self.clamp_scroll();
     }
@@ -694,9 +693,9 @@ impl App {
         let indices = self.filtered_indices();
         if indices.is_empty() { return; }
         let page = self.tui.help_visible_lines().max(1);
-        let pos = indices.iter().position(|&i| i == self.cursor).unwrap_or(0);
+        let pos = indices.iter().position(|&i| i == self.list.cursor).unwrap_or(0);
         let new_pos = pos.saturating_sub(page);
-        self.cursor = indices[new_pos];
+        self.list.cursor = indices[new_pos];
         self.clamp_scroll();
     }
 
@@ -704,23 +703,23 @@ impl App {
         let indices = self.filtered_indices();
         if indices.is_empty() { return; }
         let page = self.tui.help_visible_lines().max(1);
-        let pos = indices.iter().position(|&i| i == self.cursor).unwrap_or(0);
+        let pos = indices.iter().position(|&i| i == self.list.cursor).unwrap_or(0);
         let new_pos = (pos + page).min(indices.len() - 1);
-        self.cursor = indices[new_pos];
+        self.list.cursor = indices[new_pos];
         self.clamp_scroll();
     }
 
     fn move_cursor_home(&mut self) {
         let indices = self.filtered_indices();
         if indices.is_empty() { return; }
-        self.cursor = indices[0];
+        self.list.cursor = indices[0];
         self.clamp_scroll();
     }
 
     fn move_cursor_end(&mut self) {
         let indices = self.filtered_indices();
         if indices.is_empty() { return; }
-        self.cursor = indices[indices.len() - 1];
+        self.list.cursor = indices[indices.len() - 1];
         self.clamp_scroll();
     }
 
@@ -751,7 +750,7 @@ impl App {
             // An empty genre prompt lifts the filter; the other prompts just
             // cancel.
             if action == CommandAction::GenreFilter {
-                self.genre_filter.clear();
+                self.list.genre_filter.clear();
                 self.reset_to_first_visible();
             }
             return;
@@ -769,7 +768,7 @@ impl App {
             }
             CommandAction::SavePlaylist => {
                 let path = PathBuf::from(&input);
-                match playlist::save_m3u(&path, &self.tracks) {
+                match playlist::save_m3u(&path, &self.list.tracks) {
                     Ok(_) => self.info(format!("Saved {}", file_name(&path))),
                     Err(e) => self.error(format!("Error: {}", e)),
                 }
@@ -778,18 +777,18 @@ impl App {
                 let path = PathBuf::from(&input);
                 if path.exists() {
                     let new_tracks = playlist::load_playlist(&path);
-                    let insert_pos = self.cursor.min(self.tracks.len());
+                    let insert_pos = self.list.cursor.min(self.list.tracks.len());
                     let count = new_tracks.len();
                     for (i, t) in new_tracks.into_iter().enumerate() {
-                        self.tracks.insert(insert_pos + i, t);
+                        self.list.tracks.insert(insert_pos + i, t);
                     }
                     // The playing and selected tracks after the insertion
                     // point move down by the inserted count
                     let shift = |i: usize| if i >= insert_pos { i + count } else { i };
-                    self.current_index = self.current_index.map(shift);
-                    self.selected = self.selected.iter().map(|&i| shift(i)).collect();
+                    self.list.current_index = self.list.current_index.map(shift);
+                    self.list.selected = self.list.selected.iter().map(|&i| shift(i)).collect();
                     // Inserted tracks break any sort order
-                    self.sort_order = SortOrder::None;
+                    self.list.sort_order = SortOrder::None;
                     self.info(format!(
                         "Inserted {} track{}", count, if count == 1 { "" } else { "s" }));
                 } else {
@@ -797,15 +796,15 @@ impl App {
                 }
             }
             CommandAction::Search => {
-                self.search_query = input;
+                self.list.search_query = input;
                 self.reset_to_first_visible();
             }
             CommandAction::GenreFilter => {
-                self.genre_filter = input;
-                self.genre_exact = false;
+                self.list.genre_filter = input;
+                self.list.genre_exact = false;
                 self.reset_to_first_visible();
                 if self.visible_track_count() == 0 {
-                    self.info(format!("No track with genre '{}'", self.genre_filter));
+                    self.info(format!("No track with genre '{}'", self.list.genre_filter));
                 }
             }
             CommandAction::None => {}
@@ -813,14 +812,14 @@ impl App {
     }
 
     fn save_state(&self) {
-        let mut selected_indices: Vec<usize> = self.selected.iter().copied().collect();
+        let mut selected_indices: Vec<usize> = self.list.selected.iter().copied().collect();
         selected_indices.sort();
-        let path_of = |i: &usize| self.tracks.get(*i).map(|t| t.path.to_string_lossy().into_owned());
+        let path_of = |i: &usize| self.list.tracks.get(*i).map(|t| t.path.to_string_lossy().into_owned());
         state::save_state(&state::State {
-            playlist_path: self.playlist_path.as_ref().map(|p| p.to_string_lossy().to_string()),
-            current_index: self.current_index,
+            playlist_path: self.list.playlist_path.as_ref().map(|p| p.to_string_lossy().to_string()),
+            current_index: self.list.current_index,
             time_position: Some(self.time_pos),
-            current_track: self.current_index.as_ref().and_then(path_of),
+            current_track: self.list.current_index.as_ref().and_then(path_of),
             selected_tracks: Some(selected_indices.iter().filter_map(path_of).collect()),
             selected_indices,
             repeat: self.repeat,
@@ -837,8 +836,8 @@ impl App {
             SORT_MENU
         } else if let Some(status) = &self.status {
             status.text.as_str()
-        } else if self.search_mode && !self.search_query.is_empty() {
-            search_hint = format!("/ {}", self.search_query);
+        } else if self.list.search_mode && !self.list.search_query.is_empty() {
+            search_hint = format!("/ {}", self.list.search_query);
             search_hint.as_str()
         } else {
             ""
@@ -854,10 +853,10 @@ impl App {
                     .collect()
             });
         self.tui.draw(&View {
-            tracks: &self.tracks,
-            current_index: self.current_index,
-            cursor: self.cursor,
-            scroll_offset: self.scroll_offset,
+            tracks: &self.list.tracks,
+            current_index: self.list.current_index,
+            cursor: self.list.cursor,
+            scroll_offset: self.list.scroll_offset,
             time_pos: self.playback_time(),
             duration: self.duration,
             paused: self.paused,
@@ -865,12 +864,12 @@ impl App {
             show_genre: self.show_genre,
             volume: self.volume,
             repeat: self.repeat,
-            selected: &self.selected,
+            selected: &self.list.selected,
             command_line: cmd_line,
             command_is_error: cmd_is_error,
             filtered: &filtered,
-            genre_filter: &self.genre_filter,
-            sort_label: self.sort_order.label(),
+            genre_filter: &self.list.genre_filter,
+            sort_label: self.list.sort_order.label(),
             command_mode: self.command_mode,
             command_prompt: &self.command_prompt,
             command_buffer: &self.command_buffer,
@@ -909,7 +908,7 @@ impl App {
             self.analyze_ahead();
 
             // Merge the changes of the playlist source once they settle
-            if self.source.as_mut()
+            if self.list.source.as_mut()
                 .and_then(|s| s.watcher.as_mut())
                 .is_some_and(|w| w.changed())
             {
@@ -918,7 +917,7 @@ impl App {
 
             // Poll time position periodically (at most 5 times a second: the
             // analyzer extrapolates between two answers)
-            if self.current_index.is_some() && self.polled_at.elapsed() >= Duration::from_millis(200) {
+            if self.list.current_index.is_some() && self.polled_at.elapsed() >= Duration::from_millis(200) {
                 self.player.poll_time_pos();
                 self.polled_at = Instant::now();
             }
@@ -975,7 +974,7 @@ impl App {
             }
 
             // q quits from the search results too: the match below does it
-            if self.search_mode && ch != 'q' as i32 {
+            if self.list.search_mode && ch != 'q' as i32 {
                 self.handle_search_input(ch);
                 continue;
             }
@@ -994,16 +993,16 @@ impl App {
                 }
                 // /: search
                 x if x == '/' as i32 => {
-                    self.search_mode = true;
-                    self.search_query = String::new();
+                    self.list.search_mode = true;
+                    self.list.search_query = String::new();
                     self.enter_command_mode("Search: ", CommandAction::Search);
                 }
                 // p: play/pause
                 x if x == 'p' as i32 => {
-                    if self.current_index.is_some() {
+                    if self.list.current_index.is_some() {
                         self.toggle_pause();
-                    } else if !self.tracks.is_empty() {
-                        let idx = self.cursor.min(self.tracks.len() - 1);
+                    } else if !self.list.tracks.is_empty() {
+                        let idx = self.list.cursor.min(self.list.tracks.len() - 1);
                         self.play_track(idx);
                     }
                 }
@@ -1017,11 +1016,11 @@ impl App {
                 }
                 // r: shuffle
                 x if x == 'r' as i32 => {
-                    let order = playlist::randomize(&mut self.tracks);
+                    let order = playlist::randomize(&mut self.list.tracks);
                     self.follow_order(&order);
-                    self.cursor = 0;
-                    self.scroll_offset = 0;
-                    self.sort_order = SortOrder::Shuffled;
+                    self.list.cursor = 0;
+                    self.list.scroll_offset = 0;
+                    self.list.sort_order = SortOrder::Shuffled;
                     self.info("Playlist shuffled");
                 }
                 // l: cycle repeat mode
@@ -1070,8 +1069,8 @@ impl App {
                 }
                 // Space: toggle the cursor track's selection, then move down
                 x if x == ' ' as i32 => {
-                    if !self.selected.remove(&self.cursor) {
-                        self.selected.insert(self.cursor);
+                    if !self.list.selected.remove(&self.list.cursor) {
+                        self.list.selected.insert(self.list.cursor);
                     }
                     self.move_cursor_down();
                 }
@@ -1110,9 +1109,9 @@ impl App {
                 // Enter: play/pause on the playing track, else play the
                 // cursor track
                 KEY_ENTER | 10 | 13 => {
-                    if !self.tracks.is_empty() {
-                        let idx = self.cursor.min(self.tracks.len() - 1);
-                        if self.current_index == Some(idx) {
+                    if !self.list.tracks.is_empty() {
+                        let idx = self.list.cursor.min(self.list.tracks.len() - 1);
+                        if self.list.current_index == Some(idx) {
                             self.toggle_pause();
                         } else {
                             self.play_track(idx);
@@ -1123,8 +1122,8 @@ impl App {
                 x if x == 'n' as i32 => {
                     if let Some(next) = self.next_track_index() {
                         self.play_track(next);
-                    } else if self.current_index.is_none() {
-                        if let Some(first) = (0..self.tracks.len()).find(|&i| self.is_playable(i)) {
+                    } else if self.list.current_index.is_none() {
+                        if let Some(first) = (0..self.list.tracks.len()).find(|&i| self.is_playable(i)) {
                             self.play_track(first);
                         }
                     }
@@ -1194,11 +1193,11 @@ impl App {
             Some('y') => SortKey::Year,
             _ => return,
         };
-        let order = playlist::sort_by(&mut self.tracks, key);
+        let order = playlist::sort_by(&mut self.list.tracks, key);
         self.follow_order(&order);
-        self.cursor = 0;
-        self.scroll_offset = 0;
-        self.sort_order = SortOrder::By(key);
+        self.list.cursor = 0;
+        self.list.scroll_offset = 0;
+        self.list.sort_order = SortOrder::By(key);
         self.info(format!("Sorted by {}", sort_key_name(key)));
     }
 
@@ -1223,9 +1222,9 @@ impl App {
         match key {
             // Escape: cancel
             WchResult::Char(27) => {
-                if self.search_mode {
-                    self.search_mode = false;
-                    self.search_query = String::new();
+                if self.list.search_mode {
+                    self.list.search_mode = false;
+                    self.list.search_query = String::new();
                 }
                 self.exit_command_mode();
             }
@@ -1236,8 +1235,8 @@ impl App {
             {
                 let choices = self.genre_choices();
                 let (genre, _) = &choices[self.genre_pick.min(choices.len() - 1)];
-                self.genre_filter = genre.clone().unwrap_or_default();
-                self.genre_exact = true;
+                self.list.genre_filter = genre.clone().unwrap_or_default();
+                self.list.genre_exact = true;
                 self.exit_command_mode();
                 self.reset_to_first_visible();
             }
@@ -1258,7 +1257,7 @@ impl App {
             // Enter: execute
             WchResult::KeyCode(KEY_ENTER) | WchResult::Char(10 | 13) => {
                 if self.command_action == CommandAction::Search {
-                    self.search_mode = true;
+                    self.list.search_mode = true;
                 }
                 self.process_command();
             }
@@ -1283,8 +1282,8 @@ impl App {
             27 => {
                 // Escape: exit search. The genre filter, if any, stays on, so
                 // the cursor must land on a track that is still visible.
-                self.search_mode = false;
-                self.search_query = String::new();
+                self.list.search_mode = false;
+                self.list.search_query = String::new();
                 self.reset_to_first_visible();
             }
             _ => {
@@ -1304,11 +1303,11 @@ impl App {
             KEY_END => self.move_cursor_end(),
             x if x == 'j' as i32 => self.jump_to_playing(),
             KEY_ENTER | 10 | 13 => {
-                let idx = self.cursor.min(self.tracks.len().saturating_sub(1));
-                if !self.tracks.is_empty() {
+                let idx = self.list.cursor.min(self.list.tracks.len().saturating_sub(1));
+                if !self.list.tracks.is_empty() {
                     self.play_track(idx);
-                    self.search_mode = false;
-                    self.search_query = String::new();
+                    self.list.search_mode = false;
+                    self.list.search_query = String::new();
                 }
             }
             _ => {}
