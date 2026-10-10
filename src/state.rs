@@ -25,6 +25,17 @@ impl RepeatMode {
     }
 }
 
+/// Which list is shown and played.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Mode {
+    /// The playlist: files, from a directory, an m3u or a single file
+    #[default]
+    Playlist,
+    /// The radio stations, the playlist being set aside
+    Radio,
+}
+
 #[derive(Debug, Serialize, Deserialize, Default)]
 pub struct State {
     pub playlist_path: Option<String>,

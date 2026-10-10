@@ -7,7 +7,7 @@ use crate::config::Config;
 use crate::player::{Player, PlayerEvent};
 use crate::playlist::{self, SortKey, Track};
 use crate::spectrum::{bars_from_bands, Analysis, AnalysisState, SpectrumBars};
-use crate::state::{self, RepeatMode};
+use crate::state::{self, Mode, RepeatMode};
 use crate::tui::{Tui, View};
 use crate::watch::SourceWatcher;
 
@@ -30,10 +30,18 @@ pub struct ListState {
     pub playlist_path: Option<PathBuf>,
     /// Files read from the playlist source, followed for changes
     pub source: Option<SourceState>,
+    /// While set aside, where to resume the playing track
+    pub resume_at: Option<f64>,
 }
 
 pub struct App {
+    /// The list shown and played
     pub list: ListState,
+    pub mode: Mode,
+    /// The playlist, set aside in radio mode
+    pub parked: ListState,
+    /// Station played last, where the cursor lands in radio mode
+    pub last_station: Option<PathBuf>,
     pub time_pos: f64,
     /// When `time_pos` was last known, to extrapolate it while playing
     pub time_pos_at: Instant,
@@ -154,6 +162,9 @@ impl App {
 
         let mut app = App {
             list: ListState::default(),
+            mode: Mode::Playlist,
+            parked: ListState::default(),
+            last_station: None,
             time_pos: 0.0,
             time_pos_at: Instant::now(),
             duration: 0.0,
@@ -217,27 +228,112 @@ impl App {
         }
         app.player.request_volume();
 
-        // A restored track must be loaded in mpv too, or the status would
-        // claim it plays and p would pause an idle mpv. Load it paused where
-        // the last session left it.
-        if let Some(idx) = app.list.current_index {
-            if let Some(track) = app.list.tracks.get(idx) {
-                let start = saved.time_position.unwrap_or(0.0).max(0.0);
-                app.player.load_file_paused_at(&track.path.to_string_lossy(), start);
-                let path = track.path.clone();
-                app.analyze(&path);
-                app.set_time_pos(start);
-                app.paused = true;
-            } else {
-                app.list.current_index = None;
-            }
-        }
+        // A restored track must be loaded in mpv too: paused where the last
+        // session left it
+        app.resume_paused(saved.time_position.unwrap_or(0.0).max(0.0));
 
         if !config_errors.is_empty() {
             app.error(format!("Error: {}", config_errors.join("; ")));
         }
 
         app
+    }
+
+    /// Load the playing track in mpv, paused at `start` seconds, or the
+    /// status would claim it plays and p would pause an idle mpv. A track no
+    /// longer in the list is forgotten.
+    fn resume_paused(&mut self, start: f64) {
+        let Some(idx) = self.list.current_index else { return };
+        let Some(path) = self.list.tracks.get(idx).map(|t| t.path.clone()) else {
+            self.list.current_index = None;
+            return;
+        };
+        self.player.load_file_paused_at(&path.to_string_lossy(), start);
+        self.analyze(&path);
+        self.set_time_pos(start);
+        self.paused = true;
+    }
+
+    /// The playlist, whether shown or set aside for the radio.
+    fn playlist(&self) -> &ListState {
+        match self.mode {
+            Mode::Playlist => &self.list,
+            Mode::Radio => &self.parked,
+        }
+    }
+
+    /// R: switch between the playlist and the radio stations.
+    fn toggle_mode(&mut self) {
+        match self.mode {
+            Mode::Playlist => self.enter_radio(),
+            Mode::Radio => self.leave_radio(),
+        }
+    }
+
+    /// Set the playlist aside and list the radio stations, read again from
+    /// the radios file. The playing track stops, its position kept to resume
+    /// it; nothing plays, the cursor is on the station played last.
+    fn enter_radio(&mut self) {
+        let path = self.config.radios.clone();
+        let stations = match playlist::load_radios(&path) {
+            Ok(stations) if !stations.is_empty() => stations,
+            Ok(_) => {
+                self.error(format!("Error: no station in {}", path.display()));
+                return;
+            }
+            Err(e) => {
+                self.error(format!("Error: {}: {e}", path.display()));
+                return;
+            }
+        };
+        self.list.resume_at = self.list.current_index.map(|_| self.playback_time());
+        self.stop();
+        let count = stations.len();
+        let cursor = self.last_station.as_ref()
+            .and_then(|p| stations.iter().position(|t| t.path == *p))
+            .unwrap_or(0);
+        let radio = ListState { tracks: stations, cursor, ..ListState::default() };
+        self.parked = std::mem::replace(&mut self.list, radio);
+        self.mode = Mode::Radio;
+        // Centered, like `j` does
+        self.list.scroll_offset = cursor.saturating_sub(self.playlist_height() / 2);
+        self.clamp_scroll();
+        self.info(format!("Radio: {count} station{}", if count == 1 { "" } else { "s" }));
+    }
+
+    /// Back to the playlist as it was set aside, its track reloaded paused
+    /// where it stopped. The station stops: a live stream cannot resume.
+    fn leave_radio(&mut self) {
+        self.stop();
+        self.list = std::mem::take(&mut self.parked);
+        self.mode = Mode::Playlist;
+        let start = self.list.resume_at.take().unwrap_or(0.0);
+        self.resume_paused(start);
+        self.clamp_scroll();
+        self.info(match &self.list.playlist_path {
+            Some(path) => format!("Playlist: {}", file_name(path)),
+            None => "Playlist".to_string(),
+        });
+    }
+
+    /// A station's stream ended or failed: stop, rather than move on to
+    /// another station.
+    fn stream_ended(&mut self) {
+        let name = self.list.current_index
+            .and_then(|i| self.list.tracks.get(i))
+            .map(|t| t.title.clone())
+            .unwrap_or_default();
+        self.list.current_index = None;
+        self.stop();
+        self.error(format!("Stream ended: {name}"));
+    }
+
+    /// Stop mpv, the playing track staying known to `list`.
+    fn stop(&mut self) {
+        self.player.stop();
+        self.set_time_pos(0.0);
+        self.duration = 0.0;
+        self.paused = false;
     }
 
     pub fn load_playlist_from(&mut self, path: &Path) {
@@ -319,6 +415,9 @@ impl App {
             self.paused = false;
             let track_path = self.list.tracks[index].path.clone();
             self.analyze(&track_path);
+            if self.mode == Mode::Radio {
+                self.last_station = Some(track_path);
+            }
         }
     }
 
@@ -328,28 +427,34 @@ impl App {
         self.list.selected.is_empty() || self.list.selected.contains(&i)
     }
 
-    /// Next playable track after the current one; in list repeat mode, wraps
-    /// around to the first one.
+    /// Whether `n` and `b` go round the list: in list repeat mode, and
+    /// always between radio stations.
+    fn wraps_around(&self) -> bool {
+        self.repeat == RepeatMode::List || self.mode == Mode::Radio
+    }
+
+    /// Next playable track after the current one; going round the list,
+    /// wraps around to the first one.
     fn next_track_index(&self) -> Option<usize> {
         let current = self.list.current_index?;
         (current + 1..self.list.tracks.len())
             .find(|&i| self.is_playable(i))
             .or_else(|| {
-                (self.repeat == RepeatMode::List)
+                self.wraps_around()
                     .then(|| (0..=current).find(|&i| self.is_playable(i)))
                     .flatten()
             })
     }
 
-    /// Previous playable track before the current one; in list repeat mode,
-    /// wraps around to the last one.
+    /// Previous playable track before the current one; going round the
+    /// list, wraps around to the last one.
     fn prev_track_index(&self) -> Option<usize> {
         let current = self.list.current_index?;
         (0..current)
             .rev()
             .find(|&i| self.is_playable(i))
             .or_else(|| {
-                (self.repeat == RepeatMode::List)
+                self.wraps_around()
                     .then(|| (current..self.list.tracks.len()).rev().find(|&i| self.is_playable(i)))
                     .flatten()
             })
@@ -450,10 +555,7 @@ impl App {
                 // The playing track's file is gone: stop it rather than play
                 // on a track the playlist no longer shows
                 if was_playing && self.list.current_index.is_none() {
-                    self.player.stop();
-                    self.set_time_pos(0.0);
-                    self.duration = 0.0;
-                    self.paused = false;
+                    self.stop();
                 }
                 self.list.cursor = cursor_path
                     .and_then(|p| self.list.tracks.iter().position(|t| t.path == p))
@@ -811,15 +913,21 @@ impl App {
         }
     }
 
+    /// Save the playlist's session, even while the radio is on.
     fn save_state(&self) {
-        let mut selected_indices: Vec<usize> = self.list.selected.iter().copied().collect();
+        let list = self.playlist();
+        let time_position = match self.mode {
+            Mode::Playlist => self.time_pos,
+            Mode::Radio => list.resume_at.unwrap_or(0.0),
+        };
+        let mut selected_indices: Vec<usize> = list.selected.iter().copied().collect();
         selected_indices.sort();
-        let path_of = |i: &usize| self.list.tracks.get(*i).map(|t| t.path.to_string_lossy().into_owned());
+        let path_of = |i: &usize| list.tracks.get(*i).map(|t| t.path.to_string_lossy().into_owned());
         state::save_state(&state::State {
-            playlist_path: self.list.playlist_path.as_ref().map(|p| p.to_string_lossy().to_string()),
-            current_index: self.list.current_index,
-            time_position: Some(self.time_pos),
-            current_track: self.list.current_index.as_ref().and_then(path_of),
+            playlist_path: list.playlist_path.as_ref().map(|p| p.to_string_lossy().to_string()),
+            current_index: list.current_index,
+            time_position: Some(time_position),
+            current_track: list.current_index.as_ref().and_then(path_of),
             selected_tracks: Some(selected_indices.iter().filter_map(path_of).collect()),
             selected_indices,
             repeat: self.repeat,
@@ -901,7 +1009,10 @@ impl App {
                 self.handle_player_event(evt, &mut end_file);
             }
             if end_file {
-                self.advance_track();
+                match self.mode {
+                    Mode::Playlist => self.advance_track(),
+                    Mode::Radio => self.stream_ended(),
+                }
             }
 
             self.expire_status();
@@ -979,6 +1090,11 @@ impl App {
                 continue;
             }
 
+            if self.mode == Mode::Radio && playlist_only(ch) {
+                self.info("Playlist only");
+                continue;
+            }
+
             match ch {
                 // q: quit
                 x if x == 'q' as i32 => {
@@ -1032,6 +1148,8 @@ impl App {
                         RepeatMode::List => "Repeat playlist",
                     });
                 }
+                // R: switch between the playlist and the radio stations
+                x if x == 'R' as i32 => self.toggle_mode(),
                 // j: jump to the playing track
                 x if x == 'j' as i32 => self.jump_to_playing(),
                 // G: show / hide the genre column
@@ -1155,8 +1273,12 @@ impl App {
     fn handle_player_event(&mut self, evt: PlayerEvent, end_file: &mut bool) {
         match evt {
             PlayerEvent::TimePos(t) => self.set_time_pos(t),
+            // A live stream has no duration: mpv gives the length of its
+            // cache, which would hold the elapsed time back
             PlayerEvent::Duration(d) => {
-                self.duration = d;
+                if self.mode == Mode::Playlist {
+                    self.duration = d;
+                }
             }
             PlayerEvent::PauseState(p) => {
                 self.paused = p;
@@ -1165,7 +1287,9 @@ impl App {
                 self.volume = Some(v);
             }
             PlayerEvent::EndFile { reason } => {
-                if reason == "eof" {
+                // A stream that fails ends too; a file that fails is passed
+                // over in silence, as before
+                if reason == "eof" || (self.mode == Mode::Radio && reason == "error") {
                     *end_file = true;
                 }
             }
@@ -1337,6 +1461,13 @@ fn saved_tracks(tracks: &[Track], saved: &state::State) -> (Option<usize>, HashS
     (current, selected)
 }
 
+/// Keys that only make sense on a playlist: seeking, repeat, order,
+/// selection, loading, saving, inserting, remaining time.
+fn playlist_only(ch: i32) -> bool {
+    matches!(ch, KEY_LEFT | KEY_RIGHT)
+        || char::from_u32(ch as u32).is_some_and(|c| "lrsiSLm ".contains(c))
+}
+
 /// Last component of `path` for messages, or the whole path if it has none
 /// (such as "/").
 fn file_name(path: &Path) -> String {
@@ -1414,6 +1545,18 @@ mod tests {
         assert_eq!(selected, HashSet::from([0]), "positions beyond the list are dropped");
         let beyond = state::State { current_index: Some(7), ..saved };
         assert_eq!(saved_tracks(&tracks, &beyond).0, None);
+    }
+
+    #[test]
+    fn some_keys_are_for_the_playlist_only() {
+        for key in [KEY_LEFT, KEY_RIGHT, 'l' as i32, 'r' as i32, 's' as i32, ' ' as i32,
+                    'i' as i32, 'S' as i32, 'L' as i32, 'm' as i32] {
+            assert!(playlist_only(key), "{key}");
+        }
+        for key in [KEY_UP, KEY_DOWN, KEY_ENTER, 10, 'p' as i32, 'n' as i32, 'b' as i32,
+                    'R' as i32, 'q' as i32, '/' as i32, 'g' as i32, '+' as i32] {
+            assert!(!playlist_only(key), "{key}");
+        }
     }
 
     #[test]
