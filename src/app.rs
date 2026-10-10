@@ -42,6 +42,8 @@ pub struct App {
     pub parked: ListState,
     /// Station played last, where the cursor lands in radio mode
     pub last_station: Option<PathBuf>,
+    /// The playing station's stream dropped and is being played again
+    pub reconnect: Option<Reconnect>,
     pub time_pos: f64,
     /// When `time_pos` was last known, to extrapolate it while playing
     pub time_pos_at: Instant,
@@ -84,6 +86,28 @@ pub struct App {
 
 /// Volume change per + / - key press, in percent
 const VOLUME_STEP: f64 = 2.0;
+
+/// Wait before each attempt to play a dropped stream again
+const RECONNECT_DELAYS: [Duration; 3] =
+    [Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10)];
+
+/// Seconds a stream played again must last for its attempts to count from
+/// zero again: a stream dropping as soon as it starts is not back
+const RECONNECTED_AFTER: f64 = 5.0;
+
+/// Attempts at playing a dropped stream again.
+pub struct Reconnect {
+    /// Attempts made, the pending one included
+    pub attempts: usize,
+    /// When the pending attempt starts; None once started
+    pub due: Option<Instant>,
+}
+
+/// The wait before attempt `attempt` (from 0) at playing a dropped stream
+/// again; None after the last one.
+fn reconnect_delay(attempt: usize) -> Option<Duration> {
+    RECONNECT_DELAYS.get(attempt).copied()
+}
 
 /// What the playlist was loaded from, to merge its later changes: the
 /// modification time of each file it listed, and the watcher.
@@ -165,6 +189,7 @@ impl App {
             mode: Mode::Playlist,
             parked: ListState::default(),
             last_station: None,
+            reconnect: None,
             time_pos: 0.0,
             time_pos_at: Instant::now(),
             duration: 0.0,
@@ -316,20 +341,63 @@ impl App {
         });
     }
 
-    /// A station's stream ended or failed: stop, rather than move on to
-    /// another station.
-    fn stream_ended(&mut self) {
-        let name = self.list.current_index
+    /// Name of the playing track or station, for messages
+    fn playing_name(&self) -> String {
+        self.list.current_index
             .and_then(|i| self.list.tracks.get(i))
             .map(|t| t.title.clone())
-            .unwrap_or_default();
-        self.list.current_index = None;
-        self.stop();
-        self.error(format!("Stream ended: {name}"));
+            .unwrap_or_default()
     }
 
-    /// Stop mpv, the playing track staying known to `list`.
+    /// A station's stream ended or failed: play it again after a while,
+    /// a few times, then stop, rather than move on to another station.
+    fn stream_ended(&mut self) {
+        let name = self.playing_name();
+        let attempt = self.reconnect.as_ref().map_or(0, |r| r.attempts);
+        match reconnect_delay(attempt) {
+            Some(delay) => {
+                self.reconnect = Some(Reconnect {
+                    attempts: attempt + 1,
+                    due: Some(Instant::now() + delay),
+                });
+                self.set_time_pos(0.0);
+                self.info(format!("Reconnecting to {name} ({}/{})",
+                                  attempt + 1, RECONNECT_DELAYS.len()));
+            }
+            None => {
+                self.list.current_index = None;
+                self.stop();
+                self.error(format!("Stream lost: {name}"));
+            }
+        }
+    }
+
+    /// Start the pending attempt at playing the dropped stream again, once
+    /// it is due.
+    fn reconnect_when_due(&mut self) {
+        let Some(Reconnect { attempts, due: Some(due) }) = self.reconnect else { return };
+        let Some(index) = self.list.current_index else { return };
+        if Instant::now() >= due {
+            // play_track forgets the attempts, as a station picked by hand does
+            self.play_track(index);
+            self.reconnect = Some(Reconnect { attempts, due: None });
+        }
+    }
+
+    /// The stream played again lasted: it is back.
+    fn check_reconnected(&mut self) {
+        if self.reconnect.as_ref().is_some_and(|r| r.due.is_none())
+            && self.time_pos >= RECONNECTED_AFTER
+        {
+            self.reconnect = None;
+            self.info(format!("Reconnected to {}", self.playing_name()));
+        }
+    }
+
+    /// Stop mpv, the playing track staying known to `list`. Any pending
+    /// attempt at playing a dropped stream again is dropped.
     fn stop(&mut self) {
+        self.reconnect = None;
         self.player.stop();
         self.set_time_pos(0.0);
         self.duration = 0.0;
@@ -410,6 +478,7 @@ impl App {
             // paused would load paused
             self.player.set_pause(false);
             self.player.load_file(&path);
+            self.reconnect = None;
             self.list.current_index = Some(index);
             self.set_time_pos(0.0);
             self.paused = false;
@@ -594,11 +663,31 @@ impl App {
     /// elapsed since while playing, so that it moves smoothly between two
     /// answers of mpv.
     fn playback_time(&self) -> f64 {
-        let playing = self.list.current_index.is_some() && !self.paused;
-        extrapolate(self.time_pos, self.time_pos_at.elapsed(), playing, self.duration)
+        extrapolate(self.time_pos, self.time_pos_at.elapsed(), self.is_playing(), self.duration)
     }
 
+    /// Whether mpv is playing: a track is on and not paused, and not a
+    /// dropped stream waiting to be played again.
+    fn is_playing(&self) -> bool {
+        self.list.current_index.is_some()
+            && !self.paused
+            && !self.waiting_to_reconnect()
+    }
+
+    /// Whether a dropped stream waits for its next attempt
+    fn waiting_to_reconnect(&self) -> bool {
+        self.reconnect.as_ref().is_some_and(|r| r.due.is_some())
+    }
+
+    /// Pause or play; while waiting to play a dropped stream again, give up
+    /// instead, mpv having nothing to pause.
     fn toggle_pause(&mut self) {
+        if self.waiting_to_reconnect() {
+            self.list.current_index = None;
+            self.stop();
+            self.info("Reconnection cancelled");
+            return;
+        }
         self.player.toggle_pause();
         self.paused = !self.paused;
     }
@@ -655,8 +744,7 @@ impl App {
     /// Wait for a key this long: a frame of the analyzer while it moves,
     /// else 500 ms.
     fn key_timeout_ms(&self) -> i32 {
-        let playing = self.list.current_index.is_some() && !self.paused;
-        if self.spectrum_on_screen() && (playing || self.spectrum_moving) {
+        if self.spectrum_on_screen() && (self.is_playing() || self.spectrum_moving) {
             (1000 / self.config.spectrum_fps.max(1)) as i32
         } else {
             500
@@ -1016,6 +1104,7 @@ impl App {
             }
 
             self.expire_status();
+            self.reconnect_when_due();
             self.analyze_ahead();
 
             // Merge the changes of the playlist source once they settle
@@ -1272,7 +1361,10 @@ impl App {
 
     fn handle_player_event(&mut self, evt: PlayerEvent, end_file: &mut bool) {
         match evt {
-            PlayerEvent::TimePos(t) => self.set_time_pos(t),
+            PlayerEvent::TimePos(t) => {
+                self.set_time_pos(t);
+                self.check_reconnected();
+            }
             // A live stream has no duration: mpv gives the length of its
             // cache, which would hold the elapsed time back
             PlayerEvent::Duration(d) => {
@@ -1545,6 +1637,13 @@ mod tests {
         assert_eq!(selected, HashSet::from([0]), "positions beyond the list are dropped");
         let beyond = state::State { current_index: Some(7), ..saved };
         assert_eq!(saved_tracks(&tracks, &beyond).0, None);
+    }
+
+    #[test]
+    fn reconnection_waits_longer_each_time() {
+        let delays: Vec<Duration> = (0..).map_while(reconnect_delay).collect();
+        assert_eq!(delays.len(), 3);
+        assert!(delays.windows(2).all(|w| w[0] < w[1]));
     }
 
     #[test]
