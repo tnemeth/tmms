@@ -45,6 +45,12 @@ set in the configuration is loaded.
 .PP
 The loaded directory or playlist is watched: tracks added, removed or
 retagged are merged into the playlist while it plays.
+.PP
+The
+.B R
+key switches to the radio mode, which lists radio stations in place of the
+playlist; see
+.BR "RADIO MODE" .
 .SH OPTIONS
 .TP
 .BR \-h ", " \-\-help
@@ -58,7 +64,8 @@ of the sources it was built from, and exit.
 Load the configuration and its themes as
 .B tmms
 would, print the configuration file, the style and color themes in use
-and where they come from, the library, then each problem found, and exit.
+and where they come from, the library, the station list and its number of
+stations, then each problem found, and exit.
 The exit status is 1 if a problem was found.
 .TP
 .BI \-\-style\-theme " NAME"
@@ -159,6 +166,48 @@ Sort by artist, title, album, genre or year (a key picks the order).
 .B Space
 Select / unselect the track at the cursor, and move down. When tracks are
 selected, only those are played.
+.TP
+.B R
+Switch between the playlist and the radio stations.
+.SH RADIO MODE
+In radio mode, the list shows the radio stations of the
+.B radios
+file instead of the playlist. The playlist is set aside as it is (order,
+selection, search, filter); its playing track stops, and is loaded again,
+paused where it stopped, when
+.B R
+brings the playlist back. The station list is read again each time the
+radio mode is entered, and nothing plays until a station is picked; the
+cursor is on the station played last.
+.PP
+.BR Enter " or " p
+plays a station;
+.BR n " and " b
+go to the next and previous station, round the list. A stream has no
+duration: the header shows the time listened to, an empty progress bar,
+and the station's name followed by what it plays when the station sends it
+(its ICY title). The bottom border shows
+.BR radio .
+The spectrum analyzer stays flat.
+.PP
+When a stream ends or fails, it is played again after 2, 5 then 10
+seconds; after the third failure, playback stops with
+.BR "Stream lost" .
+A stream that plays for 5 seconds is back, and has its three attempts
+again. Picking a station starts afresh;
+.B p
+while waiting gives up.
+.PP
+The keys that only make sense on a playlist
+.RB ( Left ", " Right ", " m ", " l ", " r ", " s ", " Space ", " i ", " S ", " L )
+show
+.B Playlist only
+in radio mode.
+.PP
+The mode and the station played last are saved with the session: tmms
+starts again in radio mode, nothing playing, unless a
+.I PATH
+is given.
 .SH CONFIGURATION
 The configuration is read from
 .IR ~/.config/tmms/config.toml .
@@ -182,6 +231,27 @@ With a list, the next theme is used at each launch.
 .TP
 .BI library " = path"
 Music loaded when there is no session to resume.
+.TP
+.BI radios " = path"
+The station list of the radio mode, by default
+.IR ~/.config/radios.rc ,
+a file shared with other radio players.
+.B tmms
+reads it and never writes it: each section with a
+.B stream
+key (the URL) is a station, named by its
+.B station
+key; other keys are ignored, and
+.B %%
+stands for
+.BR % :
+.RS
+.nf
+[Radio 0]
+station = RTL
+stream = https://icecast.rtl.fr/rtl-1-44-128
+.fi
+.RE
 .TP
 .BI spectrum " = true\fR|\fPfalse"
 Show the spectrum analyzer at startup; also
@@ -216,6 +286,11 @@ Color themes.
 .TP
 .I ~/.config/tmms/state.json
 The last session, written on exit.
+.TP
+.I ~/.config/radios.rc
+The radio stations, unless
+.B radios
+says otherwise; read only.
 .SH ENVIRONMENT
 .TP
 .B XDG_CONFIG_HOME

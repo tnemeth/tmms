@@ -47,14 +47,14 @@ tmms/
 | Module | Responsibility |
 |---|---|
 | `main` | Parse the command line (`-h`/`--help`, `--check-config`, `--make-theme`, `--style-theme`, `--color-theme`, optional path), install panic hook and signal handlers, init ncurses, pick the forced themes (the `white` colors on a terminal without colors), load the config, run the app, cleanup |
-| `app` | Own all runtime state (`App`), run the event loop, dispatch keystrokes, drive player and TUI |
+| `app` | Own all runtime state (`App`), run the event loop, dispatch keystrokes, drive player and TUI. The list shown is a `ListState`; in radio mode (`Mode::Radio`), the stations take its place and the playlist waits in `parked` (see *Radio Mode*) |
 | `tui` | Stateless rendering: takes a `View` of the app state and paints the ncurses screen each frame. Each piece of the screen (status, time, volume, position, title, progress bar, list info, track rows, status line) is a widget function returning text or `Span`s (text + attributes) for a given width; `draw` lays them out |
 | `player` | Resolve the socket path, spawn mpv, maintain the Unix socket connection, send IPC commands, relay events and failures via channel |
-| `playlist` | `Track` struct, load m3u / scan directory / load single file, parallel tag reading (title, artist, album, genre, year, track number), save m3u, sort (`sort_by` a `SortKey`, untagged values last), shuffle |
+| `playlist` | `Track` struct, load m3u / scan directory / load single file, parallel tag reading (title, artist, album, genre, year, track number), save m3u, sort (`sort_by` a `SortKey`, untagged values last), shuffle; radio stations read from a radios.rc file (`load_radios`), stream URLs told from files (`is_stream`) |
 | `config` | `Config` + `ColorsConfig` (one `Style` per color role: colors, background, attributes) + `GlyphsConfig` structs; two kinds of themes (`ThemeKind`), both applied before `config.toml` unless forced (`ForcedThemes`: command line, or `white` without colors, applied after it): a style theme (`style_theme`: border style, progress bar, glyphs) and a color theme (`color_theme`: colors only, one or a list cycled per launch, the position kept in `state.json`), each loaded by `load_theme` from the user's `styles/<name>.toml` or `colors/<name>.toml`, else a built-in one; TOML parsing key by key (`Config::apply`: an invalid or unknown setting is reported and skipped, the others still apply), color name / `colorN` / `#RRGGBB` (nearest of the 256-color palette) → ncurses color, falling back on the nearest basic color when the terminal has fewer (`COLORS`) |
 | `keys` | `KEYS` table of `(key, description)` pairs, printed by `--help` and drawn by the help overlay |
 | `spectrum` | Frequency analysis of a track for the spectrum analyzer: decodes it with `symphonia` (MP3, FLAC, Ogg Vorbis, WAV, AAC, ALAC) or, for files symphonia cannot open (Opus, WMA…), with the `ffmpeg` command when installed (mono float samples on its output, the process killed when the analysis is dropped), mixes it to mono and cuts it into frames of 2048 samples, ~30 per second; each frame's FFT (`rustfft`, Hann window) is grouped into `BANDS` (64) logarithmic bands from 40 Hz to 16 kHz, each a level 0–255: the band's energy (sum of its bins' power, so that pink noise shows flat), tilted by +1.5 dB per octave above 1 kHz (and lowered below) to make up for the music's weaker highs, mapped from −48 to −12 dB relative to a full-scale sine (both fitted on a sample of music). `Spectrum::at` gives the frame for a playback time. `Analysis` runs it in a thread of its own, sharing the frames as they come |
-| `state` | `State` struct, JSON serialize/deserialize to `~/.config/tmms/state.json` |
+| `state` | `State` struct, JSON serialize/deserialize to `~/.config/tmms/state.json`; `RepeatMode` and `Mode` (playlist or radio) |
 | `watch` | `SourceWatcher`: `notify` watch of the playlist source (a directory recursively, a file through its parent directory), reporting a change once it has been quiet for 0.5 s |
 
 ---
@@ -64,10 +64,12 @@ tmms/
 ```mermaid
 classDiagram
     class App {
-        +Vec~Track~ tracks
-        +Option~usize~ current_index
-        +usize cursor
-        +usize scroll_offset
+        +ListState list
+        +Mode mode
+        +ListState parked
+        +Option~PathBuf~ last_station
+        +Option~Reconnect~ reconnect
+        +Option~String~ stream_title
         +f64 time_pos
         +f64 duration
         +bool paused
@@ -75,14 +77,8 @@ classDiagram
         +bool show_genre
         +Option~f64~ volume
         +RepeatMode repeat
-        +HashSet~usize~ selected
         +Config config
-        +bool search_mode
-        +String search_query
-        +String genre_filter
-        +bool genre_exact
         +usize genre_pick
-        +SortOrder sort_order
         +bool command_mode
         +String command_prompt
         +String command_buffer
@@ -90,8 +86,6 @@ classDiagram
         +Option~StatusMessage~ status
         +bool help_open
         +usize help_scroll
-        +Option~PathBuf~ playlist_path
-        +Option~SourceState~ source
         +Option~Analysis~ analysis, next_analysis
         +bool show_spectrum
         +SpectrumBars spectrum_bars
@@ -102,6 +96,15 @@ classDiagram
         +draw()
         +load_playlist_from(PathBuf)
         -play_track(usize)
+        -resume_paused(f64)
+        -playlist() ListState
+        -toggle_mode()
+        -enter_radio()
+        -leave_radio()
+        -stream_ended()
+        -reconnect_when_due()
+        -check_reconnected()
+        -stop()
         -toggle_pause()
         -advance_track()
         -is_playable(usize) bool
@@ -128,6 +131,32 @@ classDiagram
         -handle_help_input(i32)
         -handle_command_input(i32)
         -handle_search_input(i32)
+    }
+
+    class ListState {
+        +Vec~Track~ tracks
+        +Option~usize~ current_index
+        +usize cursor, scroll_offset
+        +HashSet~usize~ selected
+        +SortOrder sort_order
+        +bool search_mode
+        +String search_query
+        +String genre_filter
+        +bool genre_exact
+        +Option~PathBuf~ playlist_path
+        +Option~SourceState~ source
+        +Option~f64~ resume_at
+    }
+
+    class Mode {
+        <<enumeration>>
+        Playlist
+        Radio
+    }
+
+    class Reconnect {
+        +usize attempts
+        +Option~Instant~ due
     }
 
     class StatusMessage {
@@ -177,10 +206,12 @@ classDiagram
         +send_command(Value) Option~u64~
         +load_file(str)
         +load_file_paused_at(str, f64)
+        +stop()
         +toggle_pause()
         +seek(f64)
         +add_volume(f64)
         +request_volume()
+        +request_stream_title()
         +poll_time_pos()
         +quit()
         -fail(String)
@@ -192,6 +223,7 @@ classDiagram
         Duration(f64)
         PauseState(bool)
         Volume(f64)
+        StreamTitle(Option~String~)
         EndFile(reason: String)
         PropertyResponse(_request_id, _data)
         Connected
@@ -250,6 +282,7 @@ classDiagram
         +command_line, command_is_error
         +command_mode, command_prompt, command_buffer
         +picker, picker_selected
+        +spectrum, radio, stream_title
     }
 
     class Track {
@@ -280,6 +313,7 @@ classDiagram
         +bool progress_playhead
         +u64 message_timeout
         +Option~PathBuf~ library
+        +PathBuf radios
         +Vec~String~ color_theme
         +Option~usize~ colors_index
         +bool watch_playlist
@@ -319,6 +353,8 @@ classDiagram
         +RepeatMode repeat
         +Option~usize~ colors_index
         +Option~f64~ volume
+        +Mode mode
+        +Option~String~ radio_station
     }
 
     class RepeatMode {
@@ -335,7 +371,10 @@ classDiagram
     Tui *-- Glyphs : owns
     Tui --> View : draws
     App *-- Config : owns
-    App o-- Track : Vec
+    App *-- ListState : list, parked
+    ListState o-- Track : Vec
+    App --> Mode : uses
+    App *-- Reconnect : while a stream is dropped
     TrackMeta --> Track : tags feed build_track
     App --> CommandAction : uses
     App --> SortOrder : uses
@@ -378,6 +417,7 @@ graph TD
     player -.->|"resolved at runtime"| sock[("$XDG_RUNTIME_DIR or $TMPDIR\n/tmms-mpv.sock")]
 
     config -.->|"TOML read"| cfg_file[("~/.config/tmms/config.toml")]
+    playlist -.->|"read only"| radios_file[("~/.config/radios.rc")]
     state -.->|"JSON read/write"| state_file[("~/.config/tmms/state.json")]
 ```
 
@@ -426,10 +466,13 @@ flowchart TD
     SIG -- yes --> Quit[save_state\nplayer.quit\nbreak]
     SIG -- no --> PollMpv[Drain mpv channel\nhandle_player_event for each]
     PollMpv --> EndFile{end-file\nreceived?}
-    EndFile -- yes --> Advance[advance_track\nplay next or stop]
+    EndFile -- "yes, playlist" --> Advance[advance_track\nplay next or stop]
+    EndFile -- "yes, radio" --> Ended[stream_ended\nschedule an attempt\nor stop]
     EndFile -- no --> Expire[expire_status\ndrop a non-error message\nolder than message_timeout]
     Advance --> Expire
-    Expire --> Poll[poll_time_pos\nfire-and-forget IPC]
+    Ended --> Expire
+    Expire --> Retry[reconnect_when_due\nplay the dropped stream\nagain once due]
+    Retry --> Poll[poll_time_pos\nfire-and-forget IPC\nradio: stream title every 2 s]
     Poll --> Draw[tui.draw\nerase + repaint\n+ help overlay if open\nrefresh]
     Draw --> Key[get_wch\ntimeout 500 ms]
     Key --> Err{ERR\ntimeout?}
@@ -462,6 +505,7 @@ flowchart TD
     ReqID -- 101 --> SendDur
     ReqID -- 102 --> SendPause
     ReqID -- 103 --> SendVol[tx: Volume f64]
+    ReqID -- 104 --> SendTitle[tx: StreamTitle\nNone if empty or unavailable]
     ReqID -- other --> SendResp[tx: PropertyResponse]
     SendEOF --> Line
     SendTP --> Line
@@ -502,7 +546,12 @@ flowchart TD
 - **Playlist**: one row per visible track (`track_row`), the scrollbar thumb
   on the right border.
 - **Bottom border** (`draw_bottom_border`): the status line on the left (see
-  *Status line messages*), the sort order and genre filter on the right.
+  *Status line messages*), the sort order and genre filter on the right,
+  after `radio` in radio mode.
+
+In radio mode, the right panel shows the station's name and, when it sends
+one, the title of what it plays (`FIP · Artist - Title`), without duration;
+the progress bar stays empty and the left panel shows the time listened to.
 
 Every symbol comes from the glyphs of the style theme, every color from the
 color roles of the color theme.
@@ -567,6 +616,8 @@ empty, reported once as `No spectrum: …`.
 | `s` | normal | Open the sort menu in the status line |
 | `a` `t` `A` `g` `y` | sort menu | Sort by artist (then album, track number, title), title, album (then track number, title), genre or year (then as by artist); any other key closes the menu |
 | `Space` | normal | Toggle the cursor track's selection, then move the cursor down |
+| `R` | normal | Switch between the playlist and the radio stations (see *Radio Mode*) |
+| `←` `→` `m` `l` `r` `s` `Space` `i` `S` `L` | radio | Not for a station: `Playlist only` |
 
 ---
 
@@ -637,6 +688,45 @@ m3u source, only the playlist file itself is watched, not the tracks it lists.
 
 ---
 
+## Radio Mode
+
+`R` (`App::toggle_mode`) switches the list shown between the playlist and
+the radio stations. Everything that describes a list lives in a `ListState`
+(tracks, playing one, cursor, scroll, selection, order, filters, source), so
+the rest of `App` keeps working on `self.list` whatever it holds:
+
+- **Into the radio** (`enter_radio`): the stations are read again from the
+  `radios` file (`playlist::load_radios`; each station is a `Track` whose
+  `path` is the stream URL). The playing track stops, its position kept in
+  `ListState::resume_at`; the playlist moves to `parked`
+  (`mem::replace`), and the cursor lands on the station played last
+  (`last_station`). Nothing plays. A missing or empty file is an error, and
+  the playlist stays.
+- **Back to the playlist** (`leave_radio`): the station stops, the playlist
+  comes back from `parked` (`mem::take`) and its track is loaded paused at
+  `resume_at` (`resume_paused`, as at startup). Changes of its source made
+  meanwhile wait in the watcher's channel and are merged then.
+
+A stream differs from a file in a few places, each checked on `self.mode`:
+
+- `n` / `b` go round the station list (`wraps_around`), whatever the repeat
+  mode;
+- the duration mpv gives for a stream is its cache length: it is ignored;
+- a stream is never analyzed (`playlist::is_stream` in `analyze` and
+  `analyze_ahead`): the analyzer stays flat;
+- its title is asked every 2 s (`metadata/by-key/icy-title`, request 104);
+- the keys of `playlist_only` show `Playlist only`.
+
+**Reconnection.** An `end-file` of reason `eof` or `error` on a station
+(`stop` is a replaced or stopped file) calls `stream_ended`, which plays it
+again after 2, 5 then 10 s (`RECONNECT_DELAYS`, `Reconnect::due`), checked
+by `reconnect_when_due` at each loop turn. A stream playing for 5 s again
+(`RECONNECTED_AFTER`) gets its attempts back; after the last one, playback
+stops with `Stream lost: …`. `stop()` and `play_track` drop the attempts; `p`
+while waiting gives up.
+
+---
+
 ## Persistence
 
 Two files are written to `$XDG_CONFIG_HOME/tmms/` (defaults to `~/.config/tmms/`),
@@ -647,7 +737,7 @@ and themes are read from there, laid out like `files/` in the sources:
 | `config.toml` | TOML | Style and color themes, UI colors, border style, glyphs, progress bar, message timeout, default library |
 | `styles/<name>.toml` | TOML | Style theme: border style, progress bar, `[glyphs]`; read, never written |
 | `colors/<name>.toml` | TOML | Color theme: `[colors]` only; read, written only by `--make-theme` |
-| `state.json` | JSON | Last playlist path, current track index, playback position, selected indices, repeat mode, position in the color theme cycle, volume (set again in mpv at startup) |
+| `state.json` | JSON | Last playlist path, current track index, playback position, selected indices, repeat mode, position in the color theme cycle, volume (set again in mpv at startup), mode (playlist or radio) and station played last |
 
 State is saved on every clean exit (`q`, SIGINT, SIGTERM) and on panic via the
 panic hook.
@@ -655,6 +745,15 @@ panic hook.
 On a start without `PATH`, the last track is loaded in mpv **paused** at the
 saved position, once the IPC channel is up (`Player::load_file_paused_at`):
 the status shows `Ⅱ` and `p` resumes playback where the last session stopped.
+
+The playlist fields describe the playlist even when the session ended in
+radio mode (`App::playlist`). Such a session starts again in radio mode,
+nothing playing, its playlist restored and set aside with its position, as
+`R` would do; a `PATH` asks for the playlist mode.
+
+The radio stations come from `~/.config/radios.rc` (the `radios` setting),
+a file other radio players share and rewrite: tmms reads it, never writes
+it.
 
 ---
 
