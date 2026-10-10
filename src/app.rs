@@ -44,6 +44,9 @@ pub struct App {
     pub last_station: Option<PathBuf>,
     /// The playing station's stream dropped and is being played again
     pub reconnect: Option<Reconnect>,
+    /// What the playing station says it plays, and when it was last asked
+    pub stream_title: Option<String>,
+    pub title_polled_at: Instant,
     pub time_pos: f64,
     /// When `time_pos` was last known, to extrapolate it while playing
     pub time_pos_at: Instant,
@@ -94,6 +97,9 @@ const RECONNECT_DELAYS: [Duration; 3] =
 /// Seconds a stream played again must last for its attempts to count from
 /// zero again: a stream dropping as soon as it starts is not back
 const RECONNECTED_AFTER: f64 = 5.0;
+
+/// How often the playing station is asked what it plays
+const TITLE_POLL: Duration = Duration::from_secs(2);
 
 /// Attempts at playing a dropped stream again.
 pub struct Reconnect {
@@ -190,6 +196,8 @@ impl App {
             parked: ListState::default(),
             last_station: None,
             reconnect: None,
+            stream_title: None,
+            title_polled_at: Instant::now(),
             time_pos: 0.0,
             time_pos_at: Instant::now(),
             duration: 0.0,
@@ -398,6 +406,7 @@ impl App {
     /// attempt at playing a dropped stream again is dropped.
     fn stop(&mut self) {
         self.reconnect = None;
+        self.stream_title = None;
         self.player.stop();
         self.set_time_pos(0.0);
         self.duration = 0.0;
@@ -479,6 +488,7 @@ impl App {
             self.player.set_pause(false);
             self.player.load_file(&path);
             self.reconnect = None;
+            self.stream_title = None;
             self.list.current_index = Some(index);
             self.set_time_pos(0.0);
             self.paused = false;
@@ -1121,6 +1131,13 @@ impl App {
                 self.player.poll_time_pos();
                 self.polled_at = Instant::now();
             }
+            if self.mode == Mode::Radio
+                && self.list.current_index.is_some()
+                && self.title_polled_at.elapsed() >= TITLE_POLL
+            {
+                self.player.request_stream_title();
+                self.title_polled_at = Instant::now();
+            }
 
             self.update_spectrum();
             self.draw();
@@ -1377,6 +1394,9 @@ impl App {
             }
             PlayerEvent::Volume(v) => {
                 self.volume = Some(v);
+            }
+            PlayerEvent::StreamTitle(title) => {
+                self.stream_title = title;
             }
             PlayerEvent::EndFile { reason } => {
                 // A stream that fails ends too; a file that fails is passed

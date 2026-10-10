@@ -15,6 +15,8 @@ pub enum PlayerEvent {
     Duration(f64),
     PauseState(bool),
     Volume(f64),
+    /// Title a stream sends of what it plays ("Artist - Title"), if any
+    StreamTitle(Option<String>),
     EndFile { reason: String },
     PropertyResponse { _request_id: u64, _data: Value },
     Connected,
@@ -312,6 +314,14 @@ impl Player {
         }));
     }
 
+    /// Ask for the title the playing stream sends (its ICY title)
+    pub fn request_stream_title(&self) {
+        let _ = self.send_command(&serde_json::json!({
+            "command": ["get_property", "metadata/by-key/icy-title"],
+            "request_id": 104u64
+        }));
+    }
+
     pub fn poll_time_pos(&self) {
         // Simple fire-and-forget time poll
         let _ = self.send_command(&serde_json::json!({
@@ -418,6 +428,11 @@ fn reader_thread(stream: UnixStream, tx: std::sync::mpsc::Sender<PlayerEvent>) {
                         if let Some(v) = data.as_f64() {
                             let _ = tx.send(PlayerEvent::Volume(v));
                         }
+                    }
+                    // Unavailable (no stream) or empty (none sent): no title
+                    104 => {
+                        let title = data.as_str().filter(|t| !t.is_empty()).map(String::from);
+                        let _ = tx.send(PlayerEvent::StreamTitle(title));
                     }
                     _ => {
                         let _ = tx.send(PlayerEvent::PropertyResponse { _request_id: req_id, _data: data });
