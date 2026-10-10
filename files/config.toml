@@ -29,6 +29,15 @@
 # the home directory).
 # library = "~/Music"
 
+# Radio stations listed by the radio mode (default: radios.rc in the config
+# directory, ~/.config/radios.rc, shared with other radio players). tmms reads
+# it and never writes it. Each section with a stream key is a station; other
+# keys are ignored:
+#   [Radio 0]
+#   station = RTL
+#   stream = https://icecast.rtl.fr/rtl-1-44-128
+# radios = "~/.config/radios.rc"
+
 # Follow the changes of the loaded playlist (m3u file or directory): tracks
 # added, removed or retagged are merged in (default true).
 # watch_playlist = true

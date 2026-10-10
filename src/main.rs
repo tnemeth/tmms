@@ -49,6 +49,7 @@ FILES:
     ~/.config/tmms/styles/*.toml    style themes
     ~/.config/tmms/colors/*.toml    color themes
     ~/.config/tmms/state.json       last session: playlist, track, position
+    ~/.config/radios.rc             radio stations, shared with other players
 ";
 
 fn print_help() {
@@ -134,6 +135,14 @@ fn check_config(forced: &config::ForcedThemes) -> i32 {
     match &config.library {
         Some(library) => println!("library: {}", library.display()),
         None => println!("library: none"),
+    }
+    // A missing station list is no problem: the radio mode reports it
+    match playlist::load_radios(&config.radios) {
+        Ok(stations) => println!("radios:  {} ({} stations)", config.radios.display(), stations.len()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
+            println!("radios:  {} (not found)", config.radios.display());
+        }
+        Err(e) => println!("radios:  {} ({e})", config.radios.display()),
     }
     if report.problems.is_empty() {
         println!("no problem found");

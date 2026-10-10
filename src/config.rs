@@ -206,6 +206,8 @@ pub struct Config {
     /// Music loaded at startup when no path is given and there is no last
     /// session to resume: a directory, a playlist or a single file
     pub library: Option<PathBuf>,
+    /// Radio stations, in the radios.rc format shared with other players
+    pub radios: PathBuf,
     /// Follow the changes of the playlist source (m3u file or directory)
     pub watch_playlist: bool,
     /// Spectrum analyzer shown at startup (the v key toggles it)
@@ -242,6 +244,7 @@ impl Default for Config {
             progress_playhead: default_progress_playhead(),
             message_timeout: default_message_timeout(),
             library: None,
+            radios: default_radios(),
             watch_playlist: true,
             spectrum: false,
             spectrum_height: 4,
@@ -285,6 +288,17 @@ impl Config {
                         let path = expand_home(path);
                         if path.exists() {
                             self.library = Some(path);
+                        } else {
+                            errors.push(format!("{key}: not found: {}", path.display()));
+                        }
+                    }
+                    None => errors.push(format!("{key}: expected a path")),
+                },
+                "radios" => match value.as_str() {
+                    Some(path) => {
+                        let path = expand_home(path);
+                        if path.exists() {
+                            self.radios = path;
                         } else {
                             errors.push(format!("{key}: not found: {}", path.display()));
                         }
@@ -454,6 +468,12 @@ pub fn config_path() -> PathBuf {
     p.push("tmms");
     p.push("config.toml");
     p
+}
+
+/// The station list of other radio players: radios.rc in the config
+/// directory, next to tmms/ rather than in it.
+fn default_radios() -> PathBuf {
+    dirs_config().join("radios.rc")
 }
 
 fn dirs_config() -> PathBuf {
