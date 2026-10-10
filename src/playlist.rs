@@ -261,8 +261,9 @@ pub fn is_stream(path: &Path) -> bool {
 /// The radio stations of a radios.rc file, in the order of the file. Each
 /// `[section]` with a `stream` key is a station, titled by its `station` key
 /// or else by its URL. Other keys are ignored: the file belongs to other
-/// applications too, and tmms never writes it. It is written by Python's
-/// configparser, which writes `%` as `%%`.
+/// applications too, and tmms never writes it. Older versions of radio wrote
+/// it with Python's configparser, which writes `%` as `%%`. A `[DEFAULT]`
+/// section, holding values for the other ones, is no station.
 pub fn load_radios(path: &Path) -> std::io::Result<Vec<Track>> {
     Ok(parse_radios(&std::fs::read_to_string(path)?))
 }
@@ -270,15 +271,22 @@ pub fn load_radios(path: &Path) -> std::io::Result<Vec<Track>> {
 fn parse_radios(content: &str) -> Vec<Track> {
     // (station, stream) of each section, in order
     let mut sections: Vec<(Option<String>, Option<String>)> = Vec::new();
+    let mut in_default = false;
     for line in content.lines().map(str::trim) {
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
             continue;
         }
         if line.starts_with('[') && line.ends_with(']') {
-            sections.push((None, None));
+            in_default = line == "[DEFAULT]";
+            if !in_default {
+                sections.push((None, None));
+            }
             continue;
         }
-        // Keys before the first section belong to none
+        // Keys before the first section, or in [DEFAULT], belong to no station
+        if in_default {
+            continue;
+        }
         let (Some(section), Some((key, value))) = (sections.last_mut(), line.split_once('=')) else {
             continue;
         };
@@ -434,6 +442,27 @@ stream = http://host/radio%%20100.mp3
             ("Radio 100%", Path::new("http://host/radio%20100.mp3")),
         ]);
         assert!(stations.iter().all(|t| t.artist.is_empty() && t.duration_secs == 0.0));
+    }
+
+    #[test]
+    fn default_section_is_no_station() {
+        let content = "\
+[DEFAULT]
+audio_buffer = 0.1
+stream = http://default/stream
+
+[fip]
+station = FIP
+stream = https://icecast.radiofrance.fr/fip-hifi.aac
+preload = yes
+
+[DEFAULT]
+station = Not a station
+";
+        let stations = parse_radios(content);
+        assert_eq!(stations.len(), 1, "[DEFAULT] is no station");
+        assert_eq!(stations[0].title, "FIP", "its keys go to no other section");
+        assert_eq!(stations[0].path, Path::new("https://icecast.radiofrance.fr/fip-hifi.aac"));
     }
 
     #[test]
