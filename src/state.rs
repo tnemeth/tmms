@@ -63,6 +63,13 @@ pub struct State {
     /// mpv volume, in percent
     #[serde(default)]
     pub volume: Option<f64>,
+    /// Radio or playlist shown last; the playlist fields above describe the
+    /// playlist either way
+    #[serde(default)]
+    pub mode: Mode,
+    /// URL of the station played last
+    #[serde(default)]
+    pub radio_station: Option<String>,
 }
 
 fn state_path() -> PathBuf {

@@ -228,10 +228,13 @@ impl App {
             tui,
         };
 
-        // Load initial path or restore state. The repeat mode is restored
-        // either way.
+        // Load initial path or restore state. The repeat mode and the last
+        // station are restored either way; the radio mode only with the
+        // session, a path given asking for the playlist.
         let saved = state::load_state();
         app.repeat = saved.repeat;
+        app.last_station = saved.radio_station.as_ref().map(PathBuf::from);
+        let radio = initial_path.is_none() && saved.mode == Mode::Radio;
         // A path given on the command line, or else the last session, or
         // else the library of config.toml
         if let Some(path) = initial_path {
@@ -261,9 +264,20 @@ impl App {
         }
         app.player.request_volume();
 
+        // Back to the radio, the restored track is set aside with its
+        // position, as R would do while it is paused there
+        let start = saved.time_position.unwrap_or(0.0).max(0.0);
+        if radio {
+            app.set_time_pos(start);
+            app.paused = true;
+            app.enter_radio();
+        }
         // A restored track must be loaded in mpv too: paused where the last
-        // session left it
-        app.resume_paused(saved.time_position.unwrap_or(0.0).max(0.0));
+        // session left it. Also when the stations could not be read, the
+        // playlist being shown then.
+        if app.mode == Mode::Playlist {
+            app.resume_paused(start);
+        }
 
         if !config_errors.is_empty() {
             app.error(format!("Error: {}", config_errors.join("; ")));
@@ -1031,6 +1045,8 @@ impl App {
             repeat: self.repeat,
             colors_index: self.config.colors_index,
             volume: self.volume,
+            mode: self.mode,
+            radio_station: self.last_station.as_ref().map(|p| p.to_string_lossy().into_owned()),
         });
     }
 
@@ -1687,5 +1703,21 @@ mod tests {
         let saved: state::State = serde_json::from_str(json).unwrap();
         assert_eq!(saved.current_track, None);
         assert_eq!(saved.selected_tracks, None);
+        assert_eq!(saved.mode, Mode::Playlist, "no radio before 2.0");
+        assert_eq!(saved.radio_station, None);
+    }
+
+    #[test]
+    fn radio_mode_and_station_are_saved() {
+        let state = state::State {
+            mode: Mode::Radio,
+            radio_station: Some("https://host/live".to_string()),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&state).unwrap();
+        assert!(json.contains(r#""mode":"radio""#), "{json}");
+        let read: state::State = serde_json::from_str(&json).unwrap();
+        assert_eq!(read.mode, Mode::Radio);
+        assert_eq!(read.radio_station.as_deref(), Some("https://host/live"));
     }
 }
