@@ -569,10 +569,18 @@ pub struct ForcedThemes {
 /// at the previous launch) is picked, cycling; a forced color theme leaves
 /// that position as it was.
 pub fn load_config(last_colors: Option<usize>, forced: &ForcedThemes) -> (Config, ConfigReport) {
+    load_config_in(&dirs_config(), last_colors, forced)
+}
+
+/// `load_config` with `config.toml` and the themes taken in `dir`, in place
+/// of the config directory: tests need no environment variable.
+fn load_config_in(dir: &Path, last_colors: Option<usize>, forced: &ForcedThemes)
+    -> (Config, ConfigReport)
+{
     let mut config = Config::default();
     let mut report = ConfigReport::default();
     let mut errors = Vec::new();
-    let table = match fs::read_to_string(config_path()) {
+    let table = match fs::read_to_string(dir.join("tmms").join("config.toml")) {
         Ok(content) => {
             report.config_found = true;
             content.parse::<Table>()
@@ -594,7 +602,7 @@ pub fn load_config(last_colors: Option<usize>, forced: &ForcedThemes) -> (Config
         // (both settings are checked when config.toml is applied below)
         if forced.style.is_none() {
             if let Some(name) = table.get("style_theme").and_then(|t| t.as_str()) {
-                apply_theme(&mut config, &mut report, ThemeKind::Style, name);
+                apply_theme(dir, &mut config, &mut report, ThemeKind::Style, name);
             }
         }
         let mut wanted = Config::default();
@@ -611,13 +619,13 @@ pub fn load_config(last_colors: Option<usize>, forced: &ForcedThemes) -> (Config
                     _ => 0,
                 };
                 config.colors_index = Some(index);
-                apply_theme(&mut config, &mut report, ThemeKind::Color, &names[index]);
+                apply_theme(dir, &mut config, &mut report, ThemeKind::Color, &names[index]);
                 name = Some(&names[index]);
             }
             // The others are only checked, so that a wrong name shows before
             // the cycle reaches it
             let unknown: Vec<String> = names.iter()
-                .filter(|n| Some(*n) != name && load_theme(ThemeKind::Color, n).is_err())
+                .filter(|n| Some(*n) != name && load_theme(dir, ThemeKind::Color, n).is_err())
                 .map(|n| format!("'{n}' not found"))
                 .collect();
             if !unknown.is_empty() {
@@ -630,19 +638,20 @@ pub fn load_config(last_colors: Option<usize>, forced: &ForcedThemes) -> (Config
         report.problems.push(("config.toml".to_string(), errors));
     }
     if let Some(name) = &forced.style {
-        apply_theme(&mut config, &mut report, ThemeKind::Style, name);
+        apply_theme(dir, &mut config, &mut report, ThemeKind::Style, name);
     }
     if let Some(name) = &forced.colors {
-        apply_theme(&mut config, &mut report, ThemeKind::Color, name);
+        apply_theme(dir, &mut config, &mut report, ThemeKind::Color, name);
     }
     (config, report)
 }
 
 /// Apply theme `name` of `kind` over `config`, recording in `report` where it
 /// came from and its problems.
-fn apply_theme(config: &mut Config, report: &mut ConfigReport, kind: ThemeKind, name: &str) {
+fn apply_theme(dir: &Path, config: &mut Config, report: &mut ConfigReport, kind: ThemeKind,
+               name: &str) {
     let mut theme_errors = Vec::new();
-    match load_theme(kind, name) {
+    match load_theme(dir, kind, name) {
         Ok((theme, origin)) => {
             let used = Some(format!("{name} ({origin})"));
             match kind {
@@ -660,13 +669,13 @@ fn apply_theme(config: &mut Config, report: &mut ConfigReport, kind: ThemeKind, 
 }
 
 /// The settings of theme `name` of `kind`: `styles/<name>.toml` or
-/// `colors/<name>.toml` in the config directory, or else the built-in theme of that name; with where
-/// they came from (the file path, or "built-in").
-fn load_theme(kind: ThemeKind, name: &str) -> Result<(Table, String), String> {
+/// `colors/<name>.toml` in the config directory `dir`, or else the built-in theme of that name;
+/// with where they came from (the file path, or "built-in").
+fn load_theme(dir: &Path, kind: ThemeKind, name: &str) -> Result<(Table, String), String> {
     if !valid_theme_name(name) {
         return Err("invalid theme name".to_string());
     }
-    let path = themes_dir(kind).join(format!("{name}.toml"));
+    let path = themes_in(dir, kind).join(format!("{name}.toml"));
     let (content, origin) = match fs::read_to_string(&path) {
         Ok(content) => (content, path.display().to_string()),
         Err(e) if e.kind() == ErrorKind::NotFound => {
@@ -755,10 +764,12 @@ spectrum_peak = {{ fg = "{l0}", bold = true }}
 /// Directory of the user's themes of `kind`: `styles/` or `colors/` in the
 /// config directory, laid out like `files/` in the sources
 pub fn themes_dir(kind: ThemeKind) -> PathBuf {
-    let mut p = dirs_config();
-    p.push("tmms");
-    p.push(kind.dir());
-    p
+    themes_in(&dirs_config(), kind)
+}
+
+/// The themes of `kind` in the config directory `dir`
+fn themes_in(dir: &Path, kind: ThemeKind) -> PathBuf {
+    dir.join("tmms").join(kind.dir())
 }
 
 /// One-line description of a TOML syntax error: "line N: message"
@@ -899,7 +910,8 @@ mod tests {
 
     #[test]
     fn forced_themes_apply_over_config_toml() {
-        // The only test reading a config.toml: point it to a scratch one
+        // The only test reading a config.toml: a scratch one, passed as the
+        // config directory, the environment being shared by all the tests
         let dir = std::env::temp_dir().join(format!("tmms-test-config-{}", std::process::id()));
         fs::create_dir_all(dir.join("tmms")).unwrap();
         fs::write(dir.join("tmms/config.toml"), r#"
@@ -909,9 +921,8 @@ mod tests {
             [colors]
             border = "red"
         "#).unwrap();
-        std::env::set_var("XDG_CONFIG_HOME", &dir);
 
-        let (config, report) = load_config(Some(0), &ForcedThemes::default());
+        let (config, report) = load_config_in(&dir, Some(0), &ForcedThemes::default());
         assert!(report.problems.is_empty(), "{:?}", report.problems);
         assert_eq!(config.colors_index, Some(1));
         assert_eq!(config.colors.border.fg.as_deref(), Some("red"));
@@ -919,7 +930,7 @@ mod tests {
         assert_eq!(config.progress_char, "=");
 
         let forced = ForcedThemes { style: Some("ascii".into()), colors: Some("white".into()) };
-        let (config, report) = load_config(Some(0), &forced);
+        let (config, report) = load_config_in(&dir, Some(0), &forced);
         assert!(report.problems.is_empty(), "{:?}", report.problems);
         // The cycle does not move, the forced themes win over config.toml
         assert_eq!(config.colors_index, Some(0));
@@ -928,7 +939,7 @@ mod tests {
         assert!(report.color_theme.unwrap().starts_with("white "));
 
         let forced = ForcedThemes { style: None, colors: Some("nope".into()) };
-        let (_, report) = load_config(None, &forced);
+        let (_, report) = load_config_in(&dir, None, &forced);
         assert_eq!(report.problems, vec![("color theme nope".to_string(), vec!["not found".to_string()])]);
 
         fs::remove_dir_all(&dir).unwrap();
