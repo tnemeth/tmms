@@ -19,7 +19,7 @@ binary works on desktop Linux and on Android/Termux — see
 tmms/
 ├── Cargo.toml          External dependencies
 ├── build.rs            Records the git branch, commit and state for --version
-├── Makefile            Build / install / uninstall / clean (keeps the release binary) / mrproper (removes everything generated) targets
+├── Makefile            Build / install / uninstall / clean (builds, then keeps only the release binary) / mrproper (removes everything generated) targets
 ├── files/              Laid out like ~/.config/tmms/, ready to copy there
 │   ├── config.toml     Default configuration file (shipped with the binary)
 │   ├── tmms.1          Manual page, installed by `make install` and deploy.sh

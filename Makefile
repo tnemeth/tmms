@@ -42,16 +42,13 @@ uninstall:
 	@echo "✓ $(BINARY) removed from $(INSTALL_DIR), manual page from $(MAN_DIR)"
 	@echo "  Config kept at $(CONFIG_DIR) (remove manually if desired)"
 
-# Remove the build files but the release binary, kept for a later install
-clean:
-	@if [ -f "$(RELEASE)" ]; then \
-		kept=$$(mktemp) && cp -p "$(RELEASE)" "$$kept" && \
+# Build the release binary, then remove the build files but that binary,
+# kept up to date for a later install
+clean: build
+	@kept=$$(mktemp) && cp -p "$(RELEASE)" "$$kept" && \
 		$(CARGO) clean && \
 		mkdir -p "$(dir $(RELEASE))" && mv "$$kept" "$(RELEASE)" && \
-		echo "✓ Cleaned; release binary kept at $(RELEASE)"; \
-	else \
-		$(CARGO) clean; \
-	fi
+		echo "✓ Cleaned; release binary kept at $(RELEASE)"
 
 # Remove every generated file, the release binary included
 mrproper:
