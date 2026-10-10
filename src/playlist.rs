@@ -261,7 +261,8 @@ pub fn is_stream(path: &Path) -> bool {
 /// The radio stations of a radios.rc file, in the order of the file. Each
 /// `[section]` with a `stream` key is a station, titled by its `station` key
 /// or else by its URL. Other keys are ignored: the file belongs to other
-/// applications too, and tmms never writes it.
+/// applications too, and tmms never writes it. It is written by Python's
+/// configparser, which writes `%` as `%%`.
 pub fn load_radios(path: &Path) -> std::io::Result<Vec<Track>> {
     Ok(parse_radios(&std::fs::read_to_string(path)?))
 }
@@ -281,7 +282,7 @@ fn parse_radios(content: &str) -> Vec<Track> {
         let (Some(section), Some((key, value))) = (sections.last_mut(), line.split_once('=')) else {
             continue;
         };
-        let value = value.trim().to_string();
+        let value = value.trim().replace("%%", "%");
         match key.trim() {
             "station" => section.0 = Some(value),
             "stream" => section.1 = Some(value),
@@ -416,6 +417,10 @@ preload = yes
 [Radio 1]
 station=Chérie FM
 stream=https://scdn.nrjaudio.fm/audio1/fr/30201/mp3_128.mp3?a=b
+
+[Radio 2]
+station = Radio 100%%
+stream = http://host/radio%%20100.mp3
 ";
 
     #[test]
@@ -426,6 +431,7 @@ stream=https://scdn.nrjaudio.fm/audio1/fr/30201/mp3_128.mp3?a=b
         assert_eq!(found, [
             ("RTL", Path::new("https://icecast.rtl.fr/rtl-1-44-128")),
             ("Chérie FM", Path::new("https://scdn.nrjaudio.fm/audio1/fr/30201/mp3_128.mp3?a=b")),
+            ("Radio 100%", Path::new("http://host/radio%20100.mp3")),
         ]);
         assert!(stations.iter().all(|t| t.artist.is_empty() && t.duration_secs == 0.0));
     }
