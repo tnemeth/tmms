@@ -273,6 +273,10 @@ pub struct View<'a> {
     /// The spectrum analyzer, when shown: height and peak of each bar, as
     /// fractions of the full height
     pub spectrum: Option<(&'a [f32], &'a [f32])>,
+    /// Radio mode: the list holds stations, whose streams have no duration
+    pub radio: bool,
+    /// What the playing station says it plays
+    pub stream_title: Option<&'a str>,
 }
 
 pub struct Tui {
@@ -468,8 +472,9 @@ impl Tui {
         let widest = |glyphs: &[&String]| glyphs.iter().map(|s| s.width()).max().unwrap_or(0);
         let state = widest(&[&g.play, &g.pause, &g.stop]);
         let repeat = widest(&[&g.repeat_track, &g.repeat_list]);
-        // The remaining time is the elapsed one with a "-"
-        let time = 1 + fmt_time(view.duration).width();
+        // The remaining time is the elapsed one with a "-"; a stream, without
+        // duration, can be listened to past 99 minutes
+        let time = 1 + fmt_time(view.duration.max(view.time_pos)).width();
         let n = view.tracks.len();
         let position = if n == 0 { 0 } else { format!("{n}/{n}").width() };
         (state + time).max(repeat + position) + HEADER_GAP + 2
@@ -487,7 +492,7 @@ impl Tui {
 
     /// The bottom border carries the status line: what is being typed over
     /// the whole width, or else the message (or search reminder) on the left
-    /// and the sort order and genre filter on the right.
+    /// and the radio mode, sort order and genre filter on the right.
     fn draw_bottom_border(&self, view: &View, inner: usize) {
         let b = &self.glyphs.border;
         let y = self.rows - 1;
@@ -523,7 +528,7 @@ impl Tui {
     /// out when it does not fit
     fn title_cell(&self, view: &View, width: usize) -> Vec<Span> {
         let title = self.title_text(view);
-        let mut duration = if title.is_empty() {
+        let mut duration = if title.is_empty() || view.radio {
             String::new()
         } else {
             format!(" ({})", fmt_time(view.duration))
@@ -600,7 +605,7 @@ impl Tui {
 
     /// Elapsed (or remaining) time: "01:23" or "-03:33"
     fn time_text(&self, view: &View) -> String {
-        if !view.show_remaining {
+        if !view.show_remaining || view.radio {
             fmt_time(view.time_pos)
         } else if view.duration > 0.0 && view.time_pos.is_finite() {
             format!("-{}", fmt_time((view.duration - view.time_pos).max(0.0)))
@@ -622,17 +627,26 @@ impl Tui {
             .unwrap_or_default()
     }
 
-    /// "Artist - Title" of the playing track
+    /// "Artist - Title" of the playing track; for a station, its name and
+    /// what it says it plays: "FIP · Artist - Title"
     fn title_text(&self, view: &View) -> String {
-        view.current_index
-            .and_then(|idx| view.tracks.get(idx))
-            .map(|t| t.display_name())
-            .unwrap_or_default()
+        let Some(track) = view.current_index.and_then(|idx| view.tracks.get(idx)) else {
+            return String::new();
+        };
+        match view.stream_title {
+            Some(title) if view.radio => {
+                format!("{}{}{title}", track.display_name(), self.glyphs.separator)
+            }
+            _ => track.display_name(),
+        }
     }
 
-    /// Sort order and genre filter, if any: "artist · rock"
+    /// Radio mode, sort order and genre filter, if any: "artist · rock"
     fn list_info_text(&self, view: &View) -> String {
         let mut parts = Vec::new();
+        if view.radio {
+            parts.push("radio");
+        }
         if let Some(sort) = view.sort_label {
             parts.push(sort);
         }

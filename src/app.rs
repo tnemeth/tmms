@@ -1083,6 +1083,8 @@ impl App {
             picker_selected: self.genre_pick,
             spectrum: self.spectrum_on_screen()
                 .then_some((&self.spectrum_bars.heights[..], &self.spectrum_bars.peaks[..])),
+            radio: self.mode == Mode::Radio,
+            stream_title: self.stream_title.as_deref(),
         });
         if self.help_open {
             self.tui.draw_help(self.help_scroll);
