@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 use std::fs;
 use std::io::ErrorKind;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use toml::{Table, Value};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
@@ -470,10 +470,23 @@ pub fn config_path() -> PathBuf {
     p
 }
 
-/// The station list of other radio players: radios.rc in the config
-/// directory, next to tmms/ rather than in it.
+/// The station list shared with the radio players radio and radioland:
+/// radio/stations.rc in the config directory.
 fn default_radios() -> PathBuf {
-    dirs_config().join("radios.rc")
+    dirs_config().join("radio").join("stations.rc")
+}
+
+/// Advice when the station list `radios` is missing while the one of tmms
+/// 2.0 and older radio players, radios.rc in the config directory, is still
+/// there: it is to be moved by radio's migration script.
+pub fn radios_migration_hint(radios: &Path) -> Option<String> {
+    migration_hint(radios, &dirs_config().join("radios.rc"))
+}
+
+fn migration_hint(radios: &Path, legacy: &Path) -> Option<String> {
+    (!radios.exists() && legacy.exists()).then(|| {
+        format!("{} is still there: run migration-config.sh from radio", legacy.display())
+    })
 }
 
 fn dirs_config() -> PathBuf {
@@ -854,6 +867,20 @@ pub fn parse_color(name: &str) -> Option<i16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn migration_hint_only_for_a_left_behind_list() {
+        let dir = std::env::temp_dir().join(format!("tmms-test-radios-{}", std::process::id()));
+        fs::create_dir_all(dir.join("radio")).unwrap();
+        let (radios, legacy) = (dir.join("radio/stations.rc"), dir.join("radios.rc"));
+        assert_eq!(migration_hint(&radios, &legacy), None, "neither file");
+        fs::write(&legacy, "[Radio 0]\n").unwrap();
+        let hint = migration_hint(&radios, &legacy).expect("old file only");
+        assert!(hint.contains("migration-config.sh"), "{hint}");
+        fs::write(&radios, "[Radio 0]\n").unwrap();
+        assert_eq!(migration_hint(&radios, &legacy), None, "already migrated");
+        fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn spectrum_offset_bounds() {

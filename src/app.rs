@@ -3,7 +3,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
-use crate::config::Config;
+use crate::config::{self, Config};
 use crate::player::{Player, PlayerEvent};
 use crate::playlist::{self, SortKey, Track};
 use crate::spectrum::{bars_from_bands, Analysis, AnalysisState, SpectrumBars};
@@ -329,7 +329,9 @@ impl App {
                 return;
             }
             Err(e) => {
-                self.error(format!("Error: {}: {e}", path.display()));
+                let reason = config::radios_migration_hint(&path)
+                    .map_or_else(|| e.to_string(), |hint| format!("not found; {hint}"));
+                self.error(format!("Error: {}: {reason}", path.display()));
                 return;
             }
         };

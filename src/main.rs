@@ -47,7 +47,7 @@ FILES:
     ~/.config/tmms/styles/*.toml    style themes
     ~/.config/tmms/colors/*.toml    color themes
     ~/.config/tmms/state.json       last session: playlist, track, position
-    ~/.config/radios.rc             radio stations, shared with other players
+    ~/.config/radio/stations.rc     radio stations, shared with other players
 ";
 
 fn print_help() {
@@ -138,7 +138,10 @@ fn check_config(forced: &config::ForcedThemes) -> i32 {
     match playlist::load_radios(&config.radios) {
         Ok(stations) => println!("radios:  {} ({} stations)", config.radios.display(), stations.len()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
-            println!("radios:  {} (not found)", config.radios.display());
+            match config::radios_migration_hint(&config.radios) {
+                Some(hint) => println!("radios:  {} (not found; {hint})", config.radios.display()),
+                None => println!("radios:  {} (not found)", config.radios.display()),
+            }
         }
         Err(e) => println!("radios:  {} ({e})", config.radios.display()),
     }
