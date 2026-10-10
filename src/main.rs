@@ -33,11 +33,9 @@ OPTIONS:
                      write colors/NAME.toml in the config directory, a
                      monochrome color theme in shades of the given color,
                      and exit
-    --style-theme NAME
-                     use style theme NAME, over the style settings of
+    --style NAME     use style theme NAME, over the style settings of
                      config.toml
-    --color-theme NAME
-                     use color theme NAME, over the colors of config.toml
+    --colors NAME    use color theme NAME, over the colors of config.toml
                      (default on a terminal without colors: \"white\")
 
 KEYS:
@@ -79,11 +77,11 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Invocation {
             "-h" | "--help" => return Invocation::Help,
             "-v" | "--version" => return Invocation::Version,
             "--check-config" => check = true,
-            "--style-theme" | "--color-theme" => {
+            "--style" | "--colors" => {
                 let Some(name) = args.next() else {
                     return Invocation::Error(format!("{arg} expects a theme name"));
                 };
-                let slot = if arg == "--style-theme" { &mut forced.style } else { &mut forced.colors };
+                let slot = if arg == "--style" { &mut forced.style } else { &mut forced.colors };
                 *slot = Some(name);
             }
             "--make-theme" => {

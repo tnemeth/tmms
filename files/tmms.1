@@ -3,16 +3,16 @@
 tmms \- terminal music player driving mpv
 .SH SYNOPSIS
 .B tmms
-.RB [ \-\-style\-theme
+.RB [ \-\-style
 .IR NAME ]
-.RB [ \-\-color\-theme
+.RB [ \-\-colors
 .IR NAME ]
 .RI [ PATH ]
 .br
 .B tmms
-.RB [ \-\-style\-theme
+.RB [ \-\-style
 .IR NAME ]
-.RB [ \-\-color\-theme
+.RB [ \-\-colors
 .IR NAME ]
 .B \-\-check\-config
 .br
@@ -68,7 +68,7 @@ and where they come from, the library, the station list and its number of
 stations, then each problem found, and exit.
 The exit status is 1 if a problem was found.
 .TP
-.BI \-\-style\-theme " NAME"
+.BI \-\-style " NAME"
 Use the style theme
 .IR NAME ,
 instead of the
@@ -76,7 +76,7 @@ instead of the
 of the configuration and over its style settings
 .RB ( border_style ", " progress_char ", " progress_playhead ", " [glyphs] ).
 .TP
-.BI \-\-color\-theme " NAME"
+.BI \-\-colors " NAME"
 Use the color theme
 .IR NAME ,
 instead of the
@@ -265,9 +265,9 @@ Follow the changes of the loaded directory or playlist.
 Settings apply in this order: defaults, style theme, color theme,
 .IR config.toml ,
 then the themes given by
-.B \-\-style\-theme
+.B \-\-style
 and
-.B \-\-color\-theme
+.B \-\-colors
 (or
 .B white
 on a terminal without colors).

@@ -46,7 +46,7 @@ tmms/
 
 | Module | Responsibility |
 |---|---|
-| `main` | Parse the command line (`-h`/`--help`, `--check-config`, `--make-theme`, `--style-theme`, `--color-theme`, optional path), install panic hook and signal handlers, init ncurses, pick the forced themes (the `white` colors on a terminal without colors), load the config, run the app, cleanup |
+| `main` | Parse the command line (`-h`/`--help`, `--check-config`, `--make-theme`, `--style`, `--colors`, optional path), install panic hook and signal handlers, init ncurses, pick the forced themes (the `white` colors on a terminal without colors), load the config, run the app, cleanup |
 | `app` | Own all runtime state (`App`), run the event loop, dispatch keystrokes, drive player and TUI. The list shown is a `ListState`; in radio mode (`Mode::Radio`), the stations take its place and the playlist waits in `parked` (see *Radio Mode*) |
 | `tui` | Stateless rendering: takes a `View` of the app state and paints the ncurses screen each frame. Each piece of the screen (status, time, volume, position, title, progress bar, list info, track rows, status line) is a widget function returning text or `Span`s (text + attributes) for a given width; `draw` lays them out |
 | `player` | Resolve the socket path, spawn mpv, maintain the Unix socket connection, send IPC commands, relay events and failures via channel |
@@ -633,7 +633,7 @@ tmms [OPTIONS] [PATH]
 | `-h`, `--help` | Print usage and the keymap on stdout, exit 0 |
 | `-v`, `--version` | Print `tmms 1.0 (branch, commit, clean\|dirty)`: the version on two digits (`Cargo.toml` keeps a three-part one), then the git branch, short commit and state of the tracked files when built, recorded by `build.rs` (`unknown` without git), exit 0 |
 | `--make-theme NAME #RRGGBB` | Write `colors/NAME.toml` in the config directory, a monochrome color theme laid out like the built-in ones, in shades of the given color: half mixed with white, the color, 80 % and 45 % of it (`config::make_theme`). Never overwrites a file; warns when two shades fall on the same of the 256 colors. Exit 0 if written, 1 otherwise |
-| `--style-theme NAME`, `--color-theme NAME` | Apply that theme after `config.toml`, in place of its `style_theme` / `color_theme` (`config::ForcedThemes`); a forced color theme keeps the cycle position of `state.json`. Without `--color-theme`, a terminal without colors (`has_colors()`) gets the built-in `white` theme this way. Also taken into account by `--check-config` |
+| `--style NAME`, `--colors NAME` | Apply that theme after `config.toml`, in place of its `style_theme` / `color_theme` (`config::ForcedThemes`); a forced color theme keeps the cycle position of `state.json`. Without `--colors`, a terminal without colors (`has_colors()`) gets the built-in `white` theme this way. Also taken into account by `--check-config` |
 | `--check-config` | Load `config.toml` and its themes as tmms would, print the config path, the style and color themes in use (for a cycle, the one of the next launch, without moving it) and where they come from, then each problem found; exit 0 if none, 1 otherwise. Neither ncurses nor mpv is started |
 
 Parsing happens in `main` **before** ncurses is initialized, so help text
