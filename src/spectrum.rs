@@ -175,7 +175,7 @@ fn lower_priority() {
     // SAFETY: plain system calls on the calling thread
     unsafe {
         let tid = libc::syscall(libc::SYS_gettid) as libc::id_t;
-        libc::setpriority(libc::PRIO_PROCESS as _, tid, 19);
+        libc::setpriority(libc::PRIO_PROCESS, tid, 19);
     }
 }
 
@@ -486,7 +486,7 @@ mod tests {
 
     #[test]
     fn analysis_thread_runs_at_the_lowest_priority() {
-        let nice = |tid: libc::id_t| unsafe { libc::getpriority(libc::PRIO_PROCESS as _, tid) };
+        let nice = |tid: libc::id_t| unsafe { libc::getpriority(libc::PRIO_PROCESS, tid) };
         let main_tid = unsafe { libc::syscall(libc::SYS_gettid) } as libc::id_t;
         let before = nice(main_tid);
         let lowered = std::thread::spawn(move || {
