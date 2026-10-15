@@ -4,9 +4,11 @@ use std::path::Path;
 use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
+
 /// Quiet time after the last change before reporting it, so that a burst of
 /// changes (an album being copied, an editor saving) is handled once.
 const SETTLE: Duration = Duration::from_millis(500);
+
 
 /// Watches a playlist source: a directory, recursively, or a file (m3u
 /// playlist or single track) through its parent directory, as editors often
@@ -18,6 +20,7 @@ pub struct SourceWatcher {
     pending_since: Option<Instant>,
 }
 
+
 impl SourceWatcher {
     pub fn new(source: &Path) -> notify::Result<Self> {
         let (tx, events) = channel();
@@ -25,11 +28,13 @@ impl SourceWatcher {
             (source, RecursiveMode::Recursive, None)
         } else {
             let parent = source.parent().filter(|p| !p.as_os_str().is_empty());
+
             (parent.unwrap_or(Path::new(".")), RecursiveMode::NonRecursive,
              source.file_name().map(|n| n.to_os_string()))
         };
         let mut watcher = notify::recommended_watcher(move |result: notify::Result<Event>| {
             let Ok(event) = result else { return };
+
             // Reading files (mpv playing them) is no change
             if matches!(event.kind, EventKind::Access(_)) {
                 return;
@@ -41,9 +46,11 @@ impl SourceWatcher {
             }
             let _ = tx.send(());
         })?;
+
         watcher.watch(target, mode)?;
         Ok(SourceWatcher { _watcher: watcher, events, pending_since: None })
     }
+
 
     /// Whether the source changed and has been quiet for `SETTLE` since.
     pub fn changed(&mut self) -> bool {

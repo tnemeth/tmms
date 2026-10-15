@@ -11,6 +11,7 @@ use crate::state::{self, Mode, RepeatMode};
 use crate::tui::{Tui, View};
 use crate::watch::SourceWatcher;
 
+
 /// What describes a list of tracks: its tracks, the playing one, the cursor,
 /// the selection, the order and the filters shown, and its source.
 #[derive(Default)]
@@ -33,6 +34,7 @@ pub struct ListState {
     /// While set aside, where to resume the playing track
     pub resume_at: Option<f64>,
 }
+
 
 pub struct App {
     /// The list shown and played
@@ -87,19 +89,24 @@ pub struct App {
     pub tui: Tui,
 }
 
+
 /// Volume change per + / - key press, in percent
 const VOLUME_STEP: f64 = 2.0;
+
 
 /// Wait before each attempt to play a dropped stream again
 const RECONNECT_DELAYS: [Duration; 3] =
     [Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10)];
 
+
 /// Seconds a stream played again must last for its attempts to count from
 /// zero again: a stream dropping as soon as it starts is not back
 const RECONNECTED_AFTER: f64 = 5.0;
 
+
 /// How often the playing station is asked what it plays
 const TITLE_POLL: Duration = Duration::from_secs(2);
+
 
 /// Attempts at playing a dropped stream again.
 pub struct Reconnect {
@@ -109,11 +116,13 @@ pub struct Reconnect {
     pub due: Option<Instant>,
 }
 
+
 /// The wait before attempt `attempt` (from 0) at playing a dropped stream
 /// again; None after the last one.
 fn reconnect_delay(attempt: usize) -> Option<Duration> {
     RECONNECT_DELAYS.get(attempt).copied()
 }
+
 
 /// What the playlist was loaded from, to merge its later changes: the
 /// modification time of each file it listed, and the watcher.
@@ -123,10 +132,12 @@ pub struct SourceState {
     pub watcher: Option<SourceWatcher>,
 }
 
+
 /// Modification time of a file, if it can be read
 fn mtime(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
+
 
 /// A message in the status line. Errors stay until the next key press;
 /// other messages fade after `message_timeout` seconds.
@@ -136,8 +147,10 @@ pub struct StatusMessage {
     pub shown_at: Instant,
 }
 
+
 /// Shown in the status line after `s`, until the next key
 const SORT_MENU: &str = "Sort: a)rtist t)itle A)lbum g)enre y)ear";
+
 
 /// Name of a sort order in messages and in the bottom border
 fn sort_key_name(key: SortKey) -> &'static str {
@@ -150,6 +163,7 @@ fn sort_key_name(key: SortKey) -> &'static str {
     }
 }
 
+
 /// How the playlist is currently ordered.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum SortOrder {
@@ -159,6 +173,7 @@ pub enum SortOrder {
     By(SortKey),
     Shuffled,
 }
+
 
 impl SortOrder {
     /// Shown next to the genre filter; nothing for the loaded order
@@ -171,6 +186,7 @@ impl SortOrder {
     }
 }
 
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommandAction {
     None,
@@ -181,11 +197,13 @@ pub enum CommandAction {
     GenreFilter,
 }
 
+
 impl App {
     /// `config_errors`: problems found in the config file, shown at startup.
     pub fn new(config: Config, initial_path: Option<PathBuf>, config_errors: Vec<String>) -> Self {
         let spectrum_shown = config.spectrum;
         let mut player = Player::new();
+
         player.spawn(config.audio_buffer);
 
         let tui = Tui::new(&config);
@@ -288,6 +306,7 @@ impl App {
         app
     }
 
+
     /// Load the playing track in mpv, paused at `start` seconds, or the
     /// status would claim it plays and p would pause an idle mpv. A track no
     /// longer in the list is forgotten.
@@ -297,11 +316,13 @@ impl App {
             self.list.current_index = None;
             return;
         };
+
         self.player.load_file_paused_at(&path.to_string_lossy(), start);
         self.analyze(&path);
         self.set_time_pos(start);
         self.paused = true;
     }
+
 
     /// The playlist, whether shown or set aside for the radio.
     fn playlist(&self) -> &ListState {
@@ -311,6 +332,7 @@ impl App {
         }
     }
 
+
     /// R: switch between the playlist and the radio stations.
     fn toggle_mode(&mut self) {
         match self.mode {
@@ -318,6 +340,7 @@ impl App {
             Mode::Radio => self.leave_radio(),
         }
     }
+
 
     /// Set the playlist aside and list the radio stations, read again from
     /// the radios file. The playing track stops, its position kept to resume
@@ -333,10 +356,12 @@ impl App {
             Err(e) => {
                 let reason = config::radios_migration_hint(&path)
                     .map_or_else(|| e.to_string(), |hint| format!("not found; {hint}"));
+
                 self.error(format!("Error: {}: {reason}", path.display()));
                 return;
             }
         };
+
         self.list.resume_at = self.list.current_index.map(|_| self.playback_time());
         self.stop();
         let count = stations.len();
@@ -351,6 +376,7 @@ impl App {
         self.clamp_scroll();
         self.info(format!("Radio: {count} station{}", if count == 1 { "" } else { "s" }));
     }
+
 
     /// Back to the playlist as it was set aside, its track reloaded paused
     /// where it stopped. The station stops: a live stream cannot resume.
@@ -367,6 +393,7 @@ impl App {
         });
     }
 
+
     /// Name of the playing track or station, for messages
     fn playing_name(&self) -> String {
         self.list.current_index
@@ -375,11 +402,13 @@ impl App {
             .unwrap_or_default()
     }
 
+
     /// A station's stream ended or failed: play it again after a while,
     /// a few times, then stop, rather than move on to another station.
     fn stream_ended(&mut self) {
         let name = self.playing_name();
         let attempt = self.reconnect.as_ref().map_or(0, |r| r.attempts);
+
         match reconnect_delay(attempt) {
             Some(delay) => {
                 self.reconnect = Some(Reconnect {
@@ -398,17 +427,20 @@ impl App {
         }
     }
 
+
     /// Start the pending attempt at playing the dropped stream again, once
     /// it is due.
     fn reconnect_when_due(&mut self) {
         let Some(Reconnect { attempts, due: Some(due) }) = self.reconnect else { return };
         let Some(index) = self.list.current_index else { return };
+
         if Instant::now() >= due {
             // play_track forgets the attempts, as a station picked by hand does
             self.play_track(index);
             self.reconnect = Some(Reconnect { attempts, due: None });
         }
     }
+
 
     /// The stream played again lasted: it is back.
     fn check_reconnected(&mut self) {
@@ -419,6 +451,7 @@ impl App {
             self.info(format!("Reconnected to {}", self.playing_name()));
         }
     }
+
 
     /// Stop mpv, the playing track staying known to `list`. Any pending
     /// attempt at playing a dropped stream again is dropped.
@@ -431,12 +464,14 @@ impl App {
         self.paused = false;
     }
 
+
     /// Load the playlist of `path`, kept as an absolute path: the session
     /// saves it, and the next launch may start from another directory.
     pub fn load_playlist_from(&mut self, path: &Path) {
         let path = &absolute(path);
         let entries = playlist::source_entries(path);
         let files = entries.iter().map(|(p, _)| (p.clone(), mtime(p))).collect();
+
         self.list.tracks = playlist::load_entries(entries);
         self.list.playlist_path = Some(path.to_path_buf());
         let watcher = if self.config.watch_playlist {
@@ -458,11 +493,13 @@ impl App {
         self.list.sort_order = SortOrder::None;
     }
 
+
     /// Point the playing track and the selection at the tracks of the last
     /// session in the reloaded playlist.
     fn restore_tracks(&mut self, saved: &state::State) {
         (self.list.current_index, self.list.selected) = saved_tracks(&self.list.tracks, saved);
     }
+
 
     /// Start analyzing the track at `path`, unless it is already, taking over
     /// the analysis made ahead for it if any; the analysis of another track
@@ -481,11 +518,13 @@ impl App {
         };
     }
 
+
     /// Once the playing track is analyzed, analyze the one that will follow
     /// it (the one `n` would play), so that its spectrum is ready from its
     /// first seconds. A change of what follows replaces it.
     fn analyze_ahead(&mut self) {
         let Some(current) = &self.analysis else { return };
+
         if current.state() == AnalysisState::Running || self.repeat == RepeatMode::Track {
             return;
         }
@@ -501,9 +540,11 @@ impl App {
         }
     }
 
+
     fn play_track(&mut self, index: usize) {
         if index < self.list.tracks.len() {
             let path = self.list.tracks[index].path.to_string_lossy().to_string();
+
             // mpv's pause outlives the file: lift it, or a track picked while
             // paused would load paused
             self.player.set_pause(false);
@@ -521,11 +562,13 @@ impl App {
         }
     }
 
+
     /// Whether `n`, `b` and the end of a track may land on track `i`: when
     /// some tracks are selected, only those are played.
     fn is_playable(&self, i: usize) -> bool {
         self.list.selected.is_empty() || self.list.selected.contains(&i)
     }
+
 
     /// Whether `n` and `b` go round the list: in list repeat mode, and
     /// always between radio stations.
@@ -533,10 +576,12 @@ impl App {
         self.repeat == RepeatMode::List || self.mode == Mode::Radio
     }
 
+
     /// Next playable track after the current one; going round the list,
     /// wraps around to the first one.
     fn next_track_index(&self) -> Option<usize> {
         let current = self.list.current_index?;
+
         (current + 1..self.list.tracks.len())
             .find(|&i| self.is_playable(i))
             .or_else(|| {
@@ -546,10 +591,12 @@ impl App {
             })
     }
 
+
     /// Previous playable track before the current one; going round the
     /// list, wraps around to the last one.
     fn prev_track_index(&self) -> Option<usize> {
         let current = self.list.current_index?;
+
         (0..current)
             .rev()
             .find(|&i| self.is_playable(i))
@@ -560,6 +607,7 @@ impl App {
             })
     }
 
+
     /// Show a confirmation or a warning, fading after `message_timeout`. A
     /// pending error is not replaced: it waits for a key press.
     fn info(&mut self, text: impl Into<String>) {
@@ -569,14 +617,17 @@ impl App {
         self.status = Some(StatusMessage { text: text.into(), error: false, shown_at: Instant::now() });
     }
 
+
     /// Show an error, kept until the next key press.
     fn error(&mut self, text: impl Into<String>) {
         self.status = Some(StatusMessage { text: text.into(), error: true, shown_at: Instant::now() });
     }
 
+
     /// Drop a non-error message older than `message_timeout` (0: never).
     fn expire_status(&mut self) {
         let timeout = self.config.message_timeout;
+
         if timeout == 0 {
             return;
         }
@@ -587,6 +638,7 @@ impl App {
         }
     }
 
+
     /// After the playlist was reordered (`order[new] == old`, tracks left
     /// out of `order` being removed), point the playing track and the
     /// selection at the same tracks as before; a removed playing track is
@@ -596,6 +648,7 @@ impl App {
             .max(self.list.current_index.map_or(0, |i| i + 1))
             .max(self.list.selected.iter().map(|&i| i + 1).max().unwrap_or(0));
         let mut new_pos = vec![None; old_len];
+
         for (new, &old) in order.iter().enumerate() {
             new_pos[old] = Some(new);
         }
@@ -603,12 +656,14 @@ impl App {
         self.list.selected = self.list.selected.iter().filter_map(|&i| new_pos[i]).collect();
     }
 
+
     /// Merge the changes of the playlist source: drop the tracks of files it
     /// no longer lists, re-read the tags of modified files, add the new
     /// files (in place if the playlist is sorted, else at the end). Tracks
     /// inserted with `i` from elsewhere stay.
     fn sync_with_source(&mut self) {
         let Some(source) = &self.list.source else { return };
+
         if !source.path.exists() {
             self.info(format!("Playlist source gone: {}", source.path.display()));
             return;
@@ -634,8 +689,10 @@ impl App {
             if n_modified > 0 {
                 let ext: HashMap<&PathBuf, &Option<(f64, String)>> =
                     entries.iter().map(|(p, e)| (p, e)).collect();
+
                 for track in self.list.tracks.iter_mut().filter(|t| modified.contains(&t.path)) {
                     let entry = (track.path.clone(), ext[&track.path].clone());
+
                     if let Some(fresh) = playlist::load_entries(vec![entry]).pop() {
                         *track = fresh;
                     }
@@ -649,6 +706,7 @@ impl App {
                     .filter(|&i| !removed.contains(&self.list.tracks[i].path))
                     .collect();
                 let kept = order.iter().map(|&i| self.list.tracks[i].clone()).collect();
+
                 self.list.tracks = kept;
                 let was_playing = self.list.current_index.is_some();
                 self.follow_order(&order);
@@ -667,6 +725,7 @@ impl App {
                 if let SortOrder::By(key) = self.list.sort_order {
                     let cursor_path = self.list.tracks.get(self.list.cursor).map(|t| t.path.clone());
                     let order = playlist::sort_by(&mut self.list.tracks, key);
+
                     self.follow_order(&order);
                     if let Some(p) = cursor_path {
                         self.list.cursor = self.list.tracks.iter().position(|t| t.path == p).unwrap_or(0);
@@ -685,10 +744,12 @@ impl App {
         }
     }
 
+
     fn set_time_pos(&mut self, time: f64) {
         self.time_pos = time;
         self.time_pos_at = Instant::now();
     }
+
 
     /// The playback position now: the last one mpv gave, plus the time
     /// elapsed since while playing, so that it moves smoothly between two
@@ -696,6 +757,7 @@ impl App {
     fn playback_time(&self) -> f64 {
         extrapolate(self.time_pos, self.time_pos_at.elapsed(), self.is_playing(), self.duration)
     }
+
 
     /// Whether mpv is playing: a track is on and not paused, and not a
     /// dropped stream waiting to be played again.
@@ -705,10 +767,12 @@ impl App {
             && !self.waiting_to_reconnect()
     }
 
+
     /// Whether a dropped stream waits for its next attempt
     fn waiting_to_reconnect(&self) -> bool {
         self.reconnect.as_ref().is_some_and(|r| r.due.is_some())
     }
+
 
     /// Pause or play; while waiting to play a dropped stream again, give up
     /// instead, mpv having nothing to pause.
@@ -723,6 +787,7 @@ impl App {
         self.paused = !self.paused;
     }
 
+
     fn advance_track(&mut self) {
         if let (RepeatMode::Track, Some(current)) = (self.repeat, self.list.current_index) {
             self.play_track(current);
@@ -735,14 +800,17 @@ impl App {
         }
     }
 
+
     fn playlist_height(&self) -> usize {
         self.tui.playlist_rows(self.show_spectrum)
     }
+
 
     /// Whether the analyzer is on screen (shown, and room enough for it).
     fn spectrum_on_screen(&self) -> bool {
         self.tui.spectrum_rows(self.show_spectrum) > 0
     }
+
 
     /// Move the analyzer's bars towards the spectrum at the playback
     /// position (shifted by `spectrum_offset`); nothing playing or nothing
@@ -750,6 +818,7 @@ impl App {
     fn update_spectrum(&mut self) {
         let now = Instant::now();
         let elapsed = now.duration_since(self.spectrum_at).as_secs_f32();
+
         self.spectrum_at = now;
         if !self.spectrum_on_screen() {
             return;
@@ -772,6 +841,7 @@ impl App {
         }
     }
 
+
     /// Wait for a key this long: a frame of the analyzer while it moves,
     /// else 500 ms.
     fn key_timeout_ms(&self) -> i32 {
@@ -782,13 +852,16 @@ impl App {
         }
     }
 
+
     fn visible_track_count(&self) -> usize {
         self.filtered_indices().len()
     }
 
+
     fn clamp_scroll(&mut self) {
         let h = self.playlist_height();
         let visible = self.visible_track_count();
+
         if visible == 0 {
             self.list.scroll_offset = 0;
             return;
@@ -804,6 +877,7 @@ impl App {
         }
     }
 
+
     /// Put the cursor on the playing track, centered in the list view.
     fn jump_to_playing(&mut self) {
         let Some(idx) = self.list.current_index else {
@@ -814,10 +888,12 @@ impl App {
             self.info("Playing track hidden by the filter");
             return;
         };
+
         self.list.cursor = idx;
         self.list.scroll_offset = pos.saturating_sub(self.playlist_height() / 2);
         self.clamp_scroll();
     }
+
 
     fn cursor_filtered_pos(&self) -> usize {
         self.filtered_indices()
@@ -826,6 +902,7 @@ impl App {
             .unwrap_or(0)
     }
 
+
     /// Indices of the tracks currently shown: the search query and the genre
     /// filter combine, and this is the only place either is applied.
     /// The genre list shown while typing a genre: the genres of the playlist
@@ -833,6 +910,7 @@ impl App {
     /// when nothing is typed yet, `None` for all genres.
     fn genre_choices(&self) -> Vec<(Option<String>, usize)> {
         let mut genres: HashMap<String, (String, usize)> = HashMap::new();
+
         for track in self.list.tracks.iter().filter(|t| !t.genre.is_empty()) {
             genres.entry(track.genre.to_lowercase())
                 .or_insert_with(|| (track.genre.clone(), 0))
@@ -850,6 +928,7 @@ impl App {
         list.extend(choices.into_iter().map(|(_, (name, count))| (Some(name), count)));
         list
     }
+
 
     fn filtered_indices(&self) -> Vec<usize> {
         let query = if self.list.search_mode && !self.list.search_query.is_empty() {
@@ -879,6 +958,7 @@ impl App {
             .collect()
     }
 
+
     /// Put the cursor back on a visible track after a filter change.
     fn reset_to_first_visible(&mut self) {
         if let Some(&first) = self.filtered_indices().first() {
@@ -888,8 +968,10 @@ impl App {
         self.clamp_scroll();
     }
 
+
     fn move_cursor_up(&mut self) {
         let indices = self.filtered_indices();
+
         if indices.is_empty() { return; }
         let pos = indices.iter().position(|&i| i == self.list.cursor)
             .unwrap_or(0);
@@ -899,8 +981,10 @@ impl App {
         self.clamp_scroll();
     }
 
+
     fn move_cursor_down(&mut self) {
         let indices = self.filtered_indices();
+
         if indices.is_empty() { return; }
         let pos = indices.iter().position(|&i| i == self.list.cursor)
             .unwrap_or(0);
@@ -910,8 +994,10 @@ impl App {
         self.clamp_scroll();
     }
 
+
     fn move_cursor_page_up(&mut self) {
         let indices = self.filtered_indices();
+
         if indices.is_empty() { return; }
         let page = self.tui.help_visible_lines().max(1);
         let pos = indices.iter().position(|&i| i == self.list.cursor).unwrap_or(0);
@@ -920,8 +1006,10 @@ impl App {
         self.clamp_scroll();
     }
 
+
     fn move_cursor_page_down(&mut self) {
         let indices = self.filtered_indices();
+
         if indices.is_empty() { return; }
         let page = self.tui.help_visible_lines().max(1);
         let pos = indices.iter().position(|&i| i == self.list.cursor).unwrap_or(0);
@@ -930,19 +1018,24 @@ impl App {
         self.clamp_scroll();
     }
 
+
     fn move_cursor_home(&mut self) {
         let indices = self.filtered_indices();
+
         if indices.is_empty() { return; }
         self.list.cursor = indices[0];
         self.clamp_scroll();
     }
 
+
     fn move_cursor_end(&mut self) {
         let indices = self.filtered_indices();
+
         if indices.is_empty() { return; }
         self.list.cursor = indices[indices.len() - 1];
         self.clamp_scroll();
     }
+
 
     fn enter_command_mode(&mut self, prompt: &str, action: CommandAction) {
         self.command_mode = true;
@@ -953,6 +1046,7 @@ impl App {
         timeout(-1);
     }
 
+
     fn exit_command_mode(&mut self) {
         self.command_mode = false;
         self.command_prompt = String::new();
@@ -962,9 +1056,11 @@ impl App {
         timeout(500);
     }
 
+
     fn process_command(&mut self) {
         let input = self.command_buffer.trim().to_string();
         let action = self.command_action.clone();
+
         self.exit_command_mode();
 
         if input.is_empty() {
@@ -980,6 +1076,7 @@ impl App {
         match action {
             CommandAction::LoadPlaylist => {
                 let path = PathBuf::from(&input);
+
                 if path.exists() {
                     self.load_playlist_from(&path);
                     self.info(format!("Loaded {}", file_name(&path)));
@@ -989,6 +1086,7 @@ impl App {
             }
             CommandAction::SavePlaylist => {
                 let path = PathBuf::from(&input);
+
                 match playlist::save_m3u(&path, &self.list.tracks) {
                     Ok(_) => self.info(format!("Saved {}", file_name(&path))),
                     Err(e) => self.error(format!("Error: {}", e)),
@@ -996,10 +1094,12 @@ impl App {
             }
             CommandAction::InsertFile => {
                 let path = PathBuf::from(&input);
+
                 if path.exists() {
                     let new_tracks = playlist::load_playlist(&absolute(&path));
                     let insert_pos = self.list.cursor.min(self.list.tracks.len());
                     let count = new_tracks.len();
+
                     for (i, t) in new_tracks.into_iter().enumerate() {
                         self.list.tracks.insert(insert_pos + i, t);
                     }
@@ -1032,6 +1132,7 @@ impl App {
         }
     }
 
+
     /// Save the playlist's session, even while the radio is on.
     fn save_state(&self) {
         let list = self.playlist();
@@ -1040,6 +1141,7 @@ impl App {
             Mode::Radio => list.resume_at.unwrap_or(0.0),
         };
         let mut selected_indices: Vec<usize> = list.selected.iter().copied().collect();
+
         selected_indices.sort();
         let path_of = |i: &usize| list.tracks.get(*i).map(|t| t.path.to_string_lossy().into_owned());
         state::save_state(&state::State {
@@ -1056,6 +1158,7 @@ impl App {
             radio_station: self.last_station.as_ref().map(|p| p.to_string_lossy().into_owned()),
         });
     }
+
 
     pub fn draw(&self) {
         // A message shows over the search reminder, which comes back once
@@ -1081,6 +1184,7 @@ impl App {
                     })
                     .collect()
             });
+
         self.tui.draw(&View {
             tracks: &self.list.tracks,
             current_index: self.list.current_index,
@@ -1114,6 +1218,7 @@ impl App {
         }
         refresh();
     }
+
 
     pub fn run(&mut self) {
         self.draw();
@@ -1250,6 +1355,7 @@ impl App {
                         self.toggle_pause();
                     } else if !self.list.tracks.is_empty() {
                         let idx = self.list.cursor.min(self.list.tracks.len() - 1);
+
                         self.play_track(idx);
                     }
                 }
@@ -1264,6 +1370,7 @@ impl App {
                 // r: shuffle
                 x if x == 'r' as i32 => {
                     let order = playlist::randomize(&mut self.list.tracks);
+
                     self.follow_order(&order);
                     self.list.cursor = 0;
                     self.list.scroll_offset = 0;
@@ -1360,6 +1467,7 @@ impl App {
                 KEY_ENTER | 10 | 13 => {
                     if !self.list.tracks.is_empty() {
                         let idx = self.list.cursor.min(self.list.tracks.len() - 1);
+
                         if self.list.current_index == Some(idx) {
                             self.toggle_pause();
                         } else {
@@ -1388,6 +1496,7 @@ impl App {
         }
     }
 
+
     /// Take the new size of the terminal. ncurses is set up again, which
     /// resets the cursor and the key timeout: command input wants them back.
     fn handle_resize(&mut self) {
@@ -1400,6 +1509,7 @@ impl App {
         self.clamp_scroll();
         self.help_scroll = self.help_scroll.min(self.tui.help_max_scroll());
     }
+
 
     fn handle_player_event(&mut self, evt: PlayerEvent, end_file: &mut bool) {
         match evt {
@@ -1443,6 +1553,7 @@ impl App {
         }
     }
 
+
     /// The key after `s`: sort by the order it names; any other key cancels.
     fn handle_sort_menu_input(&mut self, ch: i32) {
         self.sort_menu = false;
@@ -1462,11 +1573,13 @@ impl App {
         self.info(format!("Sorted by {}", sort_key_name(key)));
     }
 
+
     /// Keys while the help overlay is shown: scroll it or close it.
     /// Playback goes on meanwhile.
     fn handle_help_input(&mut self, ch: i32) {
         let page = self.tui.help_visible_lines().max(1);
         let max = self.tui.help_max_scroll();
+
         match ch {
             x if x == 'h' as i32 || x == '?' as i32 || x == 'q' as i32 || x == 27 => {
                 self.help_open = false;
@@ -1478,6 +1591,7 @@ impl App {
             _ => {}
         }
     }
+
 
     fn handle_command_input(&mut self, key: WchResult) {
         match key {
@@ -1496,6 +1610,7 @@ impl App {
             {
                 let choices = self.genre_choices();
                 let (genre, _) = &choices[self.genre_pick.min(choices.len() - 1)];
+
                 self.list.genre_filter = genre.clone().unwrap_or_default();
                 self.list.genre_exact = true;
                 self.exit_command_mode();
@@ -1507,6 +1622,7 @@ impl App {
             {
                 let last = self.genre_choices().len().saturating_sub(1);
                 let page = self.playlist_height().max(1);
+
                 self.genre_pick = match code {
                     KEY_UP => self.genre_pick.saturating_sub(1),
                     KEY_DOWN => self.genre_pick + 1,
@@ -1538,6 +1654,7 @@ impl App {
         }
     }
 
+
     fn handle_search_input(&mut self, ch: i32) {
         match ch {
             27 => {
@@ -1554,6 +1671,7 @@ impl App {
         }
     }
 
+
     fn handle_normal_key_in_search(&mut self, ch: i32) {
         match ch {
             KEY_UP => self.move_cursor_up(),
@@ -1565,6 +1683,7 @@ impl App {
             x if x == 'j' as i32 => self.jump_to_playing(),
             KEY_ENTER | 10 | 13 => {
                 let idx = self.list.cursor.min(self.list.tracks.len().saturating_sub(1));
+
                 if !self.list.tracks.is_empty() {
                     self.play_track(idx);
                     self.list.search_mode = false;
@@ -1575,6 +1694,7 @@ impl App {
         }
     }
 }
+
 
 /// The playing track and the selected ones of the `saved` session, among
 /// `tracks`: found by path, since the playlist is reloaded in the order of
@@ -1595,8 +1715,10 @@ fn saved_tracks(tracks: &[Track], saved: &state::State) -> (Option<usize>, HashS
         Some(paths) => paths.iter().filter_map(find).collect(),
         None => saved.selected_indices.iter().copied().filter(in_list).collect(),
     };
+
     (current, selected)
 }
+
 
 /// Keys that only make sense on a playlist: seeking, repeat, order,
 /// selection, loading, saving, inserting, remaining time.
@@ -1604,6 +1726,7 @@ fn playlist_only(ch: i32) -> bool {
     matches!(ch, KEY_LEFT | KEY_RIGHT)
         || char::from_u32(ch as u32).is_some_and(|c| "lrsiSLm ".contains(c))
 }
+
 
 /// `path` from the root: relative to the current directory if it is
 /// relative, without its `.` components. Symbolic links are not resolved, so
@@ -1614,8 +1737,10 @@ fn absolute(path: &Path) -> PathBuf {
     } else {
         std::env::current_dir().map_or_else(|_| path.to_path_buf(), |dir| dir.join(path))
     };
+
     full.components().collect()
 }
+
 
 /// The playlist to load at startup, and whether to resume the last session
 /// in it: the path `given` on the command line, resumed if it is the
@@ -1624,11 +1749,13 @@ fn startup_playlist(given: Option<PathBuf>, session: Option<PathBuf>) -> Option<
     match given {
         Some(path) => {
             let resume = session.as_ref() == Some(&path);
+
             Some((path, resume))
         }
         None => session.map(|path| (path, true)),
     }
 }
+
 
 /// Last component of `path` for messages, or the whole path if it has none
 /// (such as "/").
@@ -1637,6 +1764,7 @@ fn file_name(path: &Path) -> String {
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.display().to_string())
 }
+
 
 /// `time` seconds known `since` ago, moved on by the elapsed time while
 /// `playing`, without going past the track's `duration` (when known).
@@ -1648,19 +1776,23 @@ fn extrapolate(time: f64, since: Duration, playing: bool, duration: f64) -> f64 
     if duration > 0.0 { now.min(duration) } else { now }
 }
 
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+
     #[test]
     fn extrapolation_moves_on_while_playing() {
         let half = Duration::from_millis(500);
+
         assert_eq!(extrapolate(10.0, half, true, 60.0), 10.5);
         assert_eq!(extrapolate(10.0, half, false, 60.0), 10.0, "paused");
         assert_eq!(extrapolate(59.8, half, true, 60.0), 60.0, "past the end");
         assert_eq!(extrapolate(10.0, half, true, 0.0), 10.5, "unknown duration");
         assert!(extrapolate(f64::NAN, half, true, 60.0).is_nan());
     }
+
 
     fn track(path: &str) -> Track {
         Track {
@@ -1675,6 +1807,7 @@ mod tests {
         }
     }
 
+
     #[test]
     fn saved_tracks_are_found_by_path() {
         // Sorted when saved, reloaded in the order of the source
@@ -1687,12 +1820,14 @@ mod tests {
             ..Default::default()
         };
         let (current, selected) = saved_tracks(&tracks, &saved);
+
         assert_eq!(current, Some(2));
         assert_eq!(selected, HashSet::from([1]), "gone tracks are dropped");
         // The playing track's file is gone
         let gone = state::State { current_track: Some("/m/gone.flac".to_string()), ..saved };
         assert_eq!(saved_tracks(&tracks, &gone).0, None);
     }
+
 
     #[test]
     fn older_state_files_give_positions() {
@@ -1703,24 +1838,29 @@ mod tests {
             ..Default::default()
         };
         let (current, selected) = saved_tracks(&tracks, &saved);
+
         assert_eq!(current, Some(1));
         assert_eq!(selected, HashSet::from([0]), "positions beyond the list are dropped");
         let beyond = state::State { current_index: Some(7), ..saved };
         assert_eq!(saved_tracks(&tracks, &beyond).0, None);
     }
 
+
     #[test]
     fn playlist_paths_are_made_absolute() {
         let cwd = std::env::current_dir().unwrap();
+
         assert_eq!(absolute(Path::new("pl.m3u")), cwd.join("pl.m3u"));
         assert_eq!(absolute(Path::new("./m/pl.m3u")), cwd.join("m/pl.m3u"));
         assert_eq!(absolute(Path::new("/m/./pl.m3u")), PathBuf::from("/m/pl.m3u"));
         assert_eq!(absolute(Path::new("/m/")), PathBuf::from("/m"), "trailing slash");
     }
 
+
     #[test]
     fn given_playlist_resumes_the_session_if_it_is_its() {
         let (pl, other) = (PathBuf::from("/m/pl.m3u"), PathBuf::from("/m/other.m3u"));
+
         assert_eq!(startup_playlist(Some(pl.clone()), Some(pl.clone())), Some((pl.clone(), true)));
         assert_eq!(startup_playlist(Some(other.clone()), Some(pl.clone())), Some((other.clone(), false)));
         assert_eq!(startup_playlist(Some(other.clone()), None), Some((other, false)));
@@ -1728,12 +1868,15 @@ mod tests {
         assert_eq!(startup_playlist(None, None), None);
     }
 
+
     #[test]
     fn reconnection_waits_longer_each_time() {
         let delays: Vec<Duration> = (0..).map_while(reconnect_delay).collect();
+
         assert_eq!(delays.len(), 3);
         assert!(delays.windows(2).all(|w| w[0] < w[1]));
     }
+
 
     #[test]
     fn some_keys_are_for_the_playlist_only() {
@@ -1747,16 +1890,19 @@ mod tests {
         }
     }
 
+
     #[test]
     fn state_files_without_paths_still_load() {
         let json = r#"{"playlist_path": "/m", "current_index": 3, "time_position": 1.5,
                        "selected_indices": [1], "repeat": "list"}"#;
         let saved: state::State = serde_json::from_str(json).unwrap();
+
         assert_eq!(saved.current_track, None);
         assert_eq!(saved.selected_tracks, None);
         assert_eq!(saved.mode, Mode::Playlist, "no radio before 2.0");
         assert_eq!(saved.radio_station, None);
     }
+
 
     #[test]
     fn radio_mode_and_station_are_saved() {
@@ -1766,6 +1912,7 @@ mod tests {
             ..Default::default()
         };
         let json = serde_json::to_string(&state).unwrap();
+
         assert!(json.contains(r#""mode":"radio""#), "{json}");
         let read: state::State = serde_json::from_str(&json).unwrap();
         assert_eq!(read.mode, Mode::Radio);

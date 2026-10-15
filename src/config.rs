@@ -5,6 +5,7 @@ use std::path::{Path, PathBuf};
 use toml::{Table, Value};
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 
+
 /// How one role of the screen is drawn. Unset colors are the terminal's
 /// own (or, for the progress bar, the `times` / `border` ones).
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -17,11 +18,13 @@ pub struct Style {
     pub underline: bool,
 }
 
+
 impl Style {
     fn fg(name: &str) -> Self {
         Style { fg: Some(name.to_string()), ..Style::default() }
     }
 }
+
 
 /// The color roles of the screen.
 #[derive(Debug, Clone)]
@@ -49,6 +52,7 @@ pub struct ColorsConfig {
     pub spectrum_peak: Style,
 }
 
+
 impl Default for ColorsConfig {
     fn default() -> Self {
         ColorsConfig {
@@ -70,6 +74,7 @@ impl Default for ColorsConfig {
         }
     }
 }
+
 
 /// Every symbol drawn on screen but the borders (see `border_style`) and the
 /// playhead shapes.
@@ -100,6 +105,7 @@ pub struct GlyphsConfig {
     pub arrows: String,
 }
 
+
 impl Default for GlyphsConfig {
     fn default() -> Self {
         GlyphsConfig {
@@ -119,6 +125,7 @@ impl Default for GlyphsConfig {
         }
     }
 }
+
 
 impl GlyphsConfig {
     /// Apply a `[glyphs]` table, like `Config::apply`.
@@ -144,6 +151,7 @@ impl GlyphsConfig {
                 }
             };
             let narrow = |g: &str| g.chars().all(|c| c.width() == Some(1));
+
             match value.as_str() {
                 Some(g) if matches!(key.as_str(), "scroll_thumb" | "spectrum_peak")
                     && !(g.chars().count() == 1 && narrow(g)) =>
@@ -160,6 +168,7 @@ impl GlyphsConfig {
     }
 }
 
+
 /// The two kinds of themes, each in its own directory of themes.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum ThemeKind {
@@ -169,6 +178,7 @@ pub enum ThemeKind {
     Color,
 }
 
+
 impl ThemeKind {
     fn dir(self) -> &'static str {
         match self {
@@ -176,6 +186,7 @@ impl ThemeKind {
             ThemeKind::Color => "colors",
         }
     }
+
 
     fn builtins(self) -> &'static [(&'static str, &'static str)] {
         match self {
@@ -185,6 +196,7 @@ impl ThemeKind {
     }
 }
 
+
 /// Where settings come from: config.toml holds them all, a theme only those
 /// of its kind.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -192,6 +204,7 @@ pub enum Source {
     Config,
     Theme(ThemeKind),
 }
+
 
 #[derive(Debug, Clone)]
 pub struct Config {
@@ -232,10 +245,12 @@ pub struct Config {
     pub progress_playhead: bool,
 }
 
+
 fn default_border_style() -> String { "double".to_string() }
 pub fn default_progress_char() -> String { "▬".to_string() }
 fn default_progress_playhead() -> bool { true }
 fn default_message_timeout() -> u64 { 4 }
+
 
 impl Default for Config {
     fn default() -> Self {
@@ -261,6 +276,7 @@ impl Default for Config {
     }
 }
 
+
 impl Config {
     /// Apply the settings of a parsed config or theme file over the current
     /// ones. An invalid setting keeps its current value and is described in
@@ -274,8 +290,10 @@ impl Config {
                     "border_style" | "progress_char" | "progress_playhead" | "glyphs"),
                 Source::Theme(ThemeKind::Color) => key == "colors",
             };
+
             if !allowed {
                 let kind = if source == Source::Theme(ThemeKind::Style) { "style" } else { "color" };
+
                 errors.push(format!("'{key}' is not a {kind} theme setting"));
                 continue;
             }
@@ -290,6 +308,7 @@ impl Config {
                 "library" => match value.as_str() {
                     Some(path) => {
                         let path = expand_home(path);
+
                         if path.exists() {
                             self.library = Some(path);
                         } else {
@@ -301,6 +320,7 @@ impl Config {
                 "radios" => match value.as_str() {
                     Some(path) => {
                         let path = expand_home(path);
+
                         if path.exists() {
                             self.radios = path;
                         } else {
@@ -338,6 +358,7 @@ impl Config {
                             .collect(),
                         _ => None,
                     };
+
                     match names {
                         Some(names) if !names.is_empty()
                             && names.iter().all(|n| valid_theme_name(n)) =>
@@ -391,6 +412,7 @@ impl Config {
     }
 }
 
+
 impl ColorsConfig {
     /// Apply a `[colors]` table, like `Config::apply`.
     fn apply(&mut self, table: &Table, errors: &mut Vec<String>) {
@@ -416,10 +438,12 @@ impl ColorsConfig {
                     continue;
                 }
             };
+
             apply_style(style, value, &format!("colors.{key}"), errors);
         }
     }
 }
+
 
 /// Apply a style setting: a color name sets the text color only, keeping the
 /// rest of the style; a table `{ fg, bg, bold, dim, reverse, underline }`
@@ -436,6 +460,7 @@ fn apply_style(style: &mut Style, value: &Value, name: &str, errors: &mut Vec<St
             None
         }
     };
+
     match value {
         Value::String(_) => {
             if let Some(c) = color(value, name, errors) {
@@ -462,6 +487,7 @@ fn apply_style(style: &mut Style, value: &Value, name: &str, errors: &mut Vec<St
                         continue;
                     }
                 };
+
                 match v.as_bool() {
                     Some(b) => *flag = b,
                     None => errors.push(format!("{field}: expected true or false")),
@@ -472,18 +498,22 @@ fn apply_style(style: &mut Style, value: &Value, name: &str, errors: &mut Vec<St
     }
 }
 
+
 pub fn config_path() -> PathBuf {
     let mut p = dirs_config();
+
     p.push("tmms");
     p.push("config.toml");
     p
 }
+
 
 /// The station list shared with the radio players radio and radioland:
 /// radio/stations.rc in the config directory.
 fn default_radios() -> PathBuf {
     dirs_config().join("radio").join("stations.rc")
 }
+
 
 /// Advice when the station list `radios` is missing while the one of tmms
 /// 2.0 and older radio players, radios.rc in the config directory, is still
@@ -492,21 +522,25 @@ pub fn radios_migration_hint(radios: &Path) -> Option<String> {
     migration_hint(radios, &dirs_config().join("radios.rc"))
 }
 
+
 fn migration_hint(radios: &Path, legacy: &Path) -> Option<String> {
     (!radios.exists() && legacy.exists()).then(|| {
         format!("{} is still there: run migration-config.sh from radio", legacy.display())
     })
 }
 
+
 fn dirs_config() -> PathBuf {
     if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
         PathBuf::from(xdg)
     } else {
         let mut home = dirs_home();
+
         home.push(".config");
         home
     }
 }
+
 
 /// `path` with a leading "~" standing for the home directory.
 fn expand_home(path: &str) -> PathBuf {
@@ -517,6 +551,7 @@ fn expand_home(path: &str) -> PathBuf {
     }
 }
 
+
 fn dirs_home() -> PathBuf {
     if let Ok(h) = std::env::var("HOME") {
         PathBuf::from(h)
@@ -525,10 +560,13 @@ fn dirs_home() -> PathBuf {
     }
 }
 
+
 /// Themes shipped in the binary, found after the user's own themes.
 const BUILTIN_STYLE_THEMES: &[(&str, &str)] = &[
     ("ascii", include_str!("../files/styles/ascii.toml")),
 ];
+
+
 const BUILTIN_COLOR_THEMES: &[(&str, &str)] = &[
     ("amber", include_str!("../files/colors/amber.toml")),
     ("green", include_str!("../files/colors/green.toml")),
@@ -537,6 +575,7 @@ const BUILTIN_COLOR_THEMES: &[(&str, &str)] = &[
     ("violet", include_str!("../files/colors/violet.toml")),
     ("white", include_str!("../files/colors/white.toml")),
 ];
+
 
 /// What loading the configuration found.
 #[derive(Debug, Default)]
@@ -552,6 +591,7 @@ pub struct ConfigReport {
     pub problems: Vec<(String, Vec<String>)>,
 }
 
+
 impl ConfigReport {
     /// One line per file with problems: "theme x: problem; problem"
     pub fn summary(&self) -> Vec<String> {
@@ -561,6 +601,7 @@ impl ConfigReport {
     }
 }
 
+
 /// Themes applied over everything else, `config.toml` included: given on the
 /// command line, or the fallback on a terminal without colors.
 #[derive(Debug, Default, Clone)]
@@ -568,6 +609,7 @@ pub struct ForcedThemes {
     pub style: Option<String>,
     pub colors: Option<String>,
 }
+
 
 /// The configuration: the defaults, then the style theme and the color
 /// theme named in `config.toml` if any, then `config.toml` itself, then the
@@ -580,6 +622,7 @@ pub struct ForcedThemes {
 pub fn load_config(last_colors: Option<usize>, forced: &ForcedThemes) -> (Config, ConfigReport) {
     load_config_in(&dirs_config(), last_colors, forced)
 }
+
 
 /// `load_config` with `config.toml` and the themes taken in `dir`, in place
 /// of the config directory: tests need no environment variable.
@@ -603,6 +646,7 @@ fn load_config_in(dir: &Path, last_colors: Option<usize>, forced: &ForcedThemes)
             None
         }
     };
+
     if forced.colors.is_some() {
         config.colors_index = last_colors;
     }
@@ -622,11 +666,13 @@ fn load_config_in(dir: &Path, last_colors: Option<usize>, forced: &ForcedThemes)
         let names = wanted.color_theme;
         if !names.is_empty() {
             let mut name = None;
+
             if forced.colors.is_none() {
                 let index = match last_colors {
                     Some(last) if names.len() > 1 => (last + 1) % names.len(),
                     _ => 0,
                 };
+
                 config.colors_index = Some(index);
                 apply_theme(dir, &mut config, &mut report, ThemeKind::Color, &names[index]);
                 name = Some(&names[index]);
@@ -655,14 +701,17 @@ fn load_config_in(dir: &Path, last_colors: Option<usize>, forced: &ForcedThemes)
     (config, report)
 }
 
+
 /// Apply theme `name` of `kind` over `config`, recording in `report` where it
 /// came from and its problems.
 fn apply_theme(dir: &Path, config: &mut Config, report: &mut ConfigReport, kind: ThemeKind,
                name: &str) {
     let mut theme_errors = Vec::new();
+
     match load_theme(dir, kind, name) {
         Ok((theme, origin)) => {
             let used = Some(format!("{name} ({origin})"));
+
             match kind {
                 ThemeKind::Style => report.style_theme = used,
                 ThemeKind::Color => report.color_theme = used,
@@ -673,9 +722,11 @@ fn apply_theme(dir: &Path, config: &mut Config, report: &mut ConfigReport, kind:
     }
     if !theme_errors.is_empty() {
         let kind = if kind == ThemeKind::Style { "style" } else { "color" };
+
         report.problems.push((format!("{kind} theme {name}"), theme_errors));
     }
 }
+
 
 /// The settings of theme `name` of `kind`: `styles/<name>.toml` or
 /// `colors/<name>.toml` in the config directory `dir`, or else the built-in theme of that name;
@@ -699,10 +750,12 @@ fn load_theme(dir: &Path, kind: ThemeKind, name: &str) -> Result<(Table, String)
     Ok((table, origin))
 }
 
+
 /// A theme name is a file name: letters, digits, "-" and "_" only.
 fn valid_theme_name(name: &str) -> bool {
     !name.is_empty() && name.chars().all(|c| c.is_alphanumeric() || c == '-' || c == '_')
 }
+
 
 /// What `make_theme` wrote.
 pub struct MadeTheme {
@@ -712,6 +765,7 @@ pub struct MadeTheme {
     /// Whether two shades fall on the same color of the 256-color palette
     pub merged_shades: bool,
 }
+
 
 /// Write `colors/<name>.toml`, a monochrome color theme in shades of `base`
 /// (`#RRGGBB`), laid out like the built-in ones: the base mixed half with
@@ -728,6 +782,7 @@ pub fn make_theme(name: &str, base: &str) -> Result<MadeTheme, String> {
     let rgb = [channel(0), channel(2), channel(4)];
     let shade = |f: &dyn Fn(f64) -> f64| {
         let [r, g, b] = rgb.map(|c| f(c).round().clamp(0.0, 255.0) as u8);
+
         format!("#{r:02X}{g:02X}{b:02X}")
     };
     let shades = [
@@ -770,27 +825,32 @@ spectrum_peak = {{ fg = "{l0}", bold = true }}
     Ok(MadeTheme { path, merged_shades: palette.len() < shades.len(), shades })
 }
 
+
 /// Directory of the user's themes of `kind`: `styles/` or `colors/` in the
 /// config directory, laid out like `files/` in the sources
 pub fn themes_dir(kind: ThemeKind) -> PathBuf {
     themes_in(&dirs_config(), kind)
 }
 
+
 /// The themes of `kind` in the config directory `dir`
 fn themes_in(dir: &Path, kind: ThemeKind) -> PathBuf {
     dir.join("tmms").join(kind.dir())
 }
+
 
 /// One-line description of a TOML syntax error: "line N: message"
 fn toml_error(content: &str, e: &toml::de::Error) -> String {
     match e.span() {
         Some(span) => {
             let line = content[..span.start.min(content.len())].lines().count().max(1);
+
             format!("line {line}: {}", e.message())
         }
         None => e.message().to_string(),
     }
 }
+
 
 /// ncurses color number of a style color: -1 (the terminal's own) when unset
 /// or unknown (names are checked when the config is loaded). A color beyond
@@ -799,12 +859,14 @@ fn toml_error(content: &str, e: &toml::de::Error) -> String {
 pub fn color_to_ncurses(name: Option<&str>) -> i16 {
     let color = name.and_then(parse_color).unwrap_or(-1);
     let available = ncurses::COLORS().clamp(8, 256) as usize;
+
     if color >= 0 && color as usize >= available {
         nearest_color(palette_rgb(color as usize), 0..available.min(16)) as i16
     } else {
         color
     }
 }
+
 
 /// The usual RGB value of a color of the 256-color xterm palette: the 16
 /// basic colors (terminals may differ), a 6x6x6 cube, then 24 grays.
@@ -820,24 +882,30 @@ fn palette_rgb(index: usize) -> (u8, u8, u8) {
         0..=15 => BASIC[index],
         16..=231 => {
             let n = index - 16;
+
             (CUBE[n / 36], CUBE[(n / 6) % 6], CUBE[n % 6])
         }
         _ => {
             let v = (8 + 10 * (index.min(255) - 232)) as u8;
+
             (v, v, v)
         }
     }
 }
+
 
 /// The color of `candidates` nearest to `rgb`.
 fn nearest_color(rgb: (u8, u8, u8), candidates: std::ops::Range<usize>) -> usize {
     let distance = |i: usize| {
         let (r, g, b) = palette_rgb(i);
         let d = |a: u8, b: u8| (i32::from(a) - i32::from(b)).pow(2);
+
         d(r, rgb.0) + d(g, rgb.1) + d(b, rgb.2)
     };
+
     candidates.min_by_key(|&i| distance(i)).unwrap_or(0)
 }
+
 
 /// ncurses color number of a color name: the 16 names below, "colorN" for
 /// 0 <= N <= 255 (on 256-color terminals), "#RRGGBB" for the nearest of
@@ -845,6 +913,7 @@ fn nearest_color(rgb: (u8, u8, u8), candidates: std::ops::Range<usize>) -> usize
 /// only among the non-gray ones), or "default" (-1).
 pub fn parse_color(name: &str) -> Option<i16> {
     let name = name.to_lowercase();
+
     if let Some(n) = name.strip_prefix("color") {
         return n.parse::<i16>().ok().filter(|n| (0..=255).contains(n));
     }
@@ -884,13 +953,16 @@ pub fn parse_color(name: &str) -> Option<i16> {
     })
 }
 
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+
     #[test]
     fn migration_hint_only_for_a_left_behind_list() {
         let dir = std::env::temp_dir().join(format!("tmms-test-radios-{}", std::process::id()));
+
         fs::create_dir_all(dir.join("radio")).unwrap();
         let (radios, legacy) = (dir.join("radio/stations.rc"), dir.join("radios.rc"));
         assert_eq!(migration_hint(&radios, &legacy), None, "neither file");
@@ -902,14 +974,17 @@ mod tests {
         fs::remove_dir_all(&dir).unwrap();
     }
 
+
     #[test]
     fn spectrum_offset_bounds() {
         let offset = |setting: &str| {
             let mut config = Config::default();
             let mut errors = Vec::new();
+
             config.apply(&setting.parse().unwrap(), Source::Config, &mut errors);
             (config.spectrum_offset, errors.len())
         };
+
         assert_eq!(offset("spectrum_offset = -5000"), (-5000, 0));
         assert_eq!(offset("spectrum_offset = 5000"), (5000, 0));
         assert_eq!(offset("spectrum_offset = 5001"), (0, 1));
@@ -917,14 +992,17 @@ mod tests {
         assert_eq!(offset("spectrum_offset = -9223372036854775808"), (0, 1));
     }
 
+
     #[test]
     fn audio_buffer_bounds() {
         let buffer = |setting: &str| {
             let mut config = Config::default();
             let mut errors = Vec::new();
+
             config.apply(&setting.parse().unwrap(), Source::Config, &mut errors);
             (config.audio_buffer, errors.len())
         };
+
         assert_eq!(buffer("audio_buffer = 0.5"), (Some(0.5), 0));
         assert_eq!(buffer("audio_buffer = 2"), (Some(2.0), 0), "an integer");
         assert_eq!(buffer("audio_buffer = 0.01"), (None, 1));
@@ -932,11 +1010,13 @@ mod tests {
         assert_eq!(buffer("audio_buffer = \"1\""), (None, 1));
     }
 
+
     #[test]
     fn forced_themes_apply_over_config_toml() {
         // The only test reading a config.toml: a scratch one, passed as the
         // config directory, the environment being shared by all the tests
         let dir = std::env::temp_dir().join(format!("tmms-test-config-{}", std::process::id()));
+
         fs::create_dir_all(dir.join("tmms")).unwrap();
         fs::write(dir.join("tmms/config.toml"), r#"
             style_theme = "ascii"

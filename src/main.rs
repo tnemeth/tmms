@@ -8,10 +8,13 @@ mod state;
 mod watch;
 mod tui;
 
+
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+
 pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+
 
 const HELP_HEAD: &str = "\
 tmms — terminal music player
@@ -41,6 +44,7 @@ OPTIONS:
 KEYS:
 ";
 
+
 const HELP_TAIL: &str = "
 FILES:
     ~/.config/tmms/config.toml      configuration: themes, library, spectrum
@@ -50,6 +54,7 @@ FILES:
     ~/.config/radio/stations.rc     radio stations, shared with other players
 ";
 
+
 fn print_help() {
     print!("{HELP_HEAD}");
     for (key, desc) in keys::KEYS {
@@ -57,6 +62,7 @@ fn print_help() {
     }
     print!("{HELP_TAIL}");
 }
+
 
 /// What the command line asked for.
 enum Invocation {
@@ -68,10 +74,12 @@ enum Invocation {
     Error(String),
 }
 
+
 fn parse_args(mut args: impl Iterator<Item = String>) -> Invocation {
     let mut path: Option<PathBuf> = None;
     let mut forced = config::ForcedThemes::default();
     let mut check = false;
+
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "-h" | "--help" => return Invocation::Help,
@@ -82,6 +90,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Invocation {
                     return Invocation::Error(format!("{arg} expects a theme name"));
                 };
                 let slot = if arg == "--style" { &mut forced.style } else { &mut forced.colors };
+
                 *slot = Some(name);
             }
             "--make-theme" => {
@@ -108,6 +117,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Invocation {
     }
 }
 
+
 /// "tmms X.Y (master, 12ab3c4, clean)": the version on two digits, then the
 /// git branch, commit and working tree state of the sources it was built
 /// from (recorded by build.rs).
@@ -117,12 +127,14 @@ fn version() -> String {
             env!("TMMS_GIT_BRANCH"), env!("TMMS_GIT_COMMIT"), env!("TMMS_GIT_STATE"))
 }
 
+
 /// Load the configuration as tmms would, print what was found and the
 /// problems, one per line. Exit status: 0 if none, 1 otherwise.
 fn check_config(forced: &config::ForcedThemes) -> i32 {
     // The colors the next launch would use: the cycle does not move here
     let (config, report) = config::load_config(state::load_state().colors_index, forced);
     let path = config::config_path();
+
     if report.config_found {
         println!("config:  {}", path.display());
     } else {
@@ -157,6 +169,7 @@ fn check_config(forced: &config::ForcedThemes) -> i32 {
     1
 }
 
+
 /// Write a monochrome theme in shades of `color` and tell how to use it.
 /// Exit status: 0 if written, 1 otherwise.
 fn make_theme(name: &str, color: &str) -> i32 {
@@ -177,9 +190,11 @@ fn make_theme(name: &str, color: &str) -> i32 {
     }
 }
 
+
 extern "C" fn handle_signal(_: libc::c_int) {
     INTERRUPTED.store(true, Ordering::SeqCst);
 }
+
 
 fn main() {
     // Command line first: -h must print to a plain terminal, before ncurses

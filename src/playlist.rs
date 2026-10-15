@@ -2,7 +2,9 @@ use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
+
 const AUDIO_EXTS: &[&str] = &["mp3", "flac", "ogg", "wav", "m4a", "opus", "aac", "wma"];
+
 
 #[derive(Debug, Clone)]
 pub struct Track {
@@ -17,6 +19,7 @@ pub struct Track {
     pub duration_secs: f64,
 }
 
+
 /// What a file's tags gave us. Empty or None fields mean "not tagged".
 #[derive(Default)]
 struct TrackMeta {
@@ -29,6 +32,7 @@ struct TrackMeta {
     duration_secs: f64,
 }
 
+
 impl Track {
     pub fn display_name(&self) -> String {
         if !self.artist.is_empty() {
@@ -38,11 +42,14 @@ impl Track {
         }
     }
 
+
     pub fn duration_str(&self) -> String {
         let secs = self.duration_secs as u64;
+
         format!("{:02}:{:02}", secs / 60, secs % 60)
     }
 }
+
 
 fn read_metadata(path: &Path) -> TrackMeta {
     use lofty::{Accessor, AudioFile, ItemKey, TaggedFileExt, read_from_path};
@@ -57,6 +64,7 @@ fn read_metadata(path: &Path) -> TrackMeta {
                     .map(|s| s.to_string())
                     .unwrap_or_default()
             };
+
             TrackMeta {
                 title: read(&ItemKey::TrackTitle),
                 artist: read(&ItemKey::TrackArtist),
@@ -72,19 +80,23 @@ fn read_metadata(path: &Path) -> TrackMeta {
     }
 }
 
+
 fn fallback_title_artist(path: &Path) -> (String, String) {
     let stem = path.file_stem()
         .and_then(|s| s.to_str())
         .unwrap_or("")
         .to_string();
+
     if let Some(idx) = stem.find(" - ") {
         let artist = stem[..idx].to_string();
         let title = stem[idx + 3..].to_string();
+
         (title, artist)
     } else {
         (stem, String::new())
     }
 }
+
 
 /// Split an `#EXTINF` display string ("artist - title") into (title, artist).
 fn split_display(display: &str) -> (String, String) {
@@ -94,15 +106,18 @@ fn split_display(display: &str) -> (String, String) {
     }
 }
 
+
 /// Build a track from its tags. `ext_info` carries the duration and display
 /// name of the `#EXTINF` line when the track comes from an m3u playlist: tags
 /// win, `#EXTINF` fills the gaps. Without it, an untitled file falls back to
 /// its file name.
 fn build_track(path: PathBuf, meta: TrackMeta, ext_info: Option<(f64, String)>) -> Track {
     let TrackMeta { mut title, mut artist, album, genre, year, track_number, mut duration_secs } = meta;
+
     match ext_info {
         Some((dur, display)) => {
             let (m3u_title, m3u_artist) = split_display(&display);
+
             if title.is_empty() {
                 title = m3u_title;
             }
@@ -116,6 +131,7 @@ fn build_track(path: PathBuf, meta: TrackMeta, ext_info: Option<(f64, String)>) 
         None => {
             if title.is_empty() {
                 let (t, a) = fallback_title_artist(&path);
+
                 title = t;
                 artist = a;
             }
@@ -124,9 +140,11 @@ fn build_track(path: PathBuf, meta: TrackMeta, ext_info: Option<(f64, String)>) 
     Track { path, title, artist, album, genre, year, track_number, duration_secs }
 }
 
+
 /// One playlist entry waiting for its tags: a path plus the `#EXTINF` data
 /// when it came from an m3u file.
 pub type Entry = (PathBuf, Option<(f64, String)>);
+
 
 /// Threads to use for tag reading. Tag reading is I/O bound and independent
 /// per file, so it scales with the number of cores up to a sane cap.
@@ -134,14 +152,17 @@ fn worker_count(entries: usize) -> usize {
     let cpus = std::thread::available_parallelism()
         .map(|n| n.get())
         .unwrap_or(1);
+
     cpus.clamp(1, 8).min(entries.max(1))
 }
+
 
 /// Read the tags of every entry, in parallel, preserving the input order.
 pub fn load_entries(entries: Vec<Entry>) -> Vec<Track> {
     let workers = worker_count(entries.len());
     let read_entry = |(path, ext): &Entry| {
         let meta = read_metadata(path);
+
         build_track(path.clone(), meta, ext.clone())
     };
 
@@ -156,12 +177,14 @@ pub fn load_entries(entries: Vec<Entry>) -> Vec<Track> {
             .chunks(chunk_size)
             .map(|chunk| scope.spawn(move || chunk.iter().map(read_entry).collect::<Vec<_>>()))
             .collect();
+
         for handle in handles {
             tracks.extend(handle.join().expect("tag reader thread panicked"));
         }
     });
     tracks
 }
+
 
 /// The audio files under `dir`, sorted by path.
 fn scan_directory(dir: &Path) -> Vec<Entry> {
@@ -179,9 +202,11 @@ fn scan_directory(dir: &Path) -> Vec<Entry> {
         })
         .map(|e| e.path().to_path_buf())
         .collect();
+
     paths.sort();
     paths.into_iter().map(|path| (path, None)).collect()
 }
+
 
 /// The entries of an m3u playlist, in order.
 fn parse_m3u(path: &Path) -> Vec<Entry> {
@@ -194,6 +219,7 @@ fn parse_m3u(path: &Path) -> Vec<Entry> {
 
     for line in content.lines() {
         let line = line.trim();
+
         if line.is_empty() || line == "#EXTM3U" {
             continue;
         }
@@ -203,6 +229,7 @@ fn parse_m3u(path: &Path) -> Vec<Entry> {
                 let dur_str = &rest[..comma];
                 let display = &rest[comma + 1..];
                 let dur: f64 = dur_str.parse().unwrap_or(0.0);
+
                 ext_info = Some((dur, display.to_string()));
             }
         } else if !line.starts_with('#') {
@@ -218,6 +245,7 @@ fn parse_m3u(path: &Path) -> Vec<Entry> {
     entries
 }
 
+
 pub fn save_m3u(path: &Path, tracks: &[Track]) -> std::io::Result<()> {
     use std::io::Write;
     let mut f = std::fs::File::create(path)?;
@@ -225,11 +253,13 @@ pub fn save_m3u(path: &Path, tracks: &[Track]) -> std::io::Result<()> {
     for track in tracks {
         let dur = track.duration_secs as i64;
         let display = track.display_name();
+
         writeln!(f, "#EXTINF:{},{}", dur, display)?;
         writeln!(f, "{}", track.path.display())?;
     }
     Ok(())
 }
+
 
 /// The entries of a playlist source: the audio files of a directory, the
 /// entries of an m3u playlist, or a single file. Tags are not read.
@@ -244,9 +274,11 @@ pub fn source_entries(source: &Path) -> Vec<Entry> {
     }
 }
 
+
 pub fn load_playlist(source: &Path) -> Vec<Track> {
     load_entries(source_entries(source))
 }
+
 
 /// Whether `path` is a stream URL ("https://…") rather than a file: it
 /// starts with a scheme, a letter then letters, digits, `+`, `-` or `.`,
@@ -254,9 +286,11 @@ pub fn load_playlist(source: &Path) -> Vec<Track> {
 pub fn is_stream(path: &Path) -> bool {
     let Some(text) = path.to_str() else { return false };
     let Some((scheme, _)) = text.split_once("://") else { return false };
+
     scheme.starts_with(|c: char| c.is_ascii_alphabetic())
         && scheme.chars().all(|c| c.is_ascii_alphanumeric() || "+-.".contains(c))
 }
+
 
 /// The radio stations of a radios.rc file, in the order of the file. Each
 /// `[section]` with a `stream` key is a station, titled by its `station` key
@@ -268,10 +302,12 @@ pub fn load_radios(path: &Path) -> std::io::Result<Vec<Track>> {
     Ok(parse_radios(&std::fs::read_to_string(path)?))
 }
 
+
 fn parse_radios(content: &str) -> Vec<Track> {
     // (station, stream) of each section, in order
     let mut sections: Vec<(Option<String>, Option<String>)> = Vec::new();
     let mut in_default = false;
+
     for line in content.lines().map(str::trim) {
         if line.is_empty() || line.starts_with('#') || line.starts_with(';') {
             continue;
@@ -301,6 +337,7 @@ fn parse_radios(content: &str) -> Vec<Track> {
         .filter_map(|(station, stream)| {
             let stream = stream.filter(|s| !s.is_empty())?;
             let title = station.filter(|s| !s.is_empty()).unwrap_or_else(|| stream.clone());
+
             Some(Track {
                 path: PathBuf::from(stream),
                 title,
@@ -333,6 +370,7 @@ pub enum SortKey {
     Year,
 }
 
+
 /// Case-insensitive order of two tag values, untagged (empty) last.
 fn cmp_text(a: &str, b: &str) -> Ordering {
     match (a.is_empty(), b.is_empty()) {
@@ -340,6 +378,7 @@ fn cmp_text(a: &str, b: &str) -> Ordering {
         (a_empty, b_empty) => a_empty.cmp(&b_empty),
     }
 }
+
 
 /// Order of two numeric tag values, untagged (None) last.
 fn cmp_number(a: Option<u32>, b: Option<u32>) -> Ordering {
@@ -349,6 +388,7 @@ fn cmp_number(a: Option<u32>, b: Option<u32>) -> Ordering {
     }
 }
 
+
 /// Order of two tracks by `key`, with its tie-breakers.
 fn cmp_tracks(a: &Track, b: &Track, key: SortKey) -> Ordering {
     let in_album = || cmp_number(a.track_number, b.track_number)
@@ -356,6 +396,7 @@ fn cmp_tracks(a: &Track, b: &Track, key: SortKey) -> Ordering {
     let by_artist = || cmp_text(&a.artist, &b.artist)
         .then_with(|| cmp_text(&a.album, &b.album))
         .then_with(in_album);
+
     match key {
         SortKey::Artist => by_artist(),
         SortKey::Title => cmp_text(&a.title, &b.title),
@@ -365,12 +406,15 @@ fn cmp_tracks(a: &Track, b: &Track, key: SortKey) -> Ordering {
     }
 }
 
+
 pub fn sort_by(tracks: &mut Vec<Track>, key: SortKey) -> Vec<usize> {
     let mut order: Vec<usize> = (0..tracks.len()).collect();
+
     order.sort_by(|&a, &b| cmp_tracks(&tracks[a], &tracks[b], key));
     apply_order(tracks, &order);
     order
 }
+
 
 pub fn randomize(tracks: &mut Vec<Track>) -> Vec<usize> {
     // Simple Fisher-Yates using std
@@ -391,16 +435,20 @@ pub fn randomize(tracks: &mut Vec<Track>) -> Vec<usize> {
     order
 }
 
+
 /// Rearrange `tracks` so that the track at position `i` is the one that was
 /// at `order[i]`.
 fn apply_order(tracks: &mut Vec<Track>, order: &[usize]) {
     let mut slots: Vec<Option<Track>> = std::mem::take(tracks).into_iter().map(Some).collect();
+
     *tracks = order.iter().filter_map(|&i| slots[i].take()).collect();
 }
+
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
 
     #[test]
     fn streams_are_told_from_files() {
@@ -413,6 +461,7 @@ mod tests {
         assert!(!is_stream(Path::new("://host")), "empty scheme");
         assert!(!is_stream(Path::new("1http://host")), "scheme starts with a digit");
     }
+
 
     const RADIOS: &str = "\
 # This file is rewritten by radio: comments are not preserved.
@@ -431,11 +480,13 @@ station = Radio 100%%
 stream = http://host/radio%%20100.mp3
 ";
 
+
     #[test]
     fn radios_are_read_in_order() {
         let stations = parse_radios(RADIOS);
         let found: Vec<(&str, &Path)> =
             stations.iter().map(|t| (t.title.as_str(), t.path.as_path())).collect();
+
         assert_eq!(found, [
             ("RTL", Path::new("https://icecast.rtl.fr/rtl-1-44-128")),
             ("Chérie FM", Path::new("https://scdn.nrjaudio.fm/audio1/fr/30201/mp3_128.mp3?a=b")),
@@ -443,6 +494,7 @@ stream = http://host/radio%%20100.mp3
         ]);
         assert!(stations.iter().all(|t| t.artist.is_empty() && t.duration_secs == 0.0));
     }
+
 
     #[test]
     fn default_section_is_no_station() {
@@ -460,10 +512,12 @@ preload = yes
 station = Not a station
 ";
         let stations = parse_radios(content);
+
         assert_eq!(stations.len(), 1, "[DEFAULT] is no station");
         assert_eq!(stations[0].title, "FIP", "its keys go to no other section");
         assert_eq!(stations[0].path, Path::new("https://icecast.radiofrance.fr/fip-hifi.aac"));
     }
+
 
     #[test]
     fn radios_without_stream_or_name() {
@@ -478,6 +532,7 @@ station = Empty
 stream =
 ";
         let stations = parse_radios(content);
+
         assert_eq!(stations.len(), 1, "a station needs a stream, in a section");
         assert_eq!(stations[0].title, "http://host/live", "untitled: the URL");
     }

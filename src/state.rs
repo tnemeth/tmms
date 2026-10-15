@@ -2,6 +2,7 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
+
 /// What happens at the end of a track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -15,6 +16,7 @@ pub enum RepeatMode {
     List,
 }
 
+
 impl RepeatMode {
     pub fn next(self) -> Self {
         match self {
@@ -24,6 +26,7 @@ impl RepeatMode {
         }
     }
 }
+
 
 /// Which list is shown and played.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -35,6 +38,7 @@ pub enum Mode {
     /// The radio stations, the playlist being set aside
     Radio,
 }
+
 
 #[derive(Debug, Serialize, Deserialize, Default)]
 pub struct State {
@@ -72,23 +76,28 @@ pub struct State {
     pub radio_station: Option<String>,
 }
 
+
 fn state_path() -> PathBuf {
     let config_dir = if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
         PathBuf::from(xdg)
     } else {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
         let mut p = PathBuf::from(home);
+
         p.push(".config");
         p
     };
     let mut p = config_dir;
+
     p.push("tmms");
     p.push("state.json");
     p
 }
 
+
 pub fn load_state() -> State {
     let path = state_path();
+
     if path.exists() {
         if let Ok(content) = fs::read_to_string(&path) {
             if let Ok(s) = serde_json::from_str::<State>(&content) {
@@ -99,8 +108,10 @@ pub fn load_state() -> State {
     State::default()
 }
 
+
 pub fn save_state(state: &State) {
     let path = state_path();
+
     if let Some(parent) = path.parent() {
         let _ = fs::create_dir_all(parent);
     }

@@ -6,6 +6,7 @@ use crate::playlist::Track;
 use crate::state::RepeatMode;
 use std::collections::HashSet;
 
+
 // Color pair IDs, one per color role
 pub const CP_BORDER: i16 = 1;
 pub const CP_STATUS: i16 = 2;
@@ -23,6 +24,7 @@ pub const CP_SPECTRUM_MID: i16 = 13;
 pub const CP_SPECTRUM_HIGH: i16 = 14;
 pub const CP_SPECTRUM_PEAK: i16 = 15;
 
+
 /// Each color role with its pair ID, the progress bar colors falling back on
 /// the `times` and `border` ones.
 fn role_styles(c: &ColorsConfig) -> [(i16, Style); 15] {
@@ -31,6 +33,7 @@ fn role_styles(c: &ColorsConfig) -> [(i16, Style); 15] {
         bg: style.bg.clone().or_else(|| colors_of.bg.clone()),
         ..style.clone()
     };
+
     [
         (CP_BORDER, c.border.clone()),
         (CP_STATUS, c.status.clone()),
@@ -50,9 +53,11 @@ fn role_styles(c: &ColorsConfig) -> [(i16, Style); 15] {
     ]
 }
 
+
 /// Text attributes of a style, without its colors.
 fn style_attrs(style: &Style) -> attr_t {
     let mut attrs = A_NORMAL();
+
     for (on, attr) in [(style.bold, A_BOLD()), (style.dim, A_DIM()),
                        (style.reverse, A_REVERSE()), (style.underline, A_UNDERLINE())] {
         if on {
@@ -61,6 +66,7 @@ fn style_attrs(style: &Style) -> attr_t {
     }
     attrs
 }
+
 
 /// Full attributes (color pair and text attributes) of each color role.
 pub struct Roles {
@@ -85,6 +91,7 @@ pub struct Roles {
     cursor_attrs: attr_t,
 }
 
+
 impl Roles {
     fn new(c: &ColorsConfig) -> Self {
         let [border, status, now_playing, times, filenames, selected, progress,
@@ -93,6 +100,7 @@ impl Roles {
             role_styles(c).map(|(pair, style)| COLOR_PAIR(pair) | style_attrs(&style));
         let mut cursor_colored = c.cursor.fg.is_some() || c.cursor.bg.is_some();
         let mut cursor_attrs = style_attrs(&c.cursor);
+
         // Without colors, a cursor drawn by its colors only would not show:
         // it falls back on reverse video
         if !has_colors() {
@@ -112,11 +120,13 @@ impl Roles {
         }
     }
 
+
     /// `base` under the cursor
     fn under_cursor(&self, base: attr_t) -> attr_t {
         if self.cursor_colored { self.cursor } else { base | self.cursor_attrs }
     }
 }
+
 
 pub struct BorderChars {
     /// Joins of the header panels' vertical line with the top border and
@@ -135,6 +145,7 @@ pub struct BorderChars {
     pub title_right: String,
 }
 
+
 impl BorderChars {
     /// From a `border_style` name: "single", "rounded", "ascii", else "double"
     pub fn from_style(style: &str) -> Self {
@@ -146,6 +157,7 @@ impl BorderChars {
             "ascii" => ["+", "+", "+", "+", "+", "+", "-", "|", "[", "]", "+", "+"],
             _ => ["╔", "╗", "╚", "╝", "╠", "╣", "═", "║", "╡", "╞", "╦", "╩"],
         };
+
         BorderChars {
             top_tee: tt.into(), bot_tee: bt.into(),
             top_left: tl.into(), top_right: tr.into(),
@@ -156,6 +168,7 @@ impl BorderChars {
         }
     }
 }
+
 
 /// Every symbol drawn on screen, apart from the playhead shapes that only
 /// fit the 🬋 bar.
@@ -186,9 +199,11 @@ pub struct Glyphs {
     pub progress: String,
 }
 
+
 impl Glyphs {
     pub fn from_config(config: &Config) -> Self {
         let g = &config.glyphs;
+
         Glyphs {
             border: BorderChars::from_style(&config.border_style),
             play: g.play.clone(),
@@ -209,6 +224,7 @@ impl Glyphs {
     }
 }
 
+
 pub fn init_ncurses() {
     // Enable UTF-8 locale support before initscr
     setlocale(LcCategory::all, "");
@@ -223,11 +239,13 @@ pub fn init_ncurses() {
     timeout(500);
 }
 
+
 pub fn reinit_ncurses(config: &Config) {
     endwin();
     init_ncurses();
     init_color_pairs(config);
 }
+
 
 pub fn init_color_pairs(config: &Config) {
     // Unset colors are the terminal's own (-1)
@@ -236,9 +254,11 @@ pub fn init_color_pairs(config: &Config) {
     }
 }
 
+
 pub fn cleanup_ncurses() {
     endwin();
 }
+
 
 /// Everything a frame shows, taken from the app state for one `Tui::draw`.
 #[derive(Clone, Copy)]
@@ -279,6 +299,7 @@ pub struct View<'a> {
     pub stream_title: Option<&'a str>,
 }
 
+
 pub struct Tui {
     pub rows: i32,
     pub cols: i32,
@@ -291,10 +312,12 @@ pub struct Tui {
     spectrum_bar_width: usize,
 }
 
+
 impl Tui {
     pub fn new(config: &Config) -> Self {
         let mut rows = 0;
         let mut cols = 0;
+
         getmaxyx(stdscr(), &mut rows, &mut cols);
         let glyphs = Glyphs::from_config(config);
         // The playhead glyphs (▌, 🬫) only match the 🬋 cell: any other cell
@@ -308,13 +331,16 @@ impl Tui {
         }
     }
 
+
     pub fn resize(&mut self) {
         let mut rows = 0;
         let mut cols = 0;
+
         getmaxyx(stdscr(), &mut rows, &mut cols);
         self.rows = rows;
         self.cols = cols;
     }
+
 
     /// Draw a horizontal border line using addstr (works correctly with UTF-8).
     /// `title_color` / `right_title_color`: if Some, the text inside the
@@ -324,6 +350,7 @@ impl Tui {
                   title: Option<&str>, title_attr: Option<attr_t>,
                   right_title: Option<&str>, right_title_attr: Option<attr_t>) {
         let cols = self.cols as usize;
+
         mv(y, 0);
         let framed_len = |t: Option<&str>| t.filter(|t| !t.is_empty())
             .map_or(0, |t| t.width() + 4);
@@ -337,11 +364,13 @@ impl Tui {
         addstr(right);
     }
 
+
     /// Draw "╡ text ╞" in the current (border) color, the text itself in
     /// `color` if given. Nothing is drawn for a missing or empty text.
     fn draw_framed(&self, text: Option<&str>, attr: Option<attr_t>) {
         let Some(text) = text.filter(|t| !t.is_empty()) else { return };
         let b = &self.glyphs.border;
+
         addstr(&format!("{} ", b.title_left));
         if let Some(attr) = attr {
             attroff(self.roles.border);
@@ -354,6 +383,7 @@ impl Tui {
         }
         addstr(&format!(" {}", b.title_right));
     }
+
 
     pub fn draw(&self, view: &View) {
         erase();
@@ -389,6 +419,7 @@ impl Tui {
             for row in 0..spectrum_rows {
                 let level = spectrum_rows - 1 - row;
                 let spans = self.spectrum_row(heights, peaks, level, spectrum_rows, inner);
+
                 self.boxed_row(4 + row as i32, &spans, &b.vert);
             }
             if playlist_height > 0 {
@@ -409,6 +440,7 @@ impl Tui {
                 None => vec![Span::new(" ".repeat(inner), self.roles.filenames)],
             };
             let on_thumb = thumb.as_ref().is_some_and(|t| t.contains(&row));
+
             self.boxed_row(playlist_top + row as i32, &spans,
                            if on_thumb { &self.glyphs.scroll_thumb } else { &b.vert });
         }
@@ -418,6 +450,7 @@ impl Tui {
         }
         self.draw_bottom_border(view, inner);
     }
+
 
     /// A list over the playlist, just above the bottom border: label on the
     /// left, count on the right, the highlighted entry in the cursor role.
@@ -429,6 +462,7 @@ impl Tui {
         let inner = (label_w + count_w + 4).min((self.cols - 2).max(0) as usize);
         // Between the header separator (row 3) and the bottom border
         let visible = items.len().min((self.rows - 6).max(0) as usize);
+
         if inner < 4 || visible == 0 {
             return;
         }
@@ -447,6 +481,7 @@ impl Tui {
                 (self.roles.filenames, self.roles.times)
             };
             let label_room = inner.saturating_sub(count_w + 4);
+
             attron(self.roles.border);
             mvaddstr(y, x0, &b.vert);
             attroff(self.roles.border);
@@ -463,6 +498,7 @@ impl Tui {
         attroff(self.roles.border);
     }
 
+
     /// Width of the header left panel, from the widest each of its pieces
     /// can get, so that it does not move with the repeat mode, the elapsed /
     /// remaining switch or the position: it only changes with the playlist
@@ -477,12 +513,15 @@ impl Tui {
         let time = 1 + fmt_time(view.duration.max(view.time_pos)).width();
         let n = view.tracks.len();
         let position = if n == 0 { 0 } else { format!("{n}/{n}").width() };
+
         (state + time).max(repeat + position) + HEADER_GAP + 2
     }
+
 
     /// One header row: left panel, right panel, each framed by borders.
     fn header_row(&self, y: i32, left: &[Span], right: &[Span]) {
         let b = &self.glyphs.border;
+
         self.boxed_row(y, left, &b.vert);
         put(right);
         attron(self.roles.border);
@@ -490,16 +529,19 @@ impl Tui {
         attroff(self.roles.border);
     }
 
+
     /// The bottom border carries the status line: what is being typed over
     /// the whole width, or else the message (or search reminder) on the left
     /// and the radio mode, sort order and genre filter on the right.
     fn draw_bottom_border(&self, view: &View, inner: usize) {
         let b = &self.glyphs.border;
         let y = self.rows - 1;
+
         if view.command_mode {
             // "┤ " + input + " ├"
             let room = inner.saturating_sub(4);
             let text = input_line(view.command_prompt, view.command_buffer, room);
+
             attron(self.roles.border);
             mvaddstr(y, 0, &format!("{}{} ", b.bot_left, b.title_left));
             attroff(self.roles.border);
@@ -524,6 +566,7 @@ impl Tui {
         attroff(self.roles.border);
     }
 
+
     /// Right panel, first row: " Artist - Title (04:56) ", the duration left
     /// out when it does not fit
     fn title_cell(&self, view: &View, width: usize) -> Vec<Span> {
@@ -533,6 +576,7 @@ impl Tui {
         } else {
             format!(" ({})", fmt_time(view.duration))
         };
+
         if duration.width() + 2 > width {
             duration.clear();
         }
@@ -547,10 +591,12 @@ impl Tui {
         ]
     }
 
+
     /// Right panel, second row: " ▬▬▬▬▬▬▬▬▬ 🔊 70% ", the volume left out
     /// when it does not fit
     fn bar_cell(&self, view: &View, width: usize) -> Vec<Span> {
         let mut volume = self.volume_text(view).unwrap_or_default();
+
         if volume.width() + 3 > width {
             volume.clear();
         }
@@ -567,6 +613,7 @@ impl Tui {
         spans.push(Span::plain(" ".repeat(width.saturating_sub(used))));
         spans
     }
+
 
     /// One row inside the box: left border, `spans`, then `right` (the right
     /// border, or the scrollbar thumb).
@@ -591,8 +638,10 @@ impl Tui {
         } else {
             &g.stop
         };
+
         symbol.to_string()
     }
+
 
     /// Repeat mode: "⟳1", "⟳" or nothing
     fn repeat_text(&self, view: &View) -> String {
@@ -602,6 +651,7 @@ impl Tui {
             RepeatMode::List => self.glyphs.repeat_list.clone(),
         }
     }
+
 
     /// Elapsed (or remaining) time: "01:23" or "-03:33"
     fn time_text(&self, view: &View) -> String {
@@ -614,10 +664,12 @@ impl Tui {
         }
     }
 
+
     /// "🔊 70%", once mpv has told the volume
     fn volume_text(&self, view: &View) -> Option<String> {
         view.volume.map(|v| format!("{} {:.0}%", self.glyphs.volume, v))
     }
+
 
     /// Position of the playing track in the playlist: "7/89"
     fn position_text(&self, view: &View) -> String {
@@ -627,12 +679,14 @@ impl Tui {
             .unwrap_or_default()
     }
 
+
     /// "Artist - Title" of the playing track; for a station, its name and
     /// what it says it plays: "FIP · Artist - Title"
     fn title_text(&self, view: &View) -> String {
         let Some(track) = view.current_index.and_then(|idx| view.tracks.get(idx)) else {
             return String::new();
         };
+
         match view.stream_title {
             Some(title) if view.radio => {
                 format!("{}{}{title}", track.display_name(), self.glyphs.separator)
@@ -641,9 +695,11 @@ impl Tui {
         }
     }
 
+
     /// Radio mode, sort order and genre filter, if any: "artist · rock"
     fn list_info_text(&self, view: &View) -> String {
         let mut parts = Vec::new();
+
         if view.radio {
             parts.push("radio");
         }
@@ -655,6 +711,7 @@ impl Tui {
         }
         parts.join(&self.glyphs.separator)
     }
+
 
     /// The progress bar, `width` cells: played part (and playhead with a 🬋
     /// bar) in the progress role, remaining part in the progress_bg one
@@ -669,11 +726,13 @@ impl Tui {
             Some(h) if self.playhead => {
                 // Shown from the start of playback
                 let h = h.max(1);
+
                 ((h - 1) / 2, Some(if h % 2 == 1 { PLAYHEAD_LEFT } else { PLAYHEAD_RIGHT }))
             }
             Some(h) => (h / 2, None),
         };
         let mut played_text = self.glyphs.progress.repeat(played);
+
         played_text.push_str(tip.unwrap_or(""));
         let remaining = width - played - usize::from(tip.is_some());
         vec![
@@ -682,6 +741,7 @@ impl Tui {
         ]
     }
 
+
     /// One horizontal box border, `inner` cells wide between the corners, with
     /// `title` framed one cell from the left edge (or the right edge if
     /// `on_right`). The title is dropped when it does not fit.
@@ -689,6 +749,7 @@ impl Tui {
         let b = &self.glyphs.border;
         let framed = format!("{} {} {}", b.title_left, title, b.title_right);
         let len = framed.width();
+
         if title.is_empty() || len + 2 > inner {
             return format!("{left}{}{right}", b.horiz.repeat(inner));
         }
@@ -696,12 +757,14 @@ impl Tui {
         format!("{left}{}{framed}{}{right}", b.horiz.repeat(before), b.horiz.repeat(after))
     }
 
+
     /// Number of key lines the help overlay can show at once.
     /// Rows of the spectrum analyzer when `shown`: none on a screen too
     /// small for the player and 4 list rows; at most those 4 rows, which it
     /// then covers.
     pub fn spectrum_rows(&self, shown: bool) -> usize {
         let list_area = (self.rows - 5).max(0) as usize;
+
         if !shown || list_area < 4 {
             0
         } else {
@@ -709,23 +772,28 @@ impl Tui {
         }
     }
 
+
     /// Rows left to the playlist, below the analyzer and its separator.
     pub fn playlist_rows(&self, spectrum_shown: bool) -> usize {
         let list_area = (self.rows - 5).max(0) as usize;
         let spectrum = self.spectrum_rows(spectrum_shown);
         let separator = usize::from(spectrum > 0 && list_area > spectrum);
+
         list_area - spectrum - separator
     }
+
 
     /// Bars of the spectrum analyzer across the screen: one per column, or
     /// two columns and a gap each, inside a blank cell on each side.
     pub fn spectrum_bar_count(&self) -> usize {
         let room = ((self.cols - 4).max(0)) as usize;
+
         match self.spectrum_bar_width {
             1 => room,
             _ => (room + 1) / 3,
         }
     }
+
 
     /// One row of the spectrum analyzer, `level` rows above its bottom (0),
     /// out of `rows`: each bar's cell for that row, colored by its height in
@@ -741,6 +809,7 @@ impl Tui {
         let zone = self.roles.spectrum[if middle < 0.25 { 0 } else if middle < 0.5 { 1 } else { 2 }];
         let mut spans = vec![Span::plain(" ")];
         let mut used = 1;
+
         for (i, (&height, &peak)) in heights.iter().zip(peaks).enumerate() {
             let filled = (height * total).round() as usize;
             let fill = filled.saturating_sub(level * steps);
@@ -755,6 +824,7 @@ impl Tui {
                 Span::plain(" ")
             };
             let repeat = if self.spectrum_bar_width == 1 { 1 } else { 2 };
+
             for _ in 0..repeat {
                 spans.push(Span::new(cell.text.clone(), cell.attr));
             }
@@ -768,15 +838,18 @@ impl Tui {
         spans
     }
 
+
     pub fn help_visible_lines(&self) -> usize {
         // 2 rows for the box borders
         (self.rows - 2).max(0) as usize
     }
 
+
     /// Largest useful scroll offset for the help overlay.
     pub fn help_max_scroll(&self) -> usize {
         KEYS.len().saturating_sub(self.help_visible_lines())
     }
+
 
     /// Draw the key help as a centered box over the current screen,
     /// starting at the `scroll`-th key.
@@ -787,6 +860,7 @@ impl Tui {
         // " key  desc " inside the borders
         let inner = (key_w + desc_w + 4).min((self.cols - 2).max(0) as usize);
         let visible = KEYS.len().min(self.help_visible_lines());
+
         if inner < 4 || visible == 0 {
             return;
         }
@@ -806,6 +880,7 @@ impl Tui {
 
         for (row, (key, desc)) in KEYS.iter().skip(scroll).take(visible).enumerate() {
             let y = y0 + 1 + row as i32;
+
             attron(self.roles.border);
             mvaddstr(y, x0, &b.vert);
             attroff(self.roles.border);
@@ -829,21 +904,25 @@ impl Tui {
     }
 }
 
+
 /// A piece of text drawn with the given attributes.
 struct Span {
     text: String,
     attr: attr_t,
 }
 
+
 impl Span {
     fn new(text: impl Into<String>, attr: attr_t) -> Self {
         Span { text: text.into(), attr }
     }
 
+
     fn plain(text: impl Into<String>) -> Self {
         Span::new(text, 0)
     }
 }
+
 
 /// Draw `spans` from the current position.
 fn put(spans: &[Span]) {
@@ -854,6 +933,7 @@ fn put(spans: &[Span]) {
     }
 }
 
+
 /// Column widths of the playlist rows, shared by all rows of a frame.
 struct ListColumns {
     artist: usize,
@@ -861,6 +941,7 @@ struct ListColumns {
     /// 0 when the genre column is hidden
     genre: usize,
 }
+
 
 impl ListColumns {
     /// For rows `inner` cells wide. Genre column, if shown: up to a quarter
@@ -879,6 +960,7 @@ impl ListColumns {
         } else {
             0
         };
+
         if genre > 0 {
             names -= genre + 2;
         }
@@ -887,6 +969,7 @@ impl ListColumns {
         ListColumns { artist, title, genre }
     }
 }
+
 
 /// One playlist row: markers, artist and title columns, duration.
 fn track_row(view: &View, idx: usize, columns: &ListColumns, glyphs: &Glyphs,
@@ -920,6 +1003,7 @@ fn track_row(view: &View, idx: usize, columns: &ListColumns, glyphs: &Glyphs,
     } else {
         fit_str(&track.title, columns.title)
     };
+
     if columns.genre > 0 {
         names.push_str("  ");
         names.push_str(&fit_str(&track.genre, columns.genre));
@@ -930,15 +1014,19 @@ fn track_row(view: &View, idx: usize, columns: &ListColumns, glyphs: &Glyphs,
     ]
 }
 
+
 /// Least gap between the two pieces of a header left panel row
 const HEADER_GAP: usize = 2;
+
 
 /// " left   right ": `left` and `right` spread over `width` cells, with a
 /// blank cell on each side.
 fn spread(left: Span, right: Span, width: usize) -> Vec<Span> {
     let used = left.text.width() + right.text.width() + 2;
+
     if used > width {
         let text = fit_str(&format!(" {}", left.text), width);
+
         return vec![Span::new(text, left.attr)];
     }
     vec![
@@ -949,6 +1037,7 @@ fn spread(left: Span, right: Span, width: usize) -> Vec<Span> {
         Span::plain(" "),
     ]
 }
+
 
 /// `s` cut to `max_width` cells, ending with "…" when shortened.
 fn ellipsize(s: &str, max_width: usize) -> String {
@@ -961,6 +1050,7 @@ fn ellipsize(s: &str, max_width: usize) -> String {
     }
 }
 
+
 fn fmt_time(secs: f64) -> String {
     if secs < 0.0 || secs.is_nan() {
         return "--:--".to_string();
@@ -969,12 +1059,14 @@ fn fmt_time(secs: f64) -> String {
     format!("{:02}:{:02}", s / 60, s % 60)
 }
 
+
 /// The only bar cell that gets a playhead
 const PLAYHEAD_CELL: &str = "🬋";
 /// Playhead on the left half of a cell
 const PLAYHEAD_LEFT: &str = "▌";
 /// Playhead on the right half of a cell, its left half played
 const PLAYHEAD_RIGHT: &str = "🬫";
+
 
 /// Number of half cells, out of `2 * width`, covered by `pos` out of
 /// `total`. None if the duration is unknown or there is no room.
@@ -1000,9 +1092,11 @@ fn scrollbar_thumb(total: usize, height: usize, offset: usize) -> Option<std::op
     Some(start..start + size)
 }
 
+
 /// Longest prefix of `s` that fits in `max_width` terminal cells.
 fn truncate_str(s: &str, max_width: usize) -> String {
     let mut width = 0;
+
     s.chars()
         .take_while(|c| {
             width += c.width().unwrap_or(0);
@@ -1010,6 +1104,7 @@ fn truncate_str(s: &str, max_width: usize) -> String {
         })
         .collect()
 }
+
 
 /// Longest suffix of `s` that fits in `max_width` terminal cells.
 fn tail_str(s: &str, max_width: usize) -> String {
@@ -1021,9 +1116,11 @@ fn tail_str(s: &str, max_width: usize) -> String {
             width <= max_width
         })
         .collect();
+
     tail.reverse();
     tail.into_iter().collect()
 }
+
 
 /// Prompt and typed text for a `width`-cell line, keeping a free cell for
 /// the cursor. Text too long to fit loses its start, so that what is being
@@ -1032,6 +1129,7 @@ fn tail_str(s: &str, max_width: usize) -> String {
 fn input_line(prompt: &str, buffer: &str, width: usize) -> String {
     let room = width.saturating_sub(1);
     let line = format!("{prompt}{buffer}");
+
     if line.width() <= room {
         line
     } else if prompt.width() < room / 2 {
@@ -1041,11 +1139,13 @@ fn input_line(prompt: &str, buffer: &str, width: usize) -> String {
     }
 }
 
+
 /// `s` truncated or padded with spaces to exactly `width` terminal cells.
 /// A wide character that would straddle the edge is replaced by padding.
 fn fit_str(s: &str, width: usize) -> String {
     let mut fitted = truncate_str(s, width);
     let used = fitted.width();
+
     fitted.push_str(&" ".repeat(width - used));
     fitted
 }

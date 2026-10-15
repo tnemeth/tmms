@@ -5,10 +5,13 @@
 use std::path::Path;
 use std::process::Command;
 
+
 fn git(args: &[&str]) -> Option<String> {
     let output = Command::new("git").args(args).output().ok()?;
+
     output.status.success().then(|| String::from_utf8_lossy(&output.stdout).trim().to_string())
 }
+
 
 fn main() {
     let branch = match git(&["rev-parse", "--abbrev-ref", "HEAD"]) {
@@ -23,6 +26,7 @@ fn main() {
         Some(_) => "dirty",
         None => "unknown",
     };
+
     println!("cargo:rustc-env=TMMS_GIT_BRANCH={branch}");
     println!("cargo:rustc-env=TMMS_GIT_COMMIT={commit}");
     println!("cargo:rustc-env=TMMS_GIT_STATE={state}");

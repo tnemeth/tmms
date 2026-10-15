@@ -7,7 +7,9 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
+
 const SOCKET_NAME: &str = "tmms-mpv.sock";
+
 
 #[derive(Debug)]
 pub enum PlayerEvent {
@@ -24,6 +26,7 @@ pub enum PlayerEvent {
     Error(String),
 }
 
+
 pub struct Player {
     pub process: Option<Child>,
     pub stream: Option<UnixStream>,
@@ -34,10 +37,12 @@ pub struct Player {
     next_request_id: AtomicU64,
 }
 
+
 fn is_termux() -> bool {
     std::env::var("TERMUX_VERSION").is_ok()
         || std::path::Path::new("/data/data/com.termux").exists()
 }
+
 
 /// Seconds of sound mpv decodes ahead of the audio output: `configured`
 /// (the `audio_buffer` setting), or else 1 s on Termux, where the sound
@@ -47,9 +52,11 @@ fn audio_buffer(configured: Option<f64>, termux: bool) -> Option<f64> {
     configured.or(termux.then_some(1.0))
 }
 
+
 /// Return the value of `var` if it names an existing directory.
 fn env_dir(var: &str) -> Option<PathBuf> {
     let value = std::env::var(var).ok()?;
+
     if value.is_empty() {
         return None;
     }
@@ -61,6 +68,7 @@ fn env_dir(var: &str) -> Option<PathBuf> {
     }
 }
 
+
 /// Path of the mpv IPC socket, resolved at runtime.
 ///
 /// `/tmp` does not exist on Android/Termux (and the root filesystem is
@@ -71,12 +79,15 @@ pub fn socket_path() -> PathBuf {
     let dir = env_dir("XDG_RUNTIME_DIR")
         .or_else(|| env_dir("TMPDIR"))
         .unwrap_or_else(|| PathBuf::from("/tmp"));
+
     dir.join(SOCKET_NAME)
 }
+
 
 impl Player {
     pub fn new() -> Self {
         let (tx, rx) = std::sync::mpsc::channel();
+
         Player {
             process: None,
             stream: None,
@@ -87,10 +98,12 @@ impl Player {
         }
     }
 
+
     /// Report a failure to the UI through the event channel.
     fn fail(&self, message: String) {
         let _ = self.sender.send(PlayerEvent::Error(message));
     }
+
 
     /// Start mpv. This only forks and execs: mpv needs time to create its IPC
     /// socket, and `wait_ready()` is what waits for it. Keeping the two apart
@@ -134,6 +147,7 @@ impl Player {
         }
     }
 
+
     /// Wait for the socket spawned mpv is supposed to create, then connect to
     /// it. Does nothing if mpv never started.
     pub fn wait_ready(&mut self) {
@@ -165,8 +179,10 @@ impl Player {
         self.connect();
     }
 
+
     fn connect(&mut self) {
         let mut last_error = None;
+
         for _ in 0..10 {
             match UnixStream::connect(&self.socket) {
                 Ok(stream) => {
@@ -177,6 +193,7 @@ impl Player {
                             return;
                         }
                     };
+
                     self.stream = Some(write_half);
                     let tx = self.sender.clone();
                     let _ = tx.send(PlayerEvent::Connected);
@@ -200,6 +217,7 @@ impl Player {
         ));
     }
 
+
     /// Whether the IPC channel to mpv is usable. Without it every command is
     /// silently dropped and no sound is ever produced.
     #[allow(dead_code)]
@@ -207,19 +225,23 @@ impl Player {
         self.stream.is_some()
     }
 
+
     #[allow(dead_code)]
     pub fn next_request_id(&self) -> u64 {
         self.next_request_id.fetch_add(1, Ordering::SeqCst)
     }
+
 
     /// Write one command to mpv; fails when not connected.
     pub fn send_command(&self, cmd: &Value) -> std::io::Result<()> {
         let mut stream = self.stream.as_ref()
             .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::NotConnected, "mpv not connected"))?;
         let mut json = cmd.to_string();
+
         json.push('\n');
         stream.write_all(json.as_bytes())
     }
+
 
     #[allow(dead_code)]
     pub fn send_command_with_id(&self, args: &[Value]) -> std::io::Result<u64> {
@@ -228,6 +250,7 @@ impl Player {
             "command": args,
             "request_id": id,
         });
+
         // Make sure request_id is included
         if let Value::Object(ref mut map) = obj {
             map.insert("request_id".to_string(), Value::Number(id.into()));
@@ -236,11 +259,13 @@ impl Player {
         Ok(id)
     }
 
+
     pub fn load_file(&self, path: &str) {
         let _ = self.send_command(&serde_json::json!({
             "command": ["loadfile", path, "replace"]
         }));
     }
+
 
     /// Load `path` paused at `start` seconds. Named arguments work with mpv
     /// before and after 0.38, which inserted an `index` argument before
@@ -256,6 +281,7 @@ impl Player {
         }));
     }
 
+
     /// Stop playback, unloading the current file.
     pub fn stop(&self) {
         let _ = self.send_command(&serde_json::json!({
@@ -263,11 +289,13 @@ impl Player {
         }));
     }
 
+
     pub fn toggle_pause(&self) {
         let _ = self.send_command(&serde_json::json!({
             "command": ["cycle", "pause"]
         }));
     }
+
 
     pub fn set_pause(&self, pause: bool) {
         let _ = self.send_command(&serde_json::json!({
@@ -275,11 +303,13 @@ impl Player {
         }));
     }
 
+
     pub fn seek(&self, seconds: f64) {
         let _ = self.send_command(&serde_json::json!({
             "command": ["seek", seconds, "relative"]
         }));
     }
+
 
     #[allow(dead_code)]
     pub fn request_time_pos(&self) -> std::io::Result<u64> {
@@ -289,6 +319,7 @@ impl Player {
         ])
     }
 
+
     #[allow(dead_code)]
     pub fn request_duration(&self) -> std::io::Result<u64> {
         self.send_command_with_id(&[
@@ -296,6 +327,7 @@ impl Player {
             Value::String("duration".to_string()),
         ])
     }
+
 
     #[allow(dead_code)]
     pub fn request_pause_state(&self) -> std::io::Result<u64> {
@@ -305,12 +337,14 @@ impl Player {
         ])
     }
 
+
     /// Set the volume, in percent.
     pub fn set_volume(&self, volume: f64) {
         let _ = self.send_command(&serde_json::json!({
             "command": ["set_property", "volume", volume]
         }));
     }
+
 
     /// Change the volume by `delta` percent (mpv clamps it to 0..volume-max),
     /// then ask for the new value.
@@ -321,12 +355,14 @@ impl Player {
         self.request_volume();
     }
 
+
     pub fn request_volume(&self) {
         let _ = self.send_command(&serde_json::json!({
             "command": ["get_property", "volume"],
             "request_id": 103u64
         }));
     }
+
 
     /// Ask for the title the playing stream sends (its ICY title)
     pub fn request_stream_title(&self) {
@@ -335,6 +371,7 @@ impl Player {
             "request_id": 104u64
         }));
     }
+
 
     pub fn poll_time_pos(&self) {
         // Simple fire-and-forget time poll
@@ -352,9 +389,11 @@ impl Player {
         }));
     }
 
+
     /// Stop mpv and wait for it. Does nothing the second time.
     pub fn quit(&mut self) {
         let Some(mut child) = self.process.take() else { return };
+
         if self.send_command(&serde_json::json!({"command": ["quit"]})).is_err() {
             // Not connected: mpv cannot be asked to quit, stop it
             let _ = child.kill();
@@ -365,6 +404,7 @@ impl Player {
     }
 }
 
+
 impl Drop for Player {
     /// mpv would otherwise outlive tmms, after a panic for instance
     fn drop(&mut self) {
@@ -372,8 +412,10 @@ impl Drop for Player {
     }
 }
 
+
 fn reader_thread(stream: UnixStream, tx: std::sync::mpsc::Sender<PlayerEvent>) {
     let reader = BufReader::new(stream);
+
     for line in reader.lines() {
         let line = match line {
             Ok(l) => l,
@@ -382,6 +424,7 @@ fn reader_thread(stream: UnixStream, tx: std::sync::mpsc::Sender<PlayerEvent>) {
                 return;
             }
         };
+
         if line.is_empty() {
             continue;
         }
@@ -393,6 +436,7 @@ fn reader_thread(stream: UnixStream, tx: std::sync::mpsc::Sender<PlayerEvent>) {
                             .and_then(|r| r.as_str())
                             .unwrap_or("unknown")
                             .to_string();
+
                         let _ = tx.send(PlayerEvent::EndFile { reason });
                     }
                     "property-change" => {
@@ -421,6 +465,7 @@ fn reader_thread(stream: UnixStream, tx: std::sync::mpsc::Sender<PlayerEvent>) {
                 }
             } else if let Some(req_id) = val.get("request_id").and_then(|r| r.as_u64()) {
                 let data = val.get("data").cloned().unwrap_or(Value::Null);
+
                 // Handle the specific request_ids used for polling
                 match req_id {
                     100 => {
@@ -446,6 +491,7 @@ fn reader_thread(stream: UnixStream, tx: std::sync::mpsc::Sender<PlayerEvent>) {
                     // Unavailable (no stream) or empty (none sent): no title
                     104 => {
                         let title = data.as_str().filter(|t| !t.is_empty()).map(String::from);
+
                         let _ = tx.send(PlayerEvent::StreamTitle(title));
                     }
                     _ => {
@@ -458,9 +504,11 @@ fn reader_thread(stream: UnixStream, tx: std::sync::mpsc::Sender<PlayerEvent>) {
     let _ = tx.send(PlayerEvent::Disconnected);
 }
 
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
 
     #[test]
     fn audio_buffer_defaults_to_one_second_on_termux() {
