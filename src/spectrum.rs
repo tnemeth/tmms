@@ -167,6 +167,18 @@ pub struct Analysis {
     cancel: Arc<AtomicBool>,
 }
 
+/// Run the calling thread, and the processes it starts (ffmpeg), at the
+/// lowest priority: the analysis must not take the CPU from mpv, whose
+/// sound would break up on a slow device. On Linux and Android the nice
+/// value is per thread, so the rest of tmms keeps its own.
+fn lower_priority() {
+    // SAFETY: plain system calls on the calling thread
+    unsafe {
+        let tid = libc::syscall(libc::SYS_gettid) as libc::id_t;
+        libc::setpriority(libc::PRIO_PROCESS as _, tid, 19);
+    }
+}
+
 impl Analysis {
     pub fn start(path: PathBuf) -> Self {
         let shared = Arc::new(Mutex::new(Shared { spectrum: None, state: AnalysisState::Running }));
@@ -174,6 +186,7 @@ impl Analysis {
         let (thread_shared, thread_cancel, thread_path) =
             (Arc::clone(&shared), Arc::clone(&cancel), path.clone());
         std::thread::spawn(move || {
+            lower_priority();
             let result = analyze_file(&thread_path, &thread_cancel, |spectrum| {
                 let mut shared = thread_shared.lock().unwrap_or_else(|e| e.into_inner());
                 match &mut shared.spectrum {
@@ -470,6 +483,19 @@ fn analyze_with_ffmpeg(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn analysis_thread_runs_at_the_lowest_priority() {
+        let nice = |tid: libc::id_t| unsafe { libc::getpriority(libc::PRIO_PROCESS as _, tid) };
+        let main_tid = unsafe { libc::syscall(libc::SYS_gettid) } as libc::id_t;
+        let before = nice(main_tid);
+        let lowered = std::thread::spawn(move || {
+            lower_priority();
+            nice(unsafe { libc::syscall(libc::SYS_gettid) } as libc::id_t)
+        }).join().unwrap();
+        assert_eq!(lowered, 19);
+        assert_eq!(nice(main_tid), before, "the other threads keep theirs");
+    }
 
     /// `seconds` of a sine at `hz` and `amplitude`, sampled at `rate`
     fn sine(hz: f32, amplitude: f32, seconds: f32, rate: u32) -> Vec<f32> {
