@@ -45,6 +45,11 @@
 # added, removed or retagged are merged in (default true).
 # watch_playlist = true
 
+# Seconds of sound mpv decodes ahead, from 0.05 to 10 (default: 1 on Termux,
+# where a shorter one lets the sound break up when the phone gets busy; mpv's
+# own 0.2 elsewhere). A longer one delays the volume keys.
+# audio_buffer = 1
+
 # Spectrum analyzer, under the header (the v key shows / hides it): the
 # frequency bands of the playing track, analyzed ahead (MP3, FLAC, Ogg Vorbis,
 # WAV, AAC, ALAC; other formats through the ffmpeg command when installed).

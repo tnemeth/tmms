@@ -186,7 +186,7 @@ impl App {
     pub fn new(config: Config, initial_path: Option<PathBuf>, config_errors: Vec<String>) -> Self {
         let spectrum_shown = config.spectrum;
         let mut player = Player::new();
-        player.spawn();
+        player.spawn(config.audio_buffer);
 
         let tui = Tui::new(&config);
 

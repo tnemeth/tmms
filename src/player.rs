@@ -39,6 +39,14 @@ fn is_termux() -> bool {
         || std::path::Path::new("/data/data/com.termux").exists()
 }
 
+/// Seconds of sound mpv decodes ahead of the audio output: `configured`
+/// (the `audio_buffer` setting), or else 1 s on Termux, where the sound
+/// breaks up with mpv's 0.2 s as soon as the phone gets busy; elsewhere
+/// mpv's own, which keeps the volume keys quick.
+fn audio_buffer(configured: Option<f64>, termux: bool) -> Option<f64> {
+    configured.or(termux.then_some(1.0))
+}
+
 /// Return the value of `var` if it names an existing directory.
 fn env_dir(var: &str) -> Option<PathBuf> {
     let value = std::env::var(var).ok()?;
@@ -87,7 +95,8 @@ impl Player {
     /// Start mpv. This only forks and execs: mpv needs time to create its IPC
     /// socket, and `wait_ready()` is what waits for it. Keeping the two apart
     /// lets the caller do useful work (scanning the playlist) while mpv boots.
-    pub fn spawn(&mut self) {
+    /// `buffer`: the `audio_buffer` setting.
+    pub fn spawn(&mut self, buffer: Option<f64>) {
         // A socket file left behind by a previous run would satisfy the wait
         // loop in wait_ready() while no mpv is listening on it, so drop it
         // first.
@@ -106,8 +115,13 @@ impl Player {
         // option either: it goes through JNI and needs a Java VM in the
         // process, which a terminal mpv does not have. OpenSL ES is the
         // backend that works there.
-        if is_termux() {
+        let termux = is_termux();
+        if termux {
             args.push("--ao=opensles");
+        }
+        let buffer_arg = audio_buffer(buffer, termux).map(|s| format!("--audio-buffer={s}"));
+        if let Some(arg) = &buffer_arg {
+            args.push(arg);
         }
         match Command::new("mpv")
             .args(&args)
@@ -442,4 +456,17 @@ fn reader_thread(stream: UnixStream, tx: std::sync::mpsc::Sender<PlayerEvent>) {
         }
     }
     let _ = tx.send(PlayerEvent::Disconnected);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn audio_buffer_defaults_to_one_second_on_termux() {
+        assert_eq!(audio_buffer(None, true), Some(1.0));
+        assert_eq!(audio_buffer(None, false), None, "mpv's own");
+        assert_eq!(audio_buffer(Some(0.5), true), Some(0.5));
+        assert_eq!(audio_buffer(Some(2.0), false), Some(2.0));
+    }
 }

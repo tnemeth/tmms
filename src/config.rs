@@ -210,6 +210,9 @@ pub struct Config {
     pub radios: PathBuf,
     /// Follow the changes of the playlist source (m3u file or directory)
     pub watch_playlist: bool,
+    /// Seconds of sound mpv decodes ahead; None: the default of the platform
+    /// (see `player::audio_buffer`)
+    pub audio_buffer: Option<f64>,
     /// Spectrum analyzer shown at startup (the v key toggles it)
     pub spectrum: bool,
     /// Rows of the spectrum analyzer
@@ -246,6 +249,7 @@ impl Default for Config {
             library: None,
             radios: default_radios(),
             watch_playlist: true,
+            audio_buffer: None,
             spectrum: false,
             spectrum_height: 4,
             spectrum_bar_width: 1,
@@ -367,6 +371,11 @@ impl Config {
                 "watch_playlist" => match value.as_bool() {
                     Some(b) => self.watch_playlist = b,
                     None => errors.push(format!("{key}: expected true or false")),
+                },
+                // An integer is fine too: "audio_buffer = 1"
+                "audio_buffer" => match value.as_float().or_else(|| value.as_integer().map(|n| n as f64)) {
+                    Some(s) if (0.05..=10.0).contains(&s) => self.audio_buffer = Some(s),
+                    _ => errors.push(format!("{key}: expected seconds from 0.05 to 10")),
                 },
                 "colors" => match value.as_table() {
                     Some(colors) => self.colors.apply(colors, errors),
@@ -906,6 +915,21 @@ mod tests {
         assert_eq!(offset("spectrum_offset = 5001"), (0, 1));
         // Its absolute value overflows: refused, not a panic
         assert_eq!(offset("spectrum_offset = -9223372036854775808"), (0, 1));
+    }
+
+    #[test]
+    fn audio_buffer_bounds() {
+        let buffer = |setting: &str| {
+            let mut config = Config::default();
+            let mut errors = Vec::new();
+            config.apply(&setting.parse().unwrap(), Source::Config, &mut errors);
+            (config.audio_buffer, errors.len())
+        };
+        assert_eq!(buffer("audio_buffer = 0.5"), (Some(0.5), 0));
+        assert_eq!(buffer("audio_buffer = 2"), (Some(2.0), 0), "an integer");
+        assert_eq!(buffer("audio_buffer = 0.01"), (None, 1));
+        assert_eq!(buffer("audio_buffer = 11"), (None, 1));
+        assert_eq!(buffer("audio_buffer = \"1\""), (None, 1));
     }
 
     #[test]

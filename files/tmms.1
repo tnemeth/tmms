@@ -280,6 +280,11 @@ and
 .TP
 .BI watch_playlist " = true\fR|\fPfalse"
 Follow the changes of the loaded directory or playlist.
+.TP
+.BI audio_buffer " = seconds"
+Sound mpv decodes ahead, from 0.05 to 10 (default: 1 on Termux, where a
+shorter one lets the sound break up; mpv's own elsewhere).
+A longer one delays the volume keys.
 .PP
 Settings apply in this order: defaults, style theme, color theme,
 .IR config.toml ,
