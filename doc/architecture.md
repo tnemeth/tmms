@@ -792,6 +792,12 @@ path makes mpv fail to create the socket. Every IPC command is then dropped by
 `is_termux()` detects the platform through `$TERMUX_VERSION` or the presence of
 `/data/data/com.termux`.
 
+On Termux, mpv also gets `--audio-buffer=1` unless `audio_buffer` says
+otherwise (`player::audio_buffer`), and the spectrum analysis runs at nice 19:
+both keep the sound from breaking up when the phone is busy. Neither helps when
+Android puts the phone to sleep, the screen off; `termux-wake-lock` prevents
+it, and the user runs it.
+
 ### Tag reading
 
 Tags are read with `lofty` for every track of a playlist before the first

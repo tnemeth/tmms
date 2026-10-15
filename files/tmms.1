@@ -335,6 +335,14 @@ The spectrum analyzer decodes the playing track itself: MP3, FLAC, Ogg
 Vorbis, WAV, AAC and ALAC directly, other formats (Opus, WMA) through
 .BR ffmpeg (1)
 when it is installed.
+.PP
+On Termux, Android may put the phone to sleep while tmms plays, the screen
+off: the sound then drops or fades.
+.B termux\-wake\-lock
+keeps it awake, until
+.BR termux\-wake\-unlock .
+If the sound still breaks up, try a longer
+.BR audio_buffer .
 .SH SEE ALSO
 .BR mpv (1),
 .BR ffmpeg (1)
