@@ -236,13 +236,15 @@ impl App {
         app.last_station = saved.radio_station.as_ref().map(PathBuf::from);
         let radio = initial_path.is_none() && saved.mode == Mode::Radio;
         // A path given on the command line, or else the last session, or
-        // else the library of config.toml
-        if let Some(path) = initial_path {
+        // else the library of config.toml. The session is resumed in its
+        // playlist, also when given on the command line.
+        let given = initial_path.as_deref().map(absolute);
+        let session = saved.playlist_path.as_deref()
+            .map(|p| absolute(Path::new(p)))
+            .filter(|p| p.exists());
+        if let Some((path, resume)) = startup_playlist(given, session) {
             app.load_playlist_from(&path);
-        } else {
-            let session = saved.playlist_path.as_ref().map(PathBuf::from).filter(|p| p.exists());
-            if let Some(pb) = session {
-                app.load_playlist_from(&pb);
+            if resume {
                 app.restore_tracks(&saved);
                 if let Some(idx) = app.list.current_index {
                     // On screen, centered like `j` does: no filter is on yet,
@@ -251,9 +253,9 @@ impl App {
                     app.list.scroll_offset = idx.saturating_sub(app.playlist_height() / 2);
                     app.clamp_scroll();
                 }
-            } else if let Some(library) = app.config.library.clone() {
-                app.load_playlist_from(&library);
             }
+        } else if let Some(library) = app.config.library.clone() {
+            app.load_playlist_from(&library);
         }
 
         // mpv has been booting while the playlist was being scanned; only now
@@ -1615,6 +1617,19 @@ fn absolute(path: &Path) -> PathBuf {
     full.components().collect()
 }
 
+/// The playlist to load at startup, and whether to resume the last session
+/// in it: the path `given` on the command line, resumed if it is the
+/// session's; else the `session` one, resumed. Both are absolute.
+fn startup_playlist(given: Option<PathBuf>, session: Option<PathBuf>) -> Option<(PathBuf, bool)> {
+    match given {
+        Some(path) => {
+            let resume = session.as_ref() == Some(&path);
+            Some((path, resume))
+        }
+        None => session.map(|path| (path, true)),
+    }
+}
+
 /// Last component of `path` for messages, or the whole path if it has none
 /// (such as "/").
 fn file_name(path: &Path) -> String {
@@ -1701,6 +1716,16 @@ mod tests {
         assert_eq!(absolute(Path::new("./m/pl.m3u")), cwd.join("m/pl.m3u"));
         assert_eq!(absolute(Path::new("/m/./pl.m3u")), PathBuf::from("/m/pl.m3u"));
         assert_eq!(absolute(Path::new("/m/")), PathBuf::from("/m"), "trailing slash");
+    }
+
+    #[test]
+    fn given_playlist_resumes_the_session_if_it_is_its() {
+        let (pl, other) = (PathBuf::from("/m/pl.m3u"), PathBuf::from("/m/other.m3u"));
+        assert_eq!(startup_playlist(Some(pl.clone()), Some(pl.clone())), Some((pl.clone(), true)));
+        assert_eq!(startup_playlist(Some(other.clone()), Some(pl.clone())), Some((other.clone(), false)));
+        assert_eq!(startup_playlist(Some(other.clone()), None), Some((other, false)));
+        assert_eq!(startup_playlist(None, Some(pl.clone())), Some((pl, true)));
+        assert_eq!(startup_playlist(None, None), None);
     }
 
     #[test]
