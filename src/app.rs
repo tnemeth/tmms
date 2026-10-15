@@ -429,7 +429,10 @@ impl App {
         self.paused = false;
     }
 
+    /// Load the playlist of `path`, kept as an absolute path: the session
+    /// saves it, and the next launch may start from another directory.
     pub fn load_playlist_from(&mut self, path: &Path) {
+        let path = &absolute(path);
         let entries = playlist::source_entries(path);
         let files = entries.iter().map(|(p, _)| (p.clone(), mtime(p))).collect();
         self.list.tracks = playlist::load_entries(entries);
@@ -992,7 +995,7 @@ impl App {
             CommandAction::InsertFile => {
                 let path = PathBuf::from(&input);
                 if path.exists() {
-                    let new_tracks = playlist::load_playlist(&path);
+                    let new_tracks = playlist::load_playlist(&absolute(&path));
                     let insert_pos = self.list.cursor.min(self.list.tracks.len());
                     let count = new_tracks.len();
                     for (i, t) in new_tracks.into_iter().enumerate() {
@@ -1600,6 +1603,18 @@ fn playlist_only(ch: i32) -> bool {
         || char::from_u32(ch as u32).is_some_and(|c| "lrsiSLm ".contains(c))
 }
 
+/// `path` from the root: relative to the current directory if it is
+/// relative, without its `.` components. Symbolic links are not resolved, so
+/// the tracks keep the paths of the playlist source.
+fn absolute(path: &Path) -> PathBuf {
+    let full = if path.is_absolute() {
+        path.to_path_buf()
+    } else {
+        std::env::current_dir().map_or_else(|_| path.to_path_buf(), |dir| dir.join(path))
+    };
+    full.components().collect()
+}
+
 /// Last component of `path` for messages, or the whole path if it has none
 /// (such as "/").
 fn file_name(path: &Path) -> String {
@@ -1677,6 +1692,15 @@ mod tests {
         assert_eq!(selected, HashSet::from([0]), "positions beyond the list are dropped");
         let beyond = state::State { current_index: Some(7), ..saved };
         assert_eq!(saved_tracks(&tracks, &beyond).0, None);
+    }
+
+    #[test]
+    fn playlist_paths_are_made_absolute() {
+        let cwd = std::env::current_dir().unwrap();
+        assert_eq!(absolute(Path::new("pl.m3u")), cwd.join("pl.m3u"));
+        assert_eq!(absolute(Path::new("./m/pl.m3u")), cwd.join("m/pl.m3u"));
+        assert_eq!(absolute(Path::new("/m/./pl.m3u")), PathBuf::from("/m/pl.m3u"));
+        assert_eq!(absolute(Path::new("/m/")), PathBuf::from("/m"), "trailing slash");
     }
 
     #[test]
