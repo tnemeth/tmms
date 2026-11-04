@@ -592,7 +592,7 @@ impl Tui {
     }
 
 
-    /// Right panel, second row: " ▬▬▬▬▬▬▬▬▬ ♪ 70% ", the volume left out
+    /// Right panel, second row: " ▬▬▬▬▬▬▬▬▬ ♪  70% ", the volume left out
     /// when it does not fit
     fn bar_cell(&self, view: &View, width: usize) -> Vec<Span> {
         let mut volume = self.volume_text(view).unwrap_or_default();
@@ -665,9 +665,11 @@ impl Tui {
     }
 
 
-    /// "♪ 70%", once mpv has told the volume
+    /// "♪  70%", once mpv has told the volume. The number is right-aligned
+    /// on 3 columns (mpv caps it at volume-max, 130 by default), so the
+    /// progress bar keeps its width from 0% to 100%.
     fn volume_text(&self, view: &View) -> Option<String> {
-        view.volume.map(|v| format!("{} {:.0}%", self.glyphs.volume, v))
+        view.volume.map(|v| format!("{} {:>3.0}%", self.glyphs.volume, v))
     }
 
 
