@@ -114,7 +114,7 @@ impl Default for GlyphsConfig {
             stop: "■".into(),
             repeat_track: "⟳1".into(),
             repeat_list: "⟳".into(),
-            volume: "🔊".into(),
+            volume: "♪".into(),
             separator: " · ".into(),
             playing: "> ".into(),
             selected: "+".into(),
