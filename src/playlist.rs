@@ -246,7 +246,7 @@ fn parse_m3u(path: &Path) -> Vec<Entry> {
 }
 
 
-pub fn save_m3u(path: &Path, tracks: &[Track]) -> std::io::Result<()> {
+pub fn save_m3u<'a>(path: &Path, tracks: impl IntoIterator<Item = &'a Track>) -> std::io::Result<()> {
     use std::io::Write;
     let mut f = std::fs::File::create(path)?;
     writeln!(f, "#EXTM3U")?;
