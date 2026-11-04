@@ -1490,6 +1490,13 @@ impl App {
                     }
                     self.move_cursor_down();
                 }
+                // c: clear the selection
+                x if x == 'c' as i32 => {
+                    let n = self.list.selected.len();
+
+                    self.list.selected.clear();
+                    self.info(format!("{n} selected track(s) unselected"));
+                }
                 // Up arrow
                 KEY_UP => {
                     self.move_cursor_up();
@@ -1785,7 +1792,7 @@ fn saved_tracks(tracks: &[Track], saved: &state::State) -> (Option<usize>, HashS
 /// selection, loading, saving, inserting, remaining time.
 fn playlist_only(ch: i32) -> bool {
     matches!(ch, KEY_LEFT | KEY_RIGHT)
-        || char::from_u32(ch as u32).is_some_and(|c| "lrsiSWLm ".contains(c))
+        || char::from_u32(ch as u32).is_some_and(|c| "lrsiSWLmc ".contains(c))
 }
 
 
@@ -1942,7 +1949,7 @@ mod tests {
     #[test]
     fn some_keys_are_for_the_playlist_only() {
         for key in [KEY_LEFT, KEY_RIGHT, 'l' as i32, 'r' as i32, 's' as i32, ' ' as i32,
-                    'i' as i32, 'S' as i32, 'L' as i32, 'm' as i32] {
+                    'i' as i32, 'S' as i32, 'L' as i32, 'm' as i32, 'c' as i32] {
             assert!(playlist_only(key), "{key}");
         }
         for key in [KEY_UP, KEY_DOWN, KEY_ENTER, 10, 'p' as i32, 'n' as i32, 'b' as i32,

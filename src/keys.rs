@@ -26,4 +26,5 @@ pub const KEYS: &[(&str, &str)] = &[
     ("r",           "shuffle the playlist"),
     ("s",           "sort by artist, title, album, genre or year"),
     ("Space",       "select / unselect the track at the cursor, move down"),
+    ("c",           "clear the selection"),
 ];
