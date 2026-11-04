@@ -203,8 +203,25 @@ fn scan_directory(dir: &Path) -> Vec<Entry> {
         .map(|e| e.path().to_path_buf())
         .collect();
 
-    paths.sort();
+    paths.sort_by(|a, b| cmp_paths(a, b));
     paths.into_iter().map(|path| (path, None)).collect()
+}
+
+
+/// Order of two paths, directory by directory, each name compared as a tag
+/// value (`cmp_text`): the order of `ls`, whatever the case, accents or
+/// punctuation.
+fn cmp_paths(a: &Path, b: &Path) -> Ordering {
+    let names = |p: &Path| p.components()
+        .map(|c| c.as_os_str().to_string_lossy().into_owned())
+        .collect::<Vec<_>>();
+    let (a_names, b_names) = (names(a), names(b));
+
+    a_names.iter().zip(&b_names)
+        .map(|(x, y)| cmp_text(x, y))
+        .find(|o| o.is_ne())
+        .unwrap_or_else(|| a_names.len().cmp(&b_names.len()))
+        .then_with(|| a.cmp(b))
 }
 
 
@@ -520,6 +537,33 @@ mod tests {
 
         words.sort_by(|a, b| cmp_text(a, b));
         assert_eq!(words, ["Aaron", "Accept", "AC DC", "A-ha", "Status Quo", "Tagada Jones", "t.A.T.u."]);
+    }
+
+
+    #[test]
+    fn directories_list_in_the_order_of_the_sort() {
+        let mut paths: Vec<PathBuf> = [
+            "/m/Zz Top - La Grange.mp3",
+            "/m/t.A.T.u. - All The Things She Said.mp3",
+            "/m/Måneskin - Beggin'.mp3",
+            "/m/Étienne Daho - Duel au soleil.mp3",
+            "/m/live/AIR - Sexy Boy.mp3",
+            "/m/Europe - The Final Countdown.mp3",
+            "/m/Manau - La Tribu de Dana.mp3",
+            "/m/Tagada Jones - Mort aux cons.mp3",
+        ].iter().map(PathBuf::from).collect();
+
+        paths.sort_by(|a, b| cmp_paths(a, b));
+        assert_eq!(paths, [
+            "/m/Étienne Daho - Duel au soleil.mp3",
+            "/m/Europe - The Final Countdown.mp3",
+            "/m/live/AIR - Sexy Boy.mp3",
+            "/m/Manau - La Tribu de Dana.mp3",
+            "/m/Måneskin - Beggin'.mp3",
+            "/m/Tagada Jones - Mort aux cons.mp3",
+            "/m/t.A.T.u. - All The Things She Said.mp3",
+            "/m/Zz Top - La Grange.mp3",
+        ].map(PathBuf::from));
     }
 
 
