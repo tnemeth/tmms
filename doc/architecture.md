@@ -189,6 +189,7 @@ classDiagram
         None
         LoadPlaylist
         SavePlaylist
+        SaveSelection
         InsertFile
         Search
         GenreFilter
@@ -615,6 +616,7 @@ empty, reported once as `No spectrum: …`.
 | `ESC` | search / command | Cancel, restore full list |
 | `L` | normal | Prompt: load playlist or directory |
 | `S` | normal | Prompt: save playlist as .m3u |
+| `W` | normal | Prompt: save the selected tracks as .m3u, in playlist order; a message if none is selected |
 | `i` | normal | Prompt: insert file / dir / playlist at cursor |
 | `r` | normal | Shuffle playlist (Fisher-Yates) |
 | `s` | normal | Open the sort menu in the status line |

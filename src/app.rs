@@ -195,6 +195,7 @@ pub enum CommandAction {
     None,
     LoadPlaylist,
     SavePlaylist,
+    SaveSelection,
     InsertFile,
     Search,
     GenreFilter,
@@ -1121,6 +1122,19 @@ impl App {
                     Err(e) => self.error(format!("Error: {}", e)),
                 }
             }
+            CommandAction::SaveSelection => {
+                let path = PathBuf::from(&input);
+                let tracks: Vec<&Track> = self.list.tracks.iter()
+                    .enumerate()
+                    .filter(|(i, _)| self.list.selected.contains(i))
+                    .map(|(_, t)| t)
+                    .collect();
+
+                match playlist::save_m3u(&path, tracks.iter().copied()) {
+                    Ok(_) => self.info(format!("Saved {} ({} tracks)", file_name(&path), tracks.len())),
+                    Err(e) => self.error(format!("Error: {}", e)),
+                }
+            }
             CommandAction::InsertFile => {
                 let path = PathBuf::from(&input);
 
@@ -1391,6 +1405,14 @@ impl App {
                 // S: save playlist
                 x if x == 'S' as i32 => {
                     self.enter_command_mode("Save: ", CommandAction::SavePlaylist);
+                }
+                // W: save the selected tracks, in playlist order
+                x if x == 'W' as i32 => {
+                    if self.list.selected.is_empty() {
+                        self.info("No selection");
+                    } else {
+                        self.enter_command_mode("Save selection: ", CommandAction::SaveSelection);
+                    }
                 }
                 // L: load playlist
                 x if x == 'L' as i32 => {
@@ -1763,7 +1785,7 @@ fn saved_tracks(tracks: &[Track], saved: &state::State) -> (Option<usize>, HashS
 /// selection, loading, saving, inserting, remaining time.
 fn playlist_only(ch: i32) -> bool {
     matches!(ch, KEY_LEFT | KEY_RIGHT)
-        || char::from_u32(ch as u32).is_some_and(|c| "lrsiSLm ".contains(c))
+        || char::from_u32(ch as u32).is_some_and(|c| "lrsiSWLm ".contains(c))
 }
 
 

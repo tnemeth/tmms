@@ -21,6 +21,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("R",           "switch between the playlist and the radio stations"),
     ("L",           "load a playlist, a directory or a single file"),
     ("S",           "save the playlist as .m3u"),
+    ("W",           "save the selected tracks as .m3u"),
     ("i",           "insert a file, directory or playlist at the cursor"),
     ("r",           "shuffle the playlist"),
     ("s",           "sort by artist, title, album, genre or year"),
