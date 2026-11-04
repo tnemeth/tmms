@@ -123,6 +123,10 @@ Move the cursor to the first / last track.
 .B j
 Jump to the playing track.
 .TP
+.B J
+Toggle auto-jump (see
+.BR auto_jump ).
+.TP
 .BR Left ", " Right
 Rewind / fast-forward 5 seconds.
 .TP
@@ -280,6 +284,13 @@ and
 .TP
 .BI watch_playlist " = true\fR|\fPfalse"
 Follow the changes of the loaded directory or playlist.
+.TP
+.BI auto_jump " = true\fR|\fPfalse"
+While the cursor is on the playing track, it follows it to the next one and
+through sorting and shuffling; moving it elsewhere stops this, and
+.B j
+brings it back.
+Default false.
 .TP
 .BI audio_buffer " = seconds"
 Sound mpv decodes ahead, from 0.05 to 10 (default: 1 on Termux, where a

@@ -223,6 +223,8 @@ pub struct Config {
     pub radios: PathBuf,
     /// Follow the changes of the playlist source (m3u file or directory)
     pub watch_playlist: bool,
+    /// The cursor follows the playing track while it is on it
+    pub auto_jump: bool,
     /// Seconds of sound mpv decodes ahead; None: the default of the platform
     /// (see `player::audio_buffer`)
     pub audio_buffer: Option<f64>,
@@ -264,6 +266,7 @@ impl Default for Config {
             library: None,
             radios: default_radios(),
             watch_playlist: true,
+            auto_jump: false,
             audio_buffer: None,
             spectrum: false,
             spectrum_height: 4,
@@ -391,6 +394,10 @@ impl Config {
                 },
                 "watch_playlist" => match value.as_bool() {
                     Some(b) => self.watch_playlist = b,
+                    None => errors.push(format!("{key}: expected true or false")),
+                },
+                "auto_jump" => match value.as_bool() {
+                    Some(b) => self.auto_jump = b,
                     None => errors.push(format!("{key}: expected true or false")),
                 },
                 // An integer is fine too: "audio_buffer = 1"

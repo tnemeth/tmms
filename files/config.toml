@@ -45,6 +45,12 @@
 # added, removed or retagged are merged in (default true).
 # watch_playlist = true
 
+# Auto-jump: while the cursor is on the playing track, it follows it to the
+# next one, and stays on it when the playlist is sorted or shuffled. Moving
+# the cursor elsewhere stops it; j brings it back. The J key toggles it
+# (default false).
+# auto_jump = false
+
 # Seconds of sound mpv decodes ahead, from 0.05 to 10 (default: 1 on Termux,
 # where a shorter one lets the sound break up when the phone gets busy; mpv's
 # own 0.2 elsewhere). A longer one delays the volume keys. On Termux, run

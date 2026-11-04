@@ -88,6 +88,7 @@ classDiagram
         +usize help_scroll
         +Option~Analysis~ analysis, next_analysis
         +bool show_spectrum
+        +bool auto_jump
         +SpectrumBars spectrum_bars
         +Player player
         +Tui tui
@@ -116,6 +117,7 @@ classDiagram
         -move_cursor_page_down()
         -clamp_scroll()
         -jump_to_playing()
+        -cursor_follows_playing() bool
         -sync_with_source()
         -analyze(Path)
         -analyze_ahead()
@@ -317,6 +319,7 @@ classDiagram
         +Vec~String~ color_theme
         +Option~usize~ colors_index
         +bool watch_playlist
+        +bool auto_jump
         +bool spectrum
         +usize spectrum_height, spectrum_bar_width
         +u32 spectrum_fps
@@ -601,6 +604,7 @@ empty, reported once as `No spectrum: …`.
 | `PgUp` / `PgDn` | normal / search | Move cursor one page up / down |
 | `←` / `→` | normal | Rewind / fast-forward 5 s |
 | `j` | normal / search | Move the cursor to the playing track, centered in the list; a message if nothing plays or the track is filtered out |
+| `J` | normal | Toggle auto-jump: while the cursor is on the playing track, it follows it to the next track and through sorting and shuffling (`auto_jump` key, off by default) |
 | `m` | normal | Toggle elapsed / remaining time in the top border |
 | `v` | normal | Show / hide the spectrum analyzer |
 | `G` | normal | Show / hide the genre column of the playlist (up to a quarter of the room, no wider than the longest genre) |

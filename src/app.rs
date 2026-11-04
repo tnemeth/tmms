@@ -76,6 +76,9 @@ pub struct App {
     pub next_analysis: Option<Analysis>,
     /// Spectrum analyzer shown (the v key toggles it)
     pub show_spectrum: bool,
+    /// The cursor follows the playing track while it is on it (the J key
+    /// toggles it)
+    pub auto_jump: bool,
     /// What the analyzer shows, and when it was last moved
     pub spectrum_bars: SpectrumBars,
     pub spectrum_at: Instant,
@@ -202,6 +205,7 @@ impl App {
     /// `config_errors`: problems found in the config file, shown at startup.
     pub fn new(config: Config, initial_path: Option<PathBuf>, config_errors: Vec<String>) -> Self {
         let spectrum_shown = config.spectrum;
+        let auto_jump = config.auto_jump;
         let mut player = Player::new();
 
         player.spawn(config.audio_buffer);
@@ -237,6 +241,7 @@ impl App {
             analysis: None,
             next_analysis: None,
             show_spectrum: spectrum_shown,
+            auto_jump,
             spectrum_bars: SpectrumBars::default(),
             spectrum_at: Instant::now(),
             spectrum_moving: false,
@@ -544,6 +549,7 @@ impl App {
     fn play_track(&mut self, index: usize) {
         if index < self.list.tracks.len() {
             let path = self.list.tracks[index].path.to_string_lossy().to_string();
+            let follow = self.cursor_follows_playing();
 
             // mpv's pause outlives the file: lift it, or a track picked while
             // paused would load paused
@@ -552,6 +558,10 @@ impl App {
             self.reconnect = None;
             self.stream_title = None;
             self.list.current_index = Some(index);
+            if follow && self.filtered_indices().contains(&index) {
+                self.list.cursor = index;
+                self.clamp_scroll();
+            }
             self.set_time_pos(0.0);
             self.paused = false;
             let track_path = self.list.tracks[index].path.clone();
@@ -874,6 +884,25 @@ impl App {
         }
         if self.list.scroll_offset + h > visible {
             self.list.scroll_offset = visible.saturating_sub(h);
+        }
+    }
+
+
+    /// With auto-jump on, whether the cursor is on the playing track, so
+    /// that it moves along with it.
+    fn cursor_follows_playing(&self) -> bool {
+        self.auto_jump && self.list.current_index == Some(self.list.cursor)
+    }
+
+
+    /// After the playlist was reordered: the cursor back on the playing
+    /// track if it follows it (see `cursor_follows_playing`), else on the
+    /// first track.
+    fn place_cursor_after_reorder(&mut self, follow: bool) {
+        self.list.cursor = 0;
+        self.list.scroll_offset = 0;
+        if follow {
+            self.jump_to_playing();
         }
     }
 
@@ -1369,11 +1398,11 @@ impl App {
                 }
                 // r: shuffle
                 x if x == 'r' as i32 => {
+                    let follow = self.cursor_follows_playing();
                     let order = playlist::randomize(&mut self.list.tracks);
 
                     self.follow_order(&order);
-                    self.list.cursor = 0;
-                    self.list.scroll_offset = 0;
+                    self.place_cursor_after_reorder(follow);
                     self.list.sort_order = SortOrder::Shuffled;
                     self.info("Playlist shuffled");
                 }
@@ -1390,6 +1419,15 @@ impl App {
                 x if x == 'R' as i32 => self.toggle_mode(),
                 // j: jump to the playing track
                 x if x == 'j' as i32 => self.jump_to_playing(),
+                // J: auto-jump on / off; turned on, the cursor goes to the
+                // playing track to follow it
+                x if x == 'J' as i32 => {
+                    self.auto_jump = !self.auto_jump;
+                    self.info(if self.auto_jump { "Auto-jump on" } else { "Auto-jump off" });
+                    if self.auto_jump && self.list.current_index.is_some() {
+                        self.jump_to_playing();
+                    }
+                }
                 // G: show / hide the genre column
                 x if x == 'G' as i32 => {
                     self.show_genre = !self.show_genre;
@@ -1565,10 +1603,11 @@ impl App {
             Some('y') => SortKey::Year,
             _ => return,
         };
+        let follow = self.cursor_follows_playing();
         let order = playlist::sort_by(&mut self.list.tracks, key);
+
         self.follow_order(&order);
-        self.list.cursor = 0;
-        self.list.scroll_offset = 0;
+        self.place_cursor_after_reorder(follow);
         self.list.sort_order = SortOrder::By(key);
         self.info(format!("Sorted by {}", sort_key_name(key)));
     }
