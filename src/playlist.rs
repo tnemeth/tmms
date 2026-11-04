@@ -371,10 +371,63 @@ pub enum SortKey {
 }
 
 
-/// Case-insensitive order of two tag values, untagged (empty) last.
+/// The base letters of a lowercase Latin letter, or None when it has no
+/// accent or ligature to fold.
+fn fold_char(c: char) -> Option<&'static str> {
+    let base = match c {
+        'à' | 'á' | 'â' | 'ã' | 'ä' | 'å' | 'ā' | 'ă' | 'ą' => "a",
+        'æ' => "ae",
+        'ç' | 'ć' | 'ĉ' | 'ċ' | 'č' => "c",
+        'ď' | 'đ' | 'ð' => "d",
+        'è' | 'é' | 'ê' | 'ë' | 'ē' | 'ĕ' | 'ė' | 'ę' | 'ě' => "e",
+        'ĝ' | 'ğ' | 'ġ' | 'ģ' => "g",
+        'ĥ' | 'ħ' => "h",
+        'ì' | 'í' | 'î' | 'ï' | 'ĩ' | 'ī' | 'ĭ' | 'į' | 'ı' => "i",
+        'ĵ' => "j",
+        'ķ' => "k",
+        'ĺ' | 'ļ' | 'ľ' | 'ŀ' | 'ł' => "l",
+        'ñ' | 'ń' | 'ņ' | 'ň' => "n",
+        'ò' | 'ó' | 'ô' | 'õ' | 'ö' | 'ø' | 'ō' | 'ŏ' | 'ő' => "o",
+        'œ' => "oe",
+        'ŕ' | 'ŗ' | 'ř' => "r",
+        'ś' | 'ŝ' | 'ş' | 'š' => "s",
+        'ß' => "ss",
+        'ţ' | 'ť' | 'ŧ' => "t",
+        'þ' => "th",
+        'ù' | 'ú' | 'û' | 'ü' | 'ũ' | 'ū' | 'ŭ' | 'ů' | 'ű' | 'ų' => "u",
+        'ŵ' => "w",
+        'ý' | 'ÿ' | 'ŷ' => "y",
+        'ź' | 'ż' | 'ž' => "z",
+        _ => return None,
+    };
+
+    Some(base)
+}
+
+
+/// `text` lowercased, without accents and with ligatures split, so that
+/// "Été" sorts with "ete" and "Œuvre" with "oeuvre". Combining marks
+/// (accents of decomposed text) are dropped.
+fn sort_key(text: &str) -> String {
+    let mut key = String::with_capacity(text.len());
+
+    for c in text.chars().flat_map(char::to_lowercase) {
+        match fold_char(c) {
+            Some(base) => key.push_str(base),
+            None if ('\u{300}'..='\u{36f}').contains(&c) => {}
+            None => key.push(c),
+        }
+    }
+    key
+}
+
+
+/// Case- and accent-insensitive order of two tag values, untagged (empty)
+/// last. Values equal but for case or accents keep a stable order.
 fn cmp_text(a: &str, b: &str) -> Ordering {
     match (a.is_empty(), b.is_empty()) {
-        (false, false) => a.to_lowercase().cmp(&b.to_lowercase()),
+        (false, false) => sort_key(a).cmp(&sort_key(b))
+            .then_with(|| a.to_lowercase().cmp(&b.to_lowercase())),
         (a_empty, b_empty) => a_empty.cmp(&b_empty),
     }
 }
@@ -448,6 +501,15 @@ fn apply_order(tracks: &mut Vec<Track>, order: &[usize]) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn text_sorts_without_regard_to_accents() {
+        let mut words = vec!["Zoé", "été", "Eva", "Œuvre", "ovni", "Étoile", "Ève", "", "e\u{301}cole"];
+
+        words.sort_by(|a, b| cmp_text(a, b));
+        assert_eq!(words, ["e\u{301}cole", "été", "Étoile", "Eva", "Ève", "Œuvre", "ovni", "Zoé", ""]);
+    }
 
 
     #[test]
