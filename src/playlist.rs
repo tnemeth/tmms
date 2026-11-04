@@ -405,8 +405,9 @@ fn fold_char(c: char) -> Option<&'static str> {
 }
 
 
-/// `text` lowercased, without accents and with ligatures split, so that
-/// "Été" sorts with "ete" and "Œuvre" with "oeuvre". Combining marks
+/// The letters and digits of `text`, lowercased, without accents and with
+/// ligatures split, so that "Été" sorts with "ete", "Œuvre" with "oeuvre"
+/// and "t.A.T.u." with "tatu". Spaces, punctuation and combining marks
 /// (accents of decomposed text) are dropped.
 fn sort_key(text: &str) -> String {
     let mut key = String::with_capacity(text.len());
@@ -414,16 +415,17 @@ fn sort_key(text: &str) -> String {
     for c in text.chars().flat_map(char::to_lowercase) {
         match fold_char(c) {
             Some(base) => key.push_str(base),
-            None if ('\u{300}'..='\u{36f}').contains(&c) => {}
-            None => key.push(c),
+            None if c.is_alphanumeric() => key.push(c),
+            None => {}
         }
     }
     key
 }
 
 
-/// Case- and accent-insensitive order of two tag values, untagged (empty)
-/// last. Values equal but for case or accents keep a stable order.
+/// Case-, accent- and punctuation-insensitive order of two tag values,
+/// untagged (empty) last. Values equal but for case, accents or punctuation
+/// keep a stable order.
 fn cmp_text(a: &str, b: &str) -> Ordering {
     match (a.is_empty(), b.is_empty()) {
         (false, false) => sort_key(a).cmp(&sort_key(b))
@@ -509,6 +511,15 @@ mod tests {
 
         words.sort_by(|a, b| cmp_text(a, b));
         assert_eq!(words, ["e\u{301}cole", "été", "Étoile", "Eva", "Ève", "Œuvre", "ovni", "Zoé", ""]);
+    }
+
+
+    #[test]
+    fn text_sorts_without_regard_to_punctuation() {
+        let mut words = vec!["A-ha", "Status Quo", "AC DC", "t.A.T.u.", "Aaron", "Tagada Jones", "Accept"];
+
+        words.sort_by(|a, b| cmp_text(a, b));
+        assert_eq!(words, ["Aaron", "Accept", "AC DC", "A-ha", "Status Quo", "Tagada Jones", "t.A.T.u."]);
     }
 
 
