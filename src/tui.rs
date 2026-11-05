@@ -880,7 +880,8 @@ impl Tui {
             "h/? close".to_string()
         };
         attron(self.roles.border);
-        mvaddstr(y0, x0, &self.box_line(&b.top_left, &b.top_right, "Keys", inner, false));
+        let title = format!("{} - Keys", crate::short_version());
+        mvaddstr(y0, x0, &self.box_line(&b.top_left, &b.top_right, &title, inner, false));
         attroff(self.roles.border);
 
         for (row, (key, desc)) in KEYS.iter().skip(scroll).take(visible).enumerate() {

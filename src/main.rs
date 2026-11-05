@@ -118,12 +118,18 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Invocation {
 }
 
 
-/// "tmms X.Y (master, 12ab3c4, clean)": the version on two digits, then the
-/// git branch, commit and working tree state of the sources it was built
-/// from (recorded by build.rs).
+/// "tmms X.Y": the name and the version on two digits, as the help overlay
+/// shows them.
+fn short_version() -> String {
+    format!("tmms {}.{}", env!("CARGO_PKG_VERSION_MAJOR"), env!("CARGO_PKG_VERSION_MINOR"))
+}
+
+
+/// "tmms X.Y (master, 12ab3c4, clean)": the short version, then the git
+/// branch, commit and working tree state of the sources it was built from
+/// (recorded by build.rs).
 fn version() -> String {
-    format!("tmms {}.{} ({}, {}, {})",
-            env!("CARGO_PKG_VERSION_MAJOR"), env!("CARGO_PKG_VERSION_MINOR"),
+    format!("{} ({}, {}, {})", short_version(),
             env!("TMMS_GIT_BRANCH"), env!("TMMS_GIT_COMMIT"), env!("TMMS_GIT_STATE"))
 }
 
