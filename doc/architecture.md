@@ -75,6 +75,7 @@ classDiagram
         +bool paused
         +bool show_remaining
         +bool show_genre
+        +bool show_year
         +Option~f64~ volume
         +RepeatMode repeat
         +Config config
@@ -279,7 +280,7 @@ classDiagram
 
     class View {
         +tracks, current_index, cursor, scroll_offset
-        +time_pos, duration, paused, show_remaining, show_genre
+        +time_pos, duration, paused, show_remaining, show_genre, show_year
         +volume, repeat, selected, filtered
         +genre_filter, sort_label
         +command_line, command_is_error

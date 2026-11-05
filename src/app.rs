@@ -56,6 +56,8 @@ pub struct App {
     pub paused: bool,
     pub show_remaining: bool,
     pub show_genre: bool,
+    /// Year column in the playlist
+    pub show_year: bool,
     pub volume: Option<f64>,
     pub repeat: RepeatMode,
     /// Waiting for the key that picks the sort order, after `s`
@@ -227,6 +229,7 @@ impl App {
             paused: false,
             show_remaining: false,
             show_genre: false,
+            show_year: false,
             volume: None,
             repeat: RepeatMode::Off,
             sort_menu: false,
@@ -1247,6 +1250,7 @@ impl App {
             paused: self.paused,
             show_remaining: self.show_remaining,
             show_genre: self.show_genre,
+            show_year: self.show_year,
             volume: self.volume,
             repeat: self.repeat,
             selected: &self.list.selected,
@@ -1462,6 +1466,10 @@ impl App {
                 // G: show / hide the genre column
                 x if x == 'G' as i32 => {
                     self.show_genre = !self.show_genre;
+                }
+                // Y: show / hide the year column
+                x if x == 'Y' as i32 => {
+                    self.show_year = !self.show_year;
                 }
                 // v: show / hide the spectrum analyzer
                 x if x == 'v' as i32 => {
@@ -1798,10 +1806,10 @@ fn saved_tracks(tracks: &[Track], saved: &state::State) -> (Option<usize>, HashS
 
 
 /// Keys that only make sense on a playlist: seeking, repeat, order,
-/// selection, loading, saving, inserting, remaining time.
+/// selection, loading, saving, inserting, remaining time, year column.
 fn playlist_only(ch: i32) -> bool {
     matches!(ch, KEY_LEFT | KEY_RIGHT)
-        || char::from_u32(ch as u32).is_some_and(|c| "lrsiSWLmc ".contains(c))
+        || char::from_u32(ch as u32).is_some_and(|c| "lrsiSWLmcY ".contains(c))
 }
 
 

@@ -273,6 +273,8 @@ pub struct View<'a> {
     pub show_remaining: bool,
     /// Genre column in the playlist
     pub show_genre: bool,
+    /// Year column in the playlist
+    pub show_year: bool,
     pub volume: Option<f64>,
     pub repeat: RepeatMode,
     pub selected: &'a HashSet<usize>,
@@ -433,7 +435,8 @@ impl Tui {
         // === Playlist area ===
         let playlist_top = self.rows - 1 - playlist_height as i32;
         let thumb = scrollbar_thumb(view.filtered.len(), playlist_height, view.scroll_offset);
-        let columns = ListColumns::new(view.tracks, inner, &self.glyphs, view.show_genre);
+        let columns = ListColumns::new(view.tracks, inner, &self.glyphs,
+                                       view.show_genre, view.show_year);
         for row in 0..playlist_height {
             let spans = match view.filtered.get(row + view.scroll_offset) {
                 Some(&idx) => track_row(view, idx, &columns, &self.glyphs, &self.roles),
@@ -940,23 +943,38 @@ fn put(spans: &[Span]) {
 struct ListColumns {
     artist: usize,
     title: usize,
+    /// 0 when the year column is hidden
+    year: usize,
     /// 0 when the genre column is hidden
     genre: usize,
 }
 
 
 impl ListColumns {
-    /// For rows `inner` cells wide. Genre column, if shown: up to a quarter
-    /// of the room, no wider than the longest genre. Artist column: up to a
-    /// third of the rest, no wider than the longest artist. A column is left
-    /// out when no track has a value for it; "  " separates the columns.
-    fn new(tracks: &[Track], inner: usize, glyphs: &Glyphs, show_genre: bool) -> Self {
+    /// For rows `inner` cells wide. Year column, if shown: 4 cells, left
+    /// out when it would take more than a quarter of the room. Genre column,
+    /// if shown: up to a quarter of the rest, no wider than the longest
+    /// genre. Artist column: up to a third of the rest, no wider than the
+    /// longest artist. A column is left out when no track has a value for
+    /// it; "  " separates the columns.
+    fn new(tracks: &[Track], inner: usize, glyphs: &Glyphs, show_genre: bool,
+           show_year: bool) -> Self {
         // playing + selected markers, "  ", "MM:SS", " "
         let meta = glyphs.playing.width() + glyphs.selected.width() + 2 + 5 + 1;
         let mut names = inner.saturating_sub(meta);
         let longest = |field: fn(&Track) -> &str| {
             tracks.iter().map(|t| field(t).width()).max().unwrap_or(0)
         };
+        let year = if show_year && tracks.iter().any(|t| t.year.is_some())
+            && YEAR_WIDTH + 2 <= names / 4 {
+            YEAR_WIDTH
+        } else {
+            0
+        };
+
+        if year > 0 {
+            names -= year + 2;
+        }
         let genre = if show_genre {
             longest(|t| &t.genre).min(names.saturating_sub(2) / 4)
         } else {
@@ -968,12 +986,17 @@ impl ListColumns {
         }
         let artist = longest(|t| &t.artist).min(names.saturating_sub(2) / 3);
         let title = if artist > 0 { names - artist - 2 } else { names };
-        ListColumns { artist, title, genre }
+        ListColumns { artist, title, year, genre }
     }
 }
 
 
-/// One playlist row: markers, artist and title columns, duration.
+/// Cells of the year column
+const YEAR_WIDTH: usize = 4;
+
+
+/// One playlist row: markers, artist, title, year and genre columns,
+/// duration.
 fn track_row(view: &View, idx: usize, columns: &ListColumns, glyphs: &Glyphs,
              roles: &Roles) -> Vec<Span> {
     let is_cursor = idx == view.cursor;
@@ -1006,6 +1029,12 @@ fn track_row(view: &View, idx: usize, columns: &ListColumns, glyphs: &Glyphs,
         fit_str(&track.title, columns.title)
     };
 
+    if columns.year > 0 {
+        let year = track.year.map(|y| y.to_string()).unwrap_or_default();
+
+        names.push_str("  ");
+        names.push_str(&fit_str(&year, columns.year));
+    }
     if columns.genre > 0 {
         names.push_str("  ");
         names.push_str(&fit_str(&track.genre, columns.genre));
