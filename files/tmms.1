@@ -111,6 +111,18 @@ Play/pause; play the track at the cursor when stopped.
 .BR n ", " b
 Next / previous track.
 .TP
+.BR Left ", " Right
+Rewind / fast-forward 5 seconds.
+.TP
+.BR + ", " \-
+Volume up / down.
+.TP
+.B l
+Cycle the repeat mode: off, track, playlist.
+.TP
+.B R
+Switch between the playlist and the radio stations.
+.TP
 .BR Up ", " Down
 Move the cursor.
 .TP
@@ -127,24 +139,8 @@ Jump to the playing track.
 Toggle auto-jump (see
 .BR auto_jump ).
 .TP
-.BR Left ", " Right
-Rewind / fast-forward 5 seconds.
-.TP
 .B m
 Show elapsed / remaining time.
-.TP
-.BR + ", " \-
-Volume up / down.
-.TP
-.B l
-Cycle the repeat mode: off, track, playlist.
-.TP
-.B /
-Search titles; ESC restores the full list.
-.TP
-.B g
-Filter by genre: pick one in the list of the playlist's genres, or type
-part of one; "(all genres)" lifts the filter.
 .TP
 .B G
 Show / hide the genre column.
@@ -155,26 +151,30 @@ Show / hide the year column.
 .B v
 Show / hide the spectrum analyzer.
 .TP
-.B R
-Switch between the playlist and the radio stations.
+.B /
+Search titles; ESC restores the full list.
+.TP
+.B g
+Filter by genre: pick one in the list of the playlist's genres, or type
+part of one; "(all genres)" lifts the filter.
+.TP
+.B s
+Sort by artist, title, album, genre or year (a key picks the order).
+.TP
+.B r
+Shuffle the playlist.
 .TP
 .B L
 Load a playlist, a directory or a single file.
+.TP
+.B i
+Insert a file, directory or playlist at the cursor.
 .TP
 .B S
 Save the playlist as .m3u.
 .TP
 .B W
 Save the selected tracks as .m3u.
-.TP
-.B i
-Insert a file, directory or playlist at the cursor.
-.TP
-.B r
-Shuffle the playlist.
-.TP
-.B s
-Sort by artist, title, album, genre or year (a key picks the order).
 .TP
 .B Space
 Select / unselect the track at the cursor, and move down. When tracks are

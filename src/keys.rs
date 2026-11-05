@@ -1,31 +1,45 @@
 /// Key bindings, as shown by `tmms --help` and by the in-app help overlay.
+/// Related keys share a line, so that the list fits a 80x25 terminal; the
+/// lines go by theme: general, playback, cursor, display, list, selection.
 pub const KEYS: &[(&str, &str)] = &[
     ("q",           "quit, saving the session"),
     ("h, ?",        "show this key list"),
     ("Enter",       "play the track at the cursor; play/pause it if playing"),
     ("p",           "play/pause; play the track at the cursor when stopped"),
     ("n, b",        "next / previous track"),
-    ("Up, Down",    "move the cursor"),
-    ("PgUp, PgDn",  "move the cursor one page"),
-    ("Home, End",   "move the cursor to the first / last track"),
-    ("j",           "jump to the playing track"),
-    ("J",           "auto-jump: the cursor follows the playing track"),
     ("Left, Right", "rewind / fast-forward 5 s"),
-    ("m",           "show elapsed / remaining time"),
     ("+, -",        "volume up / down"),
     ("l",           "cycle repeat: off / track / playlist"),
+    ("R",           "switch between the playlist and the radio stations"),
+    ("Up, Down",    "move the cursor"),
+    ("PgUp, PgDn",  "page up / down; Home, End: first / last track"),
+    ("j, J",        "jump to the playing track; J: keep the cursor on it"),
+    ("m",           "show elapsed / remaining time"),
+    ("G, Y",        "show / hide the genre / year column"),
+    ("v",           "show / hide the spectrum analyzer"),
     ("/",           "search titles (ESC restores the full list)"),
     ("g",           "filter by genre: pick one in the list or type part of one"),
-    ("G",           "show / hide the genre column"),
-    ("Y",           "show / hide the year column"),
-    ("v",           "show / hide the spectrum analyzer"),
-    ("R",           "switch between the playlist and the radio stations"),
-    ("L",           "load a playlist, a directory or a single file"),
-    ("S",           "save the playlist as .m3u"),
-    ("W",           "save the selected tracks as .m3u"),
-    ("i",           "insert a file, directory or playlist at the cursor"),
-    ("r",           "shuffle the playlist"),
     ("s",           "sort by artist, title, album, genre or year"),
+    ("r",           "shuffle the playlist"),
+    ("L, i",        "load / insert at the cursor a playlist, directory or file"),
+    ("S, W",        "save the playlist / the selected tracks as .m3u"),
     ("Space",       "select / unselect the track at the cursor, move down"),
     ("c",           "clear the selection"),
 ];
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+
+    #[test]
+    fn key_list_fits_a_80x25_terminal() {
+        // The help overlay: 2 rows of borders, " key  desc " between 2 borders
+        let key_w = KEYS.iter().map(|(k, _)| k.len()).max().unwrap_or(0);
+        let desc_w = KEYS.iter().map(|(_, d)| d.len()).max().unwrap_or(0);
+
+        assert!(KEYS.len() + 2 <= 25, "{} lines", KEYS.len());
+        assert!(key_w + desc_w + 4 + 2 <= 80, "{} columns", key_w + desc_w + 6);
+    }
+}
