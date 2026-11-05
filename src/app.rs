@@ -269,6 +269,11 @@ impl App {
         if let Some((path, resume)) = startup_playlist(given, session) {
             app.load_playlist_from(&path);
             if resume {
+                // Sorted again before finding the tracks, which go by path
+                if let Some(key) = saved.sort {
+                    playlist::sort_by(&mut app.list.tracks, key);
+                    app.list.sort_order = SortOrder::By(key);
+                }
                 app.restore_tracks(&saved);
                 if let Some(idx) = app.list.current_index {
                     // On screen, centered like `j` does: no filter is on yet,
@@ -1199,6 +1204,10 @@ impl App {
             volume: self.volume,
             mode: self.mode,
             radio_station: self.last_station.as_ref().map(|p| p.to_string_lossy().into_owned()),
+            sort: match list.sort_order {
+                SortOrder::By(key) => Some(key),
+                SortOrder::None | SortOrder::Shuffled => None,
+            },
         });
     }
 
@@ -1969,6 +1978,18 @@ mod tests {
         assert_eq!(saved.selected_tracks, None);
         assert_eq!(saved.mode, Mode::Playlist, "no radio before 2.0");
         assert_eq!(saved.radio_station, None);
+        assert_eq!(saved.sort, None, "no sort in older state files");
+    }
+
+
+    #[test]
+    fn sort_order_is_saved() {
+        let state = state::State { sort: Some(SortKey::Year), ..Default::default() };
+        let json = serde_json::to_string(&state).unwrap();
+
+        assert!(json.contains(r#""sort":"year""#), "{json}");
+        let read: state::State = serde_json::from_str(&json).unwrap();
+        assert_eq!(read.sort, Some(SortKey::Year));
     }
 
 

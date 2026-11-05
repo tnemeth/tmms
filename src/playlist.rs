@@ -1,3 +1,4 @@
+use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
@@ -374,7 +375,8 @@ fn parse_radios(content: &str) -> Vec<Track> {
 // tracks known by index (the playing one, the selection).
 
 /// What a playlist can be sorted by.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum SortKey {
     /// Artist, then album, track number, title
     Artist,

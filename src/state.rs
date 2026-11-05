@@ -2,6 +2,8 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::PathBuf;
 
+use crate::playlist::SortKey;
+
 
 /// What happens at the end of a track.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
@@ -74,6 +76,10 @@ pub struct State {
     /// URL of the station played last
     #[serde(default)]
     pub radio_station: Option<String>,
+    /// Order the playlist was sorted by; None when in the order of its
+    /// source or shuffled, a shuffle not being kept
+    #[serde(default)]
+    pub sort: Option<SortKey>,
 }
 
 
