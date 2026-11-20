@@ -155,7 +155,7 @@ pub struct StatusMessage {
 
 
 /// Shown in the status line after `s`, until the next key
-const SORT_MENU: &str = "Sort: a)rtist t)itle A)lbum g)enre y)ear";
+const SORT_MENU: &str = "Sort: a)rtist t)itle A)lbum g)enre y)ear o)riginal";
 
 
 /// Name of a sort order in messages and in the bottom border
@@ -1743,6 +1743,7 @@ impl App {
             Some('A') => SortKey::Album,
             Some('g') => SortKey::Genre,
             Some('y') => SortKey::Year,
+            Some('o') => return self.restore_loaded_order(),
             _ => return,
         };
         let follow = self.cursor_follows_playing();
@@ -1752,6 +1753,29 @@ impl App {
         self.place_cursor_after_reorder(follow);
         self.list.sort_order = SortOrder::By(key);
         self.info(format!("Sorted by {}", sort_key_name(key)));
+    }
+
+
+    /// `s o`: undo any sort or shuffle, the playlist back in the order of
+    /// its source (file or directory), read again. Tracks the source does
+    /// not list go last. Not for the radio: `s` is playlist only.
+    fn restore_loaded_order(&mut self) {
+        let source: Vec<PathBuf> = match &self.list.source {
+            Some(source) => playlist::source_entries(&source.path)
+                .into_iter().map(|(p, _)| p).collect(),
+            None => Vec::new(),
+        };
+        let follow = self.cursor_follows_playing();
+        let order = playlist::restore_order(&mut self.list.tracks, &source);
+
+        self.list.sort_order = SortOrder::None;
+        if order.iter().enumerate().all(|(new, &old)| new == old) {
+            self.info("Already in the loaded order");
+            return;
+        }
+        self.follow_order(&order);
+        self.place_cursor_after_reorder(follow);
+        self.info("Back to the loaded order");
     }
 
 

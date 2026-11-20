@@ -1,5 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
+use std::collections::{HashMap, VecDeque};
 use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
@@ -510,6 +511,30 @@ pub fn randomize(tracks: &mut Vec<Track>) -> Vec<usize> {
 }
 
 
+/// Put `tracks` back in the order of `source`, the paths of the playlist
+/// source as loaded. A path listed several times keeps its occurrences in
+/// order; tracks the source does not list (inserted with `i`) go last, in
+/// their current order.
+pub fn restore_order(tracks: &mut Vec<Track>, source: &[PathBuf]) -> Vec<usize> {
+    let mut ranks: HashMap<&Path, VecDeque<usize>> = HashMap::new();
+
+    for (rank, path) in source.iter().enumerate() {
+        ranks.entry(path.as_path()).or_default().push_back(rank);
+    }
+    let keys: Vec<usize> = tracks.iter()
+        .map(|t| ranks.get_mut(t.path.as_path())
+            .and_then(VecDeque::pop_front)
+            .unwrap_or(usize::MAX))
+        .collect();
+    let mut order: Vec<usize> = (0..tracks.len()).collect();
+
+    // Stable: the unlisted tracks keep their order
+    order.sort_by_key(|&i| keys[i]);
+    apply_order(tracks, &order);
+    order
+}
+
+
 /// Rearrange `tracks` so that the track at position `i` is the one that was
 /// at `order[i]`.
 fn apply_order(tracks: &mut Vec<Track>, order: &[usize]) {
@@ -566,6 +591,30 @@ mod tests {
             "/m/t.A.T.u. - All The Things She Said.mp3",
             "/m/Zz Top - La Grange.mp3",
         ].map(PathBuf::from));
+    }
+
+
+    #[test]
+    fn restored_order_follows_the_source() {
+        let track = |path: &str| Track {
+            path: PathBuf::from(path),
+            title: String::new(),
+            artist: String::new(),
+            album: String::new(),
+            genre: String::new(),
+            year: None,
+            track_number: None,
+            duration_secs: 0.0,
+        };
+        let source: Vec<PathBuf> = ["/a", "/b", "/a", "/c"].iter().map(PathBuf::from).collect();
+        // Sorted, "/x" and "/y" inserted from elsewhere
+        let mut tracks: Vec<Track> = ["/y", "/c", "/a", "/x", "/b", "/a"]
+            .iter().map(|p| track(p)).collect();
+
+        let order = restore_order(&mut tracks, &source);
+        let paths: Vec<&str> = tracks.iter().map(|t| t.path.to_str().unwrap()).collect();
+        assert_eq!(paths, ["/a", "/b", "/a", "/c", "/y", "/x"]);
+        assert_eq!(order, [2, 4, 5, 1, 0, 3]);
     }
 
 

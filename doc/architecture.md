@@ -626,6 +626,7 @@ empty, reported once as `No spectrum: …`.
 | `r` | normal | Shuffle playlist (Fisher-Yates) |
 | `s` | normal | Open the sort menu in the status line |
 | `a` `t` `A` `g` `y` | sort menu | Sort by artist (then album, track number, title), title, album (then track number, title), genre or year (then as by artist); any other key closes the menu |
+| `o` | sort menu | Back to the loaded order, undoing any sort or shuffle: the source is listed again (`playlist::source_entries`) and `playlist::restore_order` follows it; tracks it does not list (inserted with `i`) go last, in their current order |
 | `Space` | normal | Toggle the cursor track's selection, then move the cursor down |
 | `R` | normal | Switch between the playlist and the radio stations (see *Radio Mode*) |
 | `←` `→` `m` `l` `r` `s` `Space` `i` `S` `L` `Y` `y` | radio | Not for a station: `Playlist only` |
@@ -672,8 +673,8 @@ positions in the filtered view; `reset_to_first_visible()` moves the cursor
 back onto a visible track after a filter change.
 
 The right end of the bottom border shows the sort order (`artist`, `title`,
-`album`, `genre`, `year` or `shuffled`; nothing for the loaded order, or after
-an insertion), then the active genre and years, if any:
+`album`, `genre`, `year` or `shuffled`; nothing for the loaded order, after
+`s o` or after an insertion), then the active genre and years, if any:
 `┤ artist · rock · 1970s ├`. When the visible list is longer than the
 screen, a `┃` thumb on the right border shows where the view is.
 
