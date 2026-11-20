@@ -146,6 +146,7 @@ classDiagram
         +String search_query
         +String genre_filter
         +bool genre_exact
+        +Option~YearFilter~ year_filter
         +Option~PathBuf~ playlist_path
         +Option~SourceState~ source
         +Option~f64~ resume_at
@@ -194,6 +195,7 @@ classDiagram
         InsertFile
         Search
         GenreFilter
+        YearFilter
     }
 
     class Player {
@@ -282,7 +284,7 @@ classDiagram
         +tracks, current_index, cursor, scroll_offset
         +time_pos, duration, paused, show_remaining, show_genre, show_year
         +volume, repeat, selected, filtered
-        +genre_filter, sort_label
+        +genre_filter, year_filter, sort_label
         +command_line, command_is_error
         +command_mode, command_prompt, command_buffer
         +picker, picker_selected
@@ -610,10 +612,12 @@ empty, reported once as `No spectrum: …`.
 | `m` | normal | Toggle elapsed / remaining time in the top border |
 | `v` | normal | Show / hide the spectrum analyzer |
 | `G` | normal | Show / hide the genre column of the playlist (up to a quarter of the room, no wider than the longest genre) |
+| `Y` | normal | Show / hide the year column of the playlist (4 cells, left out when it would take more than a quarter of the room) |
 | `+` / `-` | normal | Volume up / down by 2 %, shown after the progress bar and kept across sessions |
 | `l` | normal | Cycle repeat mode: off → track (`⟳1`) → playlist (`⟳`) |
 | `/` | normal | Enter search (filter playlist in place) |
 | `g` | normal | Filter by genre: a list of the playlist's genres (with track counts) opens above the input; typing narrows it, `↑` `↓` `PgUp` `PgDn` move, `Enter` picks the highlighted genre (or "(all genres)" to lift the filter), or applies the typed text when nothing matches. Combines with `/` |
+| `y` | normal | Prompt: filter by year — a year (`1975`), a range (`1970-1979`, either way round) or a decade (`197x`, `1970s`, `70s`; `00s`–`20s` are in the 2000s); empty lifts the filter, anything else is an error. Combines with `/` and `g` |
 | `ESC` | search / command | Cancel, restore full list |
 | `L` | normal | Prompt: load playlist or directory |
 | `S` | normal | Prompt: save playlist as .m3u |
@@ -624,7 +628,7 @@ empty, reported once as `No spectrum: …`.
 | `a` `t` `A` `g` `y` | sort menu | Sort by artist (then album, track number, title), title, album (then track number, title), genre or year (then as by artist); any other key closes the menu |
 | `Space` | normal | Toggle the cursor track's selection, then move the cursor down |
 | `R` | normal | Switch between the playlist and the radio stations (see *Radio Mode*) |
-| `←` `→` `m` `l` `r` `s` `Space` `i` `S` `L` | radio | Not for a station: `Playlist only` |
+| `←` `→` `m` `l` `r` `s` `Space` `i` `S` `L` `Y` `y` | radio | Not for a station: `Playlist only` |
 
 ---
 
@@ -651,14 +655,15 @@ an error: message on stderr, exit code 2.
 
 ## Filtering
 
-Two independent filters narrow the playlist, and they compose:
+Three independent filters narrow the playlist, and they compose:
 
 | Filter | Set by | Matches on |
 |---|---|---|
 | Search | `/` then a query, `ESC` clears | `display_name()`, case-insensitive substring |
 | Genre | `g`, then a genre picked in the list ("(all genres)" clears), or typed text matching none | `Track::genre`, case-insensitive: the whole genre when picked (`genre_exact`), a substring when typed |
+| Year | `y`, then a year, range or decade (`parse_year_filter`); empty clears | `Track::year` within `YearFilter::from..=to`; tracks without a year are hidden |
 
-`App::filtered_indices()` is the **single place** either filter is applied; it
+`App::filtered_indices()` is the **single place** any filter is applied; it
 returns the indices of the visible tracks, in playlist order. Everything else
 derives from it — `visible_track_count()`, `cursor_filtered_pos()`, cursor
 movement, and `Tui::draw`, which receives the computed slice instead of
@@ -668,8 +673,8 @@ back onto a visible track after a filter change.
 
 The right end of the bottom border shows the sort order (`artist`, `title`,
 `album`, `genre`, `year` or `shuffled`; nothing for the loaded order, or after
-an insertion) and the active
-genre, if any: `┤ artist · rock ├`. When the visible list is longer than the
+an insertion), then the active genre and years, if any:
+`┤ artist · rock · 1970s ├`. When the visible list is longer than the
 screen, a `┃` thumb on the right border shows where the view is.
 
 ---
