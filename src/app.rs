@@ -28,6 +28,7 @@ pub struct ListState {
     /// The genre filter matches whole genres (picked from the list) rather
     /// than any genre containing it (typed)
     pub genre_exact: bool,
+    pub year_filter: Option<YearFilter>,
     pub playlist_path: Option<PathBuf>,
     /// Files read from the playlist source, followed for changes
     pub source: Option<SourceState>,
@@ -192,6 +193,73 @@ impl SortOrder {
 }
 
 
+/// Years the playlist is narrowed to, both ends included.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct YearFilter {
+    pub from: u32,
+    pub to: u32,
+    /// Shown in the bottom border: "1975", "1970-1979", "1970s"
+    pub label: String,
+}
+
+
+impl YearFilter {
+    fn matches(&self, year: Option<u32>) -> bool {
+        year.is_some_and(|y| (self.from..=self.to).contains(&y))
+    }
+}
+
+
+/// A year filter from what was typed: a year ("1975"), a range
+/// ("1970-1979", either way round), or a decade ("197x", "1970s", "70s").
+/// A two-digit decade from "00s" to "20s" is in the 2000s, the others in
+/// the 1900s.
+fn parse_year_filter(text: &str) -> Option<YearFilter> {
+    let text = text.trim().to_lowercase();
+    let digits = |s: &str, len: usize| s.len() == len && s.bytes().all(|b| b.is_ascii_digit());
+    let decade = |from: u32| Some(YearFilter {
+        from,
+        to: from + 9,
+        label: format!("{from}s"),
+    });
+
+    if digits(&text, 4) {
+        let year = text.parse().ok()?;
+
+        return Some(YearFilter { from: year, to: year, label: text });
+    }
+    if let Some((a, b)) = text.split_once('-') {
+        let (a, b) = (a.trim(), b.trim());
+
+        if !digits(a, 4) || !digits(b, 4) {
+            return None;
+        }
+        let (a, b): (u32, u32) = (a.parse().ok()?, b.parse().ok()?);
+        let (from, to) = (a.min(b), a.max(b));
+
+        return Some(YearFilter { from, to, label: format!("{from}-{to}") });
+    }
+    if let Some(head) = text.strip_suffix('x') {
+        if digits(head, 3) {
+            return decade(head.parse::<u32>().ok()? * 10);
+        }
+        return None;
+    }
+    if let Some(head) = text.strip_suffix('s') {
+        if digits(head, 4) && head.ends_with('0') {
+            return decade(head.parse().ok()?);
+        }
+        if digits(head, 2) && head.ends_with('0') {
+            let short: u32 = head.parse().ok()?;
+            let century = if short <= 20 { 2000 } else { 1900 };
+
+            return decade(century + short);
+        }
+    }
+    None
+}
+
+
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommandAction {
     None,
@@ -201,6 +269,7 @@ pub enum CommandAction {
     InsertFile,
     Search,
     GenreFilter,
+    YearFilter,
 }
 
 
@@ -941,8 +1010,6 @@ impl App {
     }
 
 
-    /// Indices of the tracks currently shown: the search query and the genre
-    /// filter combine, and this is the only place either is applied.
     /// The genre list shown while typing a genre: the genres of the playlist
     /// containing the typed text, with their number of tracks, sorted; first,
     /// when nothing is typed yet, `None` for all genres.
@@ -968,6 +1035,10 @@ impl App {
     }
 
 
+    /// Indices of the tracks currently shown: the search query, the genre
+    /// filter and the year filter combine, and this is the only place any
+    /// of them is applied. Tracks without a year are hidden by the year
+    /// filter.
     fn filtered_indices(&self) -> Vec<usize> {
         let query = if self.list.search_mode && !self.list.search_query.is_empty() {
             Some(self.list.search_query.to_lowercase())
@@ -990,6 +1061,10 @@ impl App {
             .filter(|(_, t)| match &genre {
                 Some(g) if self.list.genre_exact => t.genre.to_lowercase() == *g,
                 Some(g) => t.genre.to_lowercase().contains(g),
+                None => true,
+            })
+            .filter(|(_, t)| match &self.list.year_filter {
+                Some(years) => years.matches(t.year),
                 None => true,
             })
             .map(|(i, _)| i)
@@ -1102,12 +1177,14 @@ impl App {
         self.exit_command_mode();
 
         if input.is_empty() {
-            // An empty genre prompt lifts the filter; the other prompts just
-            // cancel.
-            if action == CommandAction::GenreFilter {
-                self.list.genre_filter.clear();
-                self.reset_to_first_visible();
+            // An empty genre or year prompt lifts that filter; the other
+            // prompts just cancel.
+            match action {
+                CommandAction::GenreFilter => self.list.genre_filter.clear(),
+                CommandAction::YearFilter => self.list.year_filter = None,
+                _ => return,
             }
+            self.reset_to_first_visible();
             return;
         }
 
@@ -1177,6 +1254,20 @@ impl App {
                 self.reset_to_first_visible();
                 if self.visible_track_count() == 0 {
                     self.info(format!("No track with genre '{}'", self.list.genre_filter));
+                }
+            }
+            CommandAction::YearFilter => {
+                let Some(years) = parse_year_filter(&input) else {
+                    self.error(format!("Not a year, range or decade: {}", input));
+                    return;
+                };
+
+                self.list.year_filter = Some(years);
+                self.reset_to_first_visible();
+                if self.visible_track_count() == 0 {
+                    let label = self.list.year_filter.as_ref().map(|f| f.label.clone());
+
+                    self.info(format!("No track from {}", label.unwrap_or_default()));
                 }
             }
             CommandAction::None => {}
@@ -1258,6 +1349,7 @@ impl App {
             command_is_error: cmd_is_error,
             filtered: &filtered,
             genre_filter: &self.list.genre_filter,
+            year_filter: self.list.year_filter.as_ref().map(|f| f.label.as_str()),
             sort_label: self.list.sort_order.label(),
             command_mode: self.command_mode,
             command_prompt: &self.command_prompt,
@@ -1488,6 +1580,10 @@ impl App {
                 x if x == 'g' as i32 => {
                     self.genre_pick = 0;
                     self.enter_command_mode("Genre: ", CommandAction::GenreFilter);
+                }
+                // y: filter by year
+                x if x == 'y' as i32 => {
+                    self.enter_command_mode("Year: ", CommandAction::YearFilter);
                 }
                 // i: insert at cursor
                 x if x == 'i' as i32 => {
@@ -1809,7 +1905,7 @@ fn saved_tracks(tracks: &[Track], saved: &state::State) -> (Option<usize>, HashS
 /// selection, loading, saving, inserting, remaining time, year column.
 fn playlist_only(ch: i32) -> bool {
     matches!(ch, KEY_LEFT | KEY_RIGHT)
-        || char::from_u32(ch as u32).is_some_and(|c| "lrsiSWLmcY ".contains(c))
+        || char::from_u32(ch as u32).is_some_and(|c| "lrsiSWLmcYy ".contains(c))
 }
 
 
@@ -1966,13 +2062,49 @@ mod tests {
     #[test]
     fn some_keys_are_for_the_playlist_only() {
         for key in [KEY_LEFT, KEY_RIGHT, 'l' as i32, 'r' as i32, 's' as i32, ' ' as i32,
-                    'i' as i32, 'S' as i32, 'L' as i32, 'm' as i32, 'c' as i32] {
+                    'i' as i32, 'S' as i32, 'L' as i32, 'm' as i32, 'c' as i32,
+                    'y' as i32] {
             assert!(playlist_only(key), "{key}");
         }
         for key in [KEY_UP, KEY_DOWN, KEY_ENTER, 10, 'p' as i32, 'n' as i32, 'b' as i32,
                     'R' as i32, 'q' as i32, '/' as i32, 'g' as i32, '+' as i32] {
             assert!(!playlist_only(key), "{key}");
         }
+    }
+
+
+    #[test]
+    fn year_filters_take_a_year_a_range_or_a_decade() {
+        let range = |text: &str| parse_year_filter(text).map(|f| (f.from, f.to, f.label));
+
+        assert_eq!(range("1975"), Some((1975, 1975, "1975".into())));
+        assert_eq!(range(" 1970 - 1979 "), Some((1970, 1979, "1970-1979".into())));
+        assert_eq!(range("1990-1985"), Some((1985, 1990, "1985-1990".into())));
+        assert_eq!(range("197x"), Some((1970, 1979, "1970s".into())));
+        assert_eq!(range("197X"), Some((1970, 1979, "1970s".into())));
+        assert_eq!(range("1970s"), Some((1970, 1979, "1970s".into())));
+        assert_eq!(range("80s"), Some((1980, 1989, "1980s".into())));
+        assert_eq!(range("10s"), Some((2010, 2019, "2010s".into())));
+        assert_eq!(range("00s"), Some((2000, 2009, "2000s".into())));
+    }
+
+
+    #[test]
+    fn year_filters_reject_anything_else() {
+        for text in ["abc", "75", "19755", "1975-", "-1975", "1975-80", "19x", "1975s",
+                     "85s", "1970-1979-1989", "+975"] {
+            assert_eq!(parse_year_filter(text), None, "{text}");
+        }
+    }
+
+
+    #[test]
+    fn year_filters_hide_tracks_without_a_year() {
+        let years = parse_year_filter("70s").unwrap();
+
+        assert!(years.matches(Some(1975)));
+        assert!(!years.matches(Some(1980)));
+        assert!(!years.matches(None));
     }
 
 

@@ -18,7 +18,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("G, Y",        "show / hide the genre / year column"),
     ("v",           "show / hide the spectrum analyzer"),
     ("/",           "search titles (ESC restores the full list)"),
-    ("g",           "filter by genre: pick one in the list or type part of one"),
+    ("g, y",        "filter by genre (pick or type part of one) / year (1975, 70s)"),
     ("s",           "sort by artist, title, album, genre or year"),
     ("r",           "shuffle the playlist"),
     ("L, i",        "load / insert at the cursor a playlist, directory or file"),

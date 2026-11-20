@@ -284,6 +284,8 @@ pub struct View<'a> {
     /// Indices of the visible tracks, in playlist order
     pub filtered: &'a [usize],
     pub genre_filter: &'a str,
+    /// Label of the year filter, if any: "1975", "1970-1979", "1970s"
+    pub year_filter: Option<&'a str>,
     pub sort_label: Option<&'a str>,
     pub command_mode: bool,
     pub command_prompt: &'a str,
@@ -701,7 +703,8 @@ impl Tui {
     }
 
 
-    /// Radio mode, sort order and genre filter, if any: "artist · rock"
+    /// Radio mode, sort order, genre and year filters, if any:
+    /// "artist · rock · 1970s"
     fn list_info_text(&self, view: &View) -> String {
         let mut parts = Vec::new();
 
@@ -713,6 +716,9 @@ impl Tui {
         }
         if !view.genre_filter.is_empty() {
             parts.push(view.genre_filter);
+        }
+        if let Some(years) = view.year_filter {
+            parts.push(years);
         }
         parts.join(&self.glyphs.separator)
     }
