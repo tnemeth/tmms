@@ -225,6 +225,10 @@ pub struct Config {
     pub watch_playlist: bool,
     /// The cursor follows the playing track while it is on it
     pub auto_jump: bool,
+    /// Year column shown at startup (the Y key toggles it)
+    pub show_year: bool,
+    /// Genre column shown at startup (the G key toggles it)
+    pub show_genre: bool,
     /// Seconds of sound mpv decodes ahead; None: the default of the platform
     /// (see `player::audio_buffer`)
     pub audio_buffer: Option<f64>,
@@ -267,6 +271,8 @@ impl Default for Config {
             radios: default_radios(),
             watch_playlist: true,
             auto_jump: false,
+            show_year: false,
+            show_genre: false,
             audio_buffer: None,
             spectrum: false,
             spectrum_height: 4,
@@ -398,6 +404,14 @@ impl Config {
                 },
                 "auto_jump" => match value.as_bool() {
                     Some(b) => self.auto_jump = b,
+                    None => errors.push(format!("{key}: expected true or false")),
+                },
+                "show_year" => match value.as_bool() {
+                    Some(b) => self.show_year = b,
+                    None => errors.push(format!("{key}: expected true or false")),
+                },
+                "show_genre" => match value.as_bool() {
+                    Some(b) => self.show_genre = b,
                     None => errors.push(format!("{key}: expected true or false")),
                 },
                 // An integer is fine too: "audio_buffer = 1"
@@ -1015,6 +1029,23 @@ mod tests {
         assert_eq!(buffer("audio_buffer = 0.01"), (None, 1));
         assert_eq!(buffer("audio_buffer = 11"), (None, 1));
         assert_eq!(buffer("audio_buffer = \"1\""), (None, 1));
+    }
+
+
+    #[test]
+    fn columns_shown_at_startup() {
+        let columns = |setting: &str| {
+            let mut config = Config::default();
+            let mut errors = Vec::new();
+
+            config.apply(&setting.parse().unwrap(), Source::Config, &mut errors);
+            (config.show_year, config.show_genre, errors.len())
+        };
+
+        assert_eq!(columns(""), (false, false, 0), "hidden by default");
+        assert_eq!(columns("show_year = true"), (true, false, 0));
+        assert_eq!(columns("show_genre = true"), (false, true, 0));
+        assert_eq!(columns("show_year = \"yes\"\nshow_genre = 1"), (false, false, 2));
     }
 
 
