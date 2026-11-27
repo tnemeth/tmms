@@ -38,19 +38,26 @@ starts and drives through its IPC socket.
 is a directory to scan (recursively), an
 .B .m3u
 playlist or a single audio file. Without it, the playlist of the last
-session is restored (track, position, selection, repeat mode, volume), or
-else the
+session is restored as it showed (order, sort or shuffle, inserted tracks,
+track, position, selection, repeat mode, volume), or else the
 .B collection
 set in the configuration is loaded.
 .PP
 The loaded directory or playlist is watched: tracks added, removed or
-retagged are merged into the playlist while it plays.
+retagged are merged into the playlist while it plays. New tracks go at the
+end of the playlist, sorted among themselves as the playlist is sorted (by
+artist when it is shuffled or in the loaded order); the tracks already
+there do not move.
 .PP
 The
 .B R
 key switches to the radio mode, which lists radio stations in place of the
 playlist; see
 .BR "RADIO MODE" .
+The
+.B c
+key shows the collection, where the music is stored; see
+.BR COLLECTION .
 .SH OPTIONS
 .TP
 .BR \-h ", " \-\-help
@@ -121,7 +128,10 @@ Volume up / down.
 Cycle the repeat mode: off, track, playlist.
 .TP
 .B R
-Switch between the playlist and the radio stations.
+Show the radio stations, or the playlist back.
+.TP
+.B c
+Show the collection, or the playlist back.
 .TP
 .BR Up ", " Down
 Move the cursor.
@@ -190,7 +200,7 @@ Save the selected tracks as .m3u.
 Select / unselect the track at the cursor, and move down. When tracks are
 selected, only those are played.
 .TP
-.B c
+.B C
 Clear the selection.
 .SH RADIO MODE
 In radio mode, the list shows the radio stations of the
@@ -199,7 +209,9 @@ file instead of the playlist. The playlist is set aside as it is (order,
 selection, search, filter); its playing track stops, and is loaded again,
 paused where it stopped, when
 .B R
-brings the playlist back. The station list is read again each time the
+brings the playlist back;
+.B c
+goes straight to the collection. The station list is read again each time the
 radio mode is entered, and nothing plays until a station is picked; the
 cursor is on the station played last.
 .PP
@@ -222,13 +234,48 @@ again. Picking a station starts afresh;
 while waiting gives up.
 .PP
 The keys that only make sense on a playlist
-.RB ( Left ", " Right ", " m ", " l ", " r ", " s ", " Space ", " i ", " S ", " L ", " Y )
+.RB ( Left ", " Right ", " m ", " l ", " r ", " s ", " Space ", " C ", " i ", " S ", " W ", " L ", " Y ", " y )
 show
 .B Playlist only
 in radio mode.
 .PP
 The mode and the station played last are saved with the session: tmms
 starts again in radio mode, nothing playing, unless a
+.I PATH
+is given.
+.SH COLLECTION
+The collection is where the music is stored: the
+.B collection
+setting. It is read at startup, sorted by artist, and watched for as long
+as tmms runs, whatever
+.B watch_playlist
+says.
+.PP
+.B c
+shows it in place of the playlist, and brings the playlist back;
+.B R
+goes straight to the radio. The playlist is set aside as in radio mode,
+its playing track loaded again, paused where it stopped, when it comes
+back. The collection keeps its cursor, sort and filters from one visit to
+the next. Nothing plays on arrival; its tracks play as in a playlist, and
+playback stops when leaving it. The bottom border shows
+.BR collection .
+.B s
+sorts it;
+.BR r ", " i " and " L
+show
+.B Playlist only
+there.
+.PP
+Files stored in the collection, removed from it or retagged are merged
+into the collection and into the playlist, shown or not, reported as
+.BR "Collection updated" .
+New files go at the end of the playlist, sorted among themselves, unless
+it lists them already. Files stored while tmms was not running join the
+playlist the same way at the next launch.
+.PP
+A session that ended in the collection starts again in it, nothing
+playing, unless a
 .I PATH
 is given.
 .SH CONFIGURATION
@@ -253,7 +300,11 @@ or one of the built-in monochrome
 With a list, the next theme is used at each launch.
 .TP
 .BI collection " = path"
-Where the music is stored, loaded when there is no session to resume.
+Where the music is stored, loaded when there is no session to resume, and
+shown by
+.BR c ;
+see
+.BR COLLECTION .
 Called
 .B library
 before tmms 3.0.
@@ -305,7 +356,8 @@ and
 .BR spectrum_offset .
 .TP
 .BI watch_playlist " = true\fR|\fPfalse"
-Follow the changes of the loaded directory or playlist.
+Follow the changes of the loaded directory or playlist. The collection is
+watched either way.
 .TP
 .BI auto_jump " = true\fR|\fPfalse"
 While the cursor is on the playing track, it follows it to the next one and
@@ -354,7 +406,9 @@ Style themes.
 Color themes.
 .TP
 .I ~/.config/tmms/state.json
-The last session, written on exit.
+The last session, written on exit: the playlist in its order, the
+playing track and its position, the selection, the mode, and the files of
+the collection, to tell those stored meanwhile.
 .TP
 .I ~/.config/radio/stations.rc
 The radio stations, unless

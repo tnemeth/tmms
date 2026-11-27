@@ -43,7 +43,8 @@
 # radios = "~/.config/radio/stations.rc"
 
 # Follow the changes of the loaded playlist (m3u file or directory): tracks
-# added, removed or retagged are merged in (default true).
+# added, removed or retagged are merged in, new ones at the end (default
+# true). The collection is watched either way.
 # watch_playlist = true
 
 # Auto-jump: while the cursor is on the playing track, it follows it to the
