@@ -38,6 +38,18 @@ pub struct ListState {
 
 
 impl ListState {
+    /// Empty the list, cut from its source; the filters stay.
+    fn clear(&mut self) {
+        *self = ListState {
+            genre_filter: std::mem::take(&mut self.genre_filter),
+            genre_exact: self.genre_exact,
+            year_filter: self.year_filter.take(),
+            search_query: std::mem::take(&mut self.search_query),
+            ..ListState::default()
+        };
+    }
+
+
     /// After the list was reordered (`order[new] == old`, tracks left out
     /// of `order` being removed), point the playing track and the selection
     /// at the same tracks as before; a removed playing track is forgotten.
@@ -511,35 +523,14 @@ impl App {
         let session = saved.playlist_path.as_deref()
             .map(|p| absolute(Path::new(p)))
             .filter(|p| p.exists());
+        let alone = resumes_without_source(initial_path.is_some(), &saved);
         if let Some((path, resume)) = startup_playlist(given, session) {
             app.load_playlist_from(&path);
             if resume {
-                // Put back in the order shown before finding the tracks,
-                // which go by path. Older state files only give the sort.
-                if let Some(paths) = &saved.tracks {
-                    let loaded = std::mem::take(&mut app.list.tracks);
-
-                    app.list.sort_order = match saved.sort {
-                        _ if saved.shuffled => SortOrder::Shuffled,
-                        Some(key) => SortOrder::By(key),
-                        None => SortOrder::None,
-                    };
-                    app.list.tracks = in_saved_order(loaded, paths,
-                                                     app.list.sort_order.for_new_tracks(),
-                                                     playlist::load_entries);
-                } else if let Some(key) = saved.sort {
-                    playlist::sort_by(&mut app.list.tracks, key);
-                    app.list.sort_order = SortOrder::By(key);
-                }
-                app.restore_tracks(&saved);
-                if let Some(idx) = app.list.current_index {
-                    // On screen, centered like `j` does: no filter is on yet,
-                    // so the track's position in the list is `idx`
-                    app.list.cursor = idx;
-                    app.list.scroll_offset = idx.saturating_sub(app.playlist_height() / 2);
-                    app.clamp_scroll();
-                }
+                app.resume_session(&saved);
             }
+        } else if alone {
+            app.resume_session(&saved);
         } else if let Some(collection) = app.config.collection.clone() {
             app.load_playlist_from(&collection);
         }
@@ -579,6 +570,51 @@ impl App {
         }
 
         app
+    }
+
+
+    /// Put the playlist of the last session back in the order it showed, the
+    /// tracks of its source, if any, being loaded already: older state files
+    /// only give the sort. Then find its playing and selected tracks, which
+    /// go by path, the cursor on the playing one.
+    fn resume_session(&mut self, saved: &state::State) {
+        if let Some(paths) = &saved.tracks {
+            let loaded = std::mem::take(&mut self.list.tracks);
+
+            self.list.sort_order = match saved.sort {
+                _ if saved.shuffled => SortOrder::Shuffled,
+                Some(key) => SortOrder::By(key),
+                None => SortOrder::None,
+            };
+            self.list.tracks = in_saved_order(loaded, paths, self.list.sort_order.for_new_tracks(),
+                                              playlist::load_entries);
+        } else if let Some(key) = saved.sort {
+            playlist::sort_by(&mut self.list.tracks, key);
+            self.list.sort_order = SortOrder::By(key);
+        }
+        self.restore_tracks(saved);
+        if let Some(idx) = self.list.current_index {
+            // On screen, centered like `j` does: no filter is on yet, so the
+            // track's position in the list is `idx`
+            self.list.cursor = idx;
+            self.list.scroll_offset = idx.saturating_sub(self.playlist_height() / 2);
+            self.clamp_scroll();
+        }
+    }
+
+
+    /// C in the playlist: empty it. Its link with its source goes too: `s o`
+    /// does not fill it again, nor do the new files of that source. The
+    /// filters stay.
+    fn clear_playlist(&mut self) {
+        let count = self.list.tracks.len();
+        let plural = if count == 1 { "" } else { "s" };
+
+        if self.list.current_index.is_some() {
+            self.stop();
+        }
+        self.list.clear();
+        self.info(format!("Playlist emptied: {count} track{plural}"));
     }
 
 
@@ -1913,8 +1949,9 @@ impl App {
                     }
                     self.move_cursor_down();
                 }
-                // C: clear the selection; capital, not to be pressed by
-                // mistake
+                // C: empty the playlist, or clear the selection of the
+                // collection; capital, not to be pressed by mistake
+                x if x == 'C' as i32 && self.mode == Mode::Playlist => self.clear_playlist(),
                 x if x == 'C' as i32 => {
                     let n = self.list.selected.len();
 
@@ -2303,6 +2340,15 @@ fn absolute(path: &Path) -> PathBuf {
 }
 
 
+/// Whether the playlist of the last session is resumed from its saved
+/// tracks alone: no path given, and the playlist had no source (emptied with
+/// C, then filled from the collection). State files written before 3.0 have
+/// no tracks: the collection is loaded then.
+fn resumes_without_source(path_given: bool, saved: &state::State) -> bool {
+    !path_given && saved.playlist_path.is_none() && saved.tracks.is_some()
+}
+
+
 /// The playlist to load at startup, and whether to resume the last session
 /// in it: the path `given` on the command line, resumed if it is the
 /// session's; else the `session` one, resumed. Both are absolute.
@@ -2427,6 +2473,46 @@ mod tests {
         assert_eq!(startup_playlist(Some(other.clone()), None), Some((other, false)));
         assert_eq!(startup_playlist(None, Some(pl.clone())), Some((pl, true)));
         assert_eq!(startup_playlist(None, None), None);
+    }
+
+
+    #[test]
+    fn a_playlist_without_source_is_resumed_from_its_tracks() {
+        let alone = state::State { tracks: Some(vec!["/m/a".to_string()]), ..Default::default() };
+        let sourced = state::State {
+            playlist_path: Some("/m".to_string()),
+            tracks: Some(vec!["/m/a".to_string()]),
+            ..Default::default()
+        };
+        let older = state::State::default();
+
+        assert!(resumes_without_source(false, &alone));
+        assert!(resumes_without_source(false, &state::State { tracks: Some(Vec::new()),
+                                                              ..Default::default() }), "emptied");
+        assert!(!resumes_without_source(true, &alone), "a path is given");
+        assert!(!resumes_without_source(false, &sourced), "its source is loaded");
+        assert!(!resumes_without_source(false, &older), "before 3.0: the collection");
+    }
+
+
+    #[test]
+    fn an_emptied_list_keeps_its_filters_only() {
+        let mut list = list_of(&["/m/a", "/m/b"]);
+
+        list.current_index = Some(1);
+        list.selected = HashSet::from([0]);
+        list.cursor = 1;
+        list.sort_order = SortOrder::Shuffled;
+        list.genre_filter = "rock".to_string();
+        list.playlist_path = Some(PathBuf::from("/m"));
+        list.source = Some(SourceState { path: PathBuf::from("/m"), files: HashMap::new(),
+                                         watcher: None });
+        list.clear();
+        assert!(list.tracks.is_empty() && list.selected.is_empty());
+        assert_eq!((list.current_index, list.cursor), (None, 0));
+        assert_eq!(list.sort_order, SortOrder::None);
+        assert!(list.playlist_path.is_none() && list.source.is_none(), "cut from its source");
+        assert_eq!(list.genre_filter, "rock");
     }
 
 
