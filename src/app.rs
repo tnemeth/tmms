@@ -41,8 +41,10 @@ pub struct App {
     /// The list shown and played
     pub list: ListState,
     pub mode: Mode,
-    /// The playlist, set aside in radio mode
+    /// The playlist, set aside in radio and collection modes
     pub parked: ListState,
+    /// The tracks of the collection, sorted, set aside while not shown
+    pub collection: ListState,
     /// Station played last, where the cursor lands in radio mode
     pub last_station: Option<PathBuf>,
     /// The playing station's stream dropped and is being played again
@@ -298,6 +300,7 @@ impl App {
             list: ListState::default(),
             mode: Mode::Playlist,
             parked: ListState::default(),
+            collection: ListState::default(),
             last_station: None,
             reconnect: None,
             stream_title: None,
@@ -335,12 +338,12 @@ impl App {
         };
 
         // Load initial path or restore state. The repeat mode and the last
-        // station are restored either way; the radio mode only with the
-        // session, a path given asking for the playlist.
+        // station are restored either way; the radio and collection modes
+        // only with the session, a path given asking for the playlist.
         let saved = state::load_state();
         app.repeat = saved.repeat;
         app.last_station = saved.radio_station.as_ref().map(PathBuf::from);
-        let radio = initial_path.is_none() && saved.mode == Mode::Radio;
+        let shown = if initial_path.is_none() { saved.mode } else { Mode::Playlist };
         // A path given on the command line, or else the last session, or
         // else the collection of config.toml. The session is resumed in its
         // playlist, also when given on the command line.
@@ -380,6 +383,7 @@ impl App {
         } else if let Some(collection) = app.config.collection.clone() {
             app.load_playlist_from(&collection);
         }
+        app.load_collection();
 
         // mpv has been booting while the playlist was being scanned; only now
         // do we need the IPC channel.
@@ -389,17 +393,18 @@ impl App {
         }
         app.player.request_volume();
 
-        // Back to the radio, the restored track is set aside with its
-        // position, as R would do while it is paused there
+        // Back to the radio or the collection, the restored track is set
+        // aside with its position, as R or c would do while it is paused
+        // there
         let start = saved.time_position.unwrap_or(0.0).max(0.0);
-        if radio {
+        if shown != Mode::Playlist {
             app.set_time_pos(start);
             app.paused = true;
-            app.enter_radio();
+            app.switch_to(shown);
         }
         // A restored track must be loaded in mpv too: paused where the last
-        // session left it. Also when the stations could not be read, the
-        // playlist being shown then.
+        // session left it. Also when the stations or the collection could
+        // not be shown, the playlist being shown then.
         if app.mode == Mode::Playlist {
             app.resume_paused(start);
         }
@@ -429,73 +434,142 @@ impl App {
     }
 
 
-    /// The playlist, whether shown or set aside for the radio.
+    /// The playlist, whether shown or set aside for the radio or the
+    /// collection.
     fn playlist(&self) -> &ListState {
         match self.mode {
             Mode::Playlist => &self.list,
-            Mode::Radio => &self.parked,
+            Mode::Radio | Mode::Collection => &self.parked,
         }
     }
 
 
-    /// R: switch between the playlist and the radio stations.
-    fn toggle_mode(&mut self) {
+    /// R or c: show the radio stations or the collection, or the playlist
+    /// back when the key's list is already shown.
+    fn toggle_mode(&mut self, mode: Mode) {
+        self.switch_to(if self.mode == mode { Mode::Playlist } else { mode });
+    }
+
+
+    /// Show the list of `target` in place of the one shown. Leaving the
+    /// playlist sets it aside, the playing track stopped and its position
+    /// kept; back to it, its track is reloaded paused there. Nothing plays
+    /// in the radio or the collection on arrival.
+    /// - The radio stations are read again from the radios file, the cursor
+    ///   on the station played last; a missing or empty file is an error,
+    ///   and nothing changes.
+    /// - The collection keeps its cursor and filters from one visit to the
+    ///   next; it is an error when none is set.
+    fn switch_to(&mut self, target: Mode) {
+        if target == self.mode {
+            return;
+        }
+        let incoming = match target {
+            Mode::Playlist => None,
+            Mode::Radio => match self.read_stations() {
+                Some(radio) => Some(radio),
+                None => return,
+            },
+            Mode::Collection => {
+                if self.config.collection.is_none() {
+                    self.error("Error: no collection set");
+                    return;
+                }
+                Some(std::mem::take(&mut self.collection))
+            }
+        };
+
+        if self.mode == Mode::Playlist {
+            self.list.resume_at = self.list.current_index.map(|_| self.playback_time());
+        }
+        // A live stream cannot resume, nor a track of the collection
+        self.stop();
+        let mut outgoing = std::mem::take(&mut self.list);
         match self.mode {
-            Mode::Playlist => self.enter_radio(),
-            Mode::Radio => self.leave_radio(),
+            Mode::Playlist => self.parked = outgoing,
+            Mode::Collection => {
+                outgoing.current_index = None;
+                self.collection = outgoing;
+            }
+            Mode::Radio => {}
         }
+        self.mode = target;
+        match incoming {
+            Some(list) => self.list = list,
+            None => {
+                self.list = std::mem::take(&mut self.parked);
+                let start = self.list.resume_at.take().unwrap_or(0.0);
+                self.resume_paused(start);
+            }
+        }
+        // Centered, like `j` does, on arrival in the radio
+        if self.mode == Mode::Radio {
+            self.list.scroll_offset = self.list.cursor.saturating_sub(self.playlist_height() / 2);
+        }
+        self.clamp_scroll();
+        let count = self.list.tracks.len();
+        let plural = if count == 1 { "" } else { "s" };
+        self.info(match self.mode {
+            Mode::Radio => format!("Radio: {count} station{plural}"),
+            Mode::Collection => format!("Collection: {count} track{plural}"),
+            Mode::Playlist => match &self.list.playlist_path {
+                Some(path) => format!("Playlist: {}", file_name(path)),
+                None => "Playlist".to_string(),
+            },
+        });
     }
 
 
-    /// Set the playlist aside and list the radio stations, read again from
-    /// the radios file. The playing track stops, its position kept to resume
-    /// it; nothing plays, the cursor is on the station played last.
-    fn enter_radio(&mut self) {
+    /// The radio stations, read again from the radios file, the cursor on
+    /// the station played last; None, with an error shown, when the file is
+    /// missing or lists none.
+    fn read_stations(&mut self) -> Option<ListState> {
         let path = self.config.radios.clone();
         let stations = match playlist::load_radios(&path) {
             Ok(stations) if !stations.is_empty() => stations,
             Ok(_) => {
                 self.error(format!("Error: no station in {}", path.display()));
-                return;
+                return None;
             }
             Err(e) => {
                 let reason = config::radios_migration_hint(&path)
                     .map_or_else(|| e.to_string(), |hint| format!("not found; {hint}"));
 
                 self.error(format!("Error: {}: {reason}", path.display()));
-                return;
+                return None;
             }
         };
-
-        self.list.resume_at = self.list.current_index.map(|_| self.playback_time());
-        self.stop();
-        let count = stations.len();
         let cursor = self.last_station.as_ref()
             .and_then(|p| stations.iter().position(|t| t.path == *p))
             .unwrap_or(0);
-        let radio = ListState { tracks: stations, cursor, ..ListState::default() };
-        self.parked = std::mem::replace(&mut self.list, radio);
-        self.mode = Mode::Radio;
-        // Centered, like `j` does
-        self.list.scroll_offset = cursor.saturating_sub(self.playlist_height() / 2);
-        self.clamp_scroll();
-        self.info(format!("Radio: {count} station{}", if count == 1 { "" } else { "s" }));
+
+        Some(ListState { tracks: stations, cursor, ..ListState::default() })
     }
 
 
-    /// Back to the playlist as it was set aside, its track reloaded paused
-    /// where it stopped. The station stops: a live stream cannot resume.
-    fn leave_radio(&mut self) {
-        self.stop();
-        self.list = std::mem::take(&mut self.parked);
-        self.mode = Mode::Playlist;
-        let start = self.list.resume_at.take().unwrap_or(0.0);
-        self.resume_paused(start);
-        self.clamp_scroll();
-        self.info(match &self.list.playlist_path {
-            Some(path) => format!("Playlist: {}", file_name(path)),
-            None => "Playlist".to_string(),
-        });
+    /// The tracks of the collection, sorted by artist. When the playlist
+    /// was loaded from the collection itself, its tracks are taken rather
+    /// than read again.
+    fn load_collection(&mut self) {
+        let Some(path) = self.config.collection.as_deref().map(absolute) else { return };
+        let mut tracks = match &self.list.source {
+            Some(source) if source.path == path => self.list.tracks.iter()
+                .filter(|t| source.files.contains_key(&t.path))
+                .cloned()
+                .collect(),
+            _ => playlist::load_entries(playlist::source_entries(&path)),
+        };
+        let mut seen = HashSet::new();
+
+        // A playlist may list a track twice; the collection, never
+        tracks.retain(|t| seen.insert(t.path.clone()));
+        playlist::sort_by(&mut tracks, SortKey::Artist);
+        self.collection = ListState {
+            tracks,
+            sort_order: SortOrder::By(SortKey::Artist),
+            playlist_path: Some(path),
+            ..ListState::default()
+        };
     }
 
 
@@ -1296,7 +1370,7 @@ impl App {
         let list = self.playlist();
         let time_position = match self.mode {
             Mode::Playlist => self.time_pos,
-            Mode::Radio => list.resume_at.unwrap_or(0.0),
+            Mode::Radio | Mode::Collection => list.resume_at.unwrap_or(0.0),
         };
         let mut selected_indices: Vec<usize> = list.selected.iter().copied().collect();
 
@@ -1377,6 +1451,11 @@ impl App {
             spectrum: self.spectrum_on_screen()
                 .then_some((&self.spectrum_bars.heights[..], &self.spectrum_bars.peaks[..])),
             radio: self.mode == Mode::Radio,
+            list_name: match self.mode {
+                Mode::Playlist => None,
+                Mode::Radio => Some("radio"),
+                Mode::Collection => Some("collection"),
+            },
             stream_title: self.stream_title.as_deref(),
         });
         if self.help_open {
@@ -1404,7 +1483,7 @@ impl App {
             }
             if end_file {
                 match self.mode {
-                    Mode::Playlist => self.advance_track(),
+                    Mode::Playlist | Mode::Collection => self.advance_track(),
                     Mode::Radio => self.stream_ended(),
                 }
             }
@@ -1492,7 +1571,9 @@ impl App {
                 continue;
             }
 
-            if self.mode == Mode::Radio && playlist_only(ch) {
+            if (self.mode == Mode::Radio && playlist_only(ch))
+                || (self.mode == Mode::Collection && not_for_the_collection(ch))
+            {
                 self.info("Playlist only");
                 continue;
             }
@@ -1560,8 +1641,10 @@ impl App {
                         RepeatMode::List => "Repeat playlist",
                     });
                 }
-                // R: switch between the playlist and the radio stations
-                x if x == 'R' as i32 => self.toggle_mode(),
+                // R, c: switch to the radio stations, the collection, or
+                // back to the playlist
+                x if x == 'R' as i32 => self.toggle_mode(Mode::Radio),
+                x if x == 'c' as i32 => self.toggle_mode(Mode::Collection),
                 // j: jump to the playing track
                 x if x == 'j' as i32 => self.jump_to_playing(),
                 // J: auto-jump on / off; turned on, the cursor goes to the
@@ -1621,8 +1704,9 @@ impl App {
                     }
                     self.move_cursor_down();
                 }
-                // c: clear the selection
-                x if x == 'c' as i32 => {
+                // C: clear the selection; capital, not to be pressed by
+                // mistake
+                x if x == 'C' as i32 => {
                     let n = self.list.selected.len();
 
                     self.list.selected.clear();
@@ -1718,7 +1802,7 @@ impl App {
             // A live stream has no duration: mpv gives the length of its
             // cache, which would hold the elapsed time back
             PlayerEvent::Duration(d) => {
-                if self.mode == Mode::Playlist {
+                if self.mode != Mode::Radio {
                     self.duration = d;
                 }
             }
@@ -1985,7 +2069,14 @@ fn in_saved_order(
 /// selection, loading, saving, inserting, remaining time, year column.
 fn playlist_only(ch: i32) -> bool {
     matches!(ch, KEY_LEFT | KEY_RIGHT)
-        || char::from_u32(ch as u32).is_some_and(|c| "lrsiSWLmcYy ".contains(c))
+        || char::from_u32(ch as u32).is_some_and(|c| "lrsiSWLmCYy ".contains(c))
+}
+
+
+/// Keys refused in the collection, which stays sorted and holds what is
+/// stored: shuffling, inserting, loading.
+fn not_for_the_collection(ch: i32) -> bool {
+    char::from_u32(ch as u32).is_some_and(|c| "riL".contains(c))
 }
 
 
@@ -2142,14 +2233,36 @@ mod tests {
     #[test]
     fn some_keys_are_for_the_playlist_only() {
         for key in [KEY_LEFT, KEY_RIGHT, 'l' as i32, 'r' as i32, 's' as i32, ' ' as i32,
-                    'i' as i32, 'S' as i32, 'L' as i32, 'm' as i32, 'c' as i32,
+                    'i' as i32, 'S' as i32, 'L' as i32, 'm' as i32, 'C' as i32,
                     'y' as i32] {
             assert!(playlist_only(key), "{key}");
         }
         for key in [KEY_UP, KEY_DOWN, KEY_ENTER, 10, 'p' as i32, 'n' as i32, 'b' as i32,
-                    'R' as i32, 'q' as i32, '/' as i32, 'g' as i32, '+' as i32] {
+                    'R' as i32, 'c' as i32, 'q' as i32, '/' as i32, 'g' as i32, '+' as i32] {
             assert!(!playlist_only(key), "{key}");
         }
+    }
+
+
+    #[test]
+    fn the_collection_stays_sorted_and_whole() {
+        for key in ['r', 'i', 'L'] {
+            assert!(not_for_the_collection(key as i32), "{key}");
+        }
+        for key in ['s', ' ', 'C', 'S', 'W', 'c', 'R', 'p', 'n', 'l', '/', 'g', 'y'] {
+            assert!(!not_for_the_collection(key as i32), "{key}");
+        }
+    }
+
+
+    #[test]
+    fn collection_mode_is_saved() {
+        let state = state::State { mode: Mode::Collection, ..Default::default() };
+        let json = serde_json::to_string(&state).unwrap();
+
+        assert!(json.contains(r#""mode":"collection""#), "{json}");
+        let read: state::State = serde_json::from_str(&json).unwrap();
+        assert_eq!(read.mode, Mode::Collection);
     }
 
 

@@ -299,6 +299,9 @@ pub struct View<'a> {
     pub spectrum: Option<(&'a [f32], &'a [f32])>,
     /// Radio mode: the list holds stations, whose streams have no duration
     pub radio: bool,
+    /// Name of the list shown, other than the playlist: "radio",
+    /// "collection"
+    pub list_name: Option<&'a str>,
     /// What the playing station says it plays
     pub stream_title: Option<&'a str>,
 }
@@ -703,13 +706,13 @@ impl Tui {
     }
 
 
-    /// Radio mode, sort order, genre and year filters, if any:
-    /// "artist · rock · 1970s"
+    /// List shown other than the playlist, sort order, genre and year
+    /// filters, if any: "artist · rock · 1970s"
     fn list_info_text(&self, view: &View) -> String {
         let mut parts = Vec::new();
 
-        if view.radio {
-            parts.push("radio");
+        if let Some(name) = view.list_name {
+            parts.push(name);
         }
         if let Some(sort) = view.sort_label {
             parts.push(sort);

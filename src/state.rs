@@ -39,6 +39,8 @@ pub enum Mode {
     Playlist,
     /// The radio stations, the playlist being set aside
     Radio,
+    /// The tracks of the collection, sorted, the playlist being set aside
+    Collection,
 }
 
 

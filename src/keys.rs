@@ -10,7 +10,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Left, Right", "rewind / fast-forward 5 s"),
     ("+, -",        "volume up / down"),
     ("l",           "cycle repeat: off / track / playlist"),
-    ("R",           "switch between the playlist and the radio stations"),
+    ("R, c",        "show the radio stations / the collection, or the playlist back"),
     ("Up, Down",    "move the cursor"),
     ("PgUp, PgDn",  "page up / down; Home, End: first / last track"),
     ("j, J",        "jump to the playing track; J: keep the cursor on it"),
@@ -23,8 +23,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("r",           "shuffle the playlist"),
     ("L, i",        "load / insert at the cursor a playlist, directory or file"),
     ("S, W",        "save the playlist / the selected tracks as .m3u"),
-    ("Space",       "select / unselect the track at the cursor, move down"),
-    ("c",           "clear the selection"),
+    ("Space, C",    "select / unselect the track at the cursor, move down; C: clear"),
 ];
 
 
