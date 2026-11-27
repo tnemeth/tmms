@@ -341,8 +341,18 @@ impl App {
         if let Some((path, resume)) = startup_playlist(given, session) {
             app.load_playlist_from(&path);
             if resume {
-                // Sorted again before finding the tracks, which go by path
-                if let Some(key) = saved.sort {
+                // Put back in the order shown before finding the tracks,
+                // which go by path. Older state files only give the sort.
+                if let Some(paths) = &saved.tracks {
+                    let loaded = std::mem::take(&mut app.list.tracks);
+
+                    app.list.tracks = in_saved_order(loaded, paths, playlist::load_entries);
+                    app.list.sort_order = match saved.sort {
+                        _ if saved.shuffled => SortOrder::Shuffled,
+                        Some(key) => SortOrder::By(key),
+                        None => SortOrder::None,
+                    };
+                } else if let Some(key) = saved.sort {
                     playlist::sort_by(&mut app.list.tracks, key);
                     app.list.sort_order = SortOrder::By(key);
                 }
@@ -1302,6 +1312,8 @@ impl App {
                 SortOrder::By(key) => Some(key),
                 SortOrder::None | SortOrder::Shuffled => None,
             },
+            shuffled: list.sort_order == SortOrder::Shuffled,
+            tracks: Some(list.tracks.iter().map(|t| t.path.to_string_lossy().into_owned()).collect()),
         });
     }
 
@@ -1902,9 +1914,9 @@ impl App {
 
 
 /// The playing track and the selected ones of the `saved` session, among
-/// `tracks`: found by path, since the playlist is reloaded in the order of
-/// its source. State files written before paths were saved give positions,
-/// kept if still in the list.
+/// `tracks`: found by path, since tracks may have left the playlist, or
+/// joined it, meanwhile. State files written before paths were saved give
+/// positions, kept if still in the list.
 fn saved_tracks(tracks: &[Track], saved: &state::State) -> (Option<usize>, HashSet<usize>) {
     // The first track of each path, a playlist listing one twice
     let positions: HashMap<&Path, usize> = tracks.iter().enumerate().rev()
@@ -1922,6 +1934,40 @@ fn saved_tracks(tracks: &[Track], saved: &state::State) -> (Option<usize>, HashS
     };
 
     (current, selected)
+}
+
+
+/// The playlist of the last session, in the order it showed (`saved`
+/// paths), from the `loaded` tracks of its source read again:
+/// - saved tracks are taken from `loaded` by path; those it does not list
+///   (inserted from elsewhere) are read with `read`, if their file is
+///   still there;
+/// - tracks of `loaded` not saved, new in the source, go last, in its order.
+fn in_saved_order(
+    loaded: Vec<Track>,
+    saved: &[String],
+    read: impl FnOnce(Vec<playlist::Entry>) -> Vec<Track>,
+) -> Vec<Track> {
+    let saved_paths: HashSet<&Path> = saved.iter().map(Path::new).collect();
+    let mut by_path: HashMap<PathBuf, Track> =
+        loaded.iter().map(|t| (t.path.clone(), t.clone())).collect();
+    let mut seen = HashSet::new();
+    let elsewhere: Vec<playlist::Entry> = saved.iter()
+        .map(PathBuf::from)
+        .filter(|p| !by_path.contains_key(p) && (p.exists() || playlist::is_stream(p)))
+        .filter(|p| seen.insert(p.clone()))
+        .map(|p| (p, None))
+        .collect();
+
+    for track in read(elsewhere) {
+        by_path.insert(track.path.clone(), track);
+    }
+    let mut tracks: Vec<Track> = saved.iter()
+        .filter_map(|p| by_path.get(Path::new(p)).cloned())
+        .collect();
+
+    tracks.extend(loaded.into_iter().filter(|t| !saved_paths.contains(t.path.as_path())));
+    tracks
 }
 
 
@@ -2154,6 +2200,55 @@ mod tests {
         assert!(json.contains(r#""sort":"year""#), "{json}");
         let read: state::State = serde_json::from_str(&json).unwrap();
         assert_eq!(read.sort, Some(SortKey::Year));
+    }
+
+
+    #[test]
+    fn playlist_order_is_saved() {
+        let state = state::State {
+            shuffled: true,
+            tracks: Some(vec!["/m/b.flac".to_string(), "/m/a.flac".to_string()]),
+            ..Default::default()
+        };
+        let json = serde_json::to_string(&state).unwrap();
+        let read: state::State = serde_json::from_str(&json).unwrap();
+
+        assert!(read.shuffled);
+        assert_eq!(read.tracks, state.tracks);
+        let older: state::State =
+            serde_json::from_str(r#"{"selected_indices": [], "sort": "year"}"#).unwrap();
+        assert!(!older.shuffled);
+        assert_eq!(older.tracks, None, "no order in older state files");
+    }
+
+
+    #[test]
+    fn playlist_comes_back_in_its_saved_order() {
+        let paths = |tracks: &[Track]| tracks.iter()
+            .map(|t| t.path.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        let dir = std::env::temp_dir().join(format!("tmms-saved-order-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let inserted = dir.join("inserted.flac");
+        std::fs::write(&inserted, b"").unwrap();
+        let inserted = inserted.to_string_lossy().into_owned();
+        // The source now lists d (new) and no longer c; the inserted track
+        // and the stream are not in the source
+        let loaded = vec![track("/m/a.flac"), track("/m/b.flac"), track("/m/d.flac")];
+        let saved: Vec<String> = ["/m/b.flac", &inserted, "/m/c.flac", "/m/a.flac",
+                                  "https://host/live", "/m/b.flac"]
+            .iter().map(|s| s.to_string()).collect();
+        let mut read_paths = Vec::new();
+        let tracks = in_saved_order(loaded, &saved, |entries| {
+            read_paths = entries.iter().map(|(p, _)| p.clone()).collect();
+            entries.into_iter().map(|(p, _)| track(&p.to_string_lossy())).collect()
+        });
+
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert_eq!(paths(&tracks), ["/m/b.flac", &inserted, "/m/a.flac", "https://host/live",
+                                    "/m/b.flac", "/m/d.flac"]);
+        assert_eq!(read_paths, [PathBuf::from(&inserted), PathBuf::from("https://host/live")],
+                   "only the tracks from elsewhere are read");
     }
 
 

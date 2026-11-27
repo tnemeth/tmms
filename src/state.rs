@@ -77,9 +77,16 @@ pub struct State {
     #[serde(default)]
     pub radio_station: Option<String>,
     /// Order the playlist was sorted by; None when in the order of its
-    /// source or shuffled, a shuffle not being kept
+    /// source or shuffled
     #[serde(default)]
     pub sort: Option<SortKey>,
+    /// The playlist was shuffled
+    #[serde(default)]
+    pub shuffled: bool,
+    /// Paths of the playlist's tracks, in the order shown: sorted, shuffled,
+    /// with the tracks inserted; None in state files written before
+    #[serde(default)]
+    pub tracks: Option<Vec<String>>,
 }
 
 
