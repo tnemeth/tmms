@@ -201,7 +201,11 @@ Select / unselect the track at the cursor, and move down. When tracks are
 selected, only those are played.
 .TP
 .B C
-Clear the selection.
+In the playlist, empty it; in the collection, clear the selection.
+.TP
+.B a
+In the collection, add the selected tracks, or all of them, to the
+playlist.
 .SH RADIO MODE
 In radio mode, the list shows the radio stations of the
 .B radios
@@ -246,8 +250,8 @@ is given.
 .SH COLLECTION
 The collection is where the music is stored: the
 .B collection
-setting. It is read at startup, sorted by artist, and watched for as long
-as tmms runs, whatever
+setting, or else the music directory of the desktop. It is read at
+startup, sorted by artist, and watched for as long as tmms runs, whatever
 .B watch_playlist
 says.
 .PP
@@ -266,6 +270,18 @@ sorts it;
 show
 .B Playlist only
 there.
+.PP
+The playlist can be built from the collection.
+.B a
+adds the selected tracks of the collection, or all of them when none is
+selected, at the end of the playlist, sorted among themselves; tracks it
+lists already are not added twice. The selection is cleared then.
+.B a
+does nothing elsewhere. In the playlist,
+.B C
+empties it, without touching the collection: the playing track stops, and
+the playlist is no longer tied to the directory or file it was loaded
+from. It is restored as it is at the next launch.
 .PP
 Files stored in the collection, removed from it or retagged are merged
 into the collection and into the playlist, shown or not, reported as
@@ -305,6 +321,15 @@ shown by
 .BR c ;
 see
 .BR COLLECTION .
+By default, the music directory of the desktop
+.RB ( XDG_MUSIC_DIR
+in
+.IR ~/.config/user-dirs.dirs ),
+else
+.I ~/Musique
+in French, else
+.IR ~/Music ,
+the first one found.
 Called
 .B library
 before tmms 3.0.

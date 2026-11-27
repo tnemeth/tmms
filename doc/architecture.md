@@ -108,6 +108,9 @@ classDiagram
         -read_stations() Option~ListState~
         -load_collection()
         -add_new_from_collection(known)
+        -resume_session(State)
+        -clear_playlist()
+        -add_to_playlist()
         -stream_ended()
         -reconnect_when_due()
         -check_reconnected()
@@ -156,6 +159,7 @@ classDiagram
         +Option~PathBuf~ playlist_path
         +Option~SourceState~ source
         +Option~f64~ resume_at
+        -clear()
         -follow_order(order)
         -merge_changes(SourceChanges) bool
         -append_new(tracks) usize
@@ -657,7 +661,8 @@ empty, reported once as `No spectrum: …`.
 | `a` `t` `A` `g` `y` | sort menu | Sort by artist (then album, track number, title), title, album (then track number, title), genre or year (then as by artist); any other key closes the menu |
 | `o` | sort menu | Back to the loaded order, undoing any sort or shuffle: the source is listed again (`playlist::source_entries`) and `playlist::restore_order` follows it; tracks it does not list (inserted with `i`) go last, in their current order |
 | `Space` | normal | Toggle the cursor track's selection, then move the cursor down |
-| `C` | normal | Clear the selection (a capital, not to be pressed by mistake) |
+| `C` | normal | In the playlist, empty it, cut from its source (`clear_playlist`); in the collection, clear the selection. A capital, not to be pressed by mistake |
+| `a` | collection | Add the selected tracks, or all of the collection when none is, at the end of the playlist (`add_to_playlist`); ignored elsewhere |
 | `R` | normal | Show the radio stations, or the playlist back from them; from the collection, straight to the stations (see *Radio Mode*) |
 | `c` | normal | Show the collection, or the playlist back from it; from the radio, straight to the collection (see *Collection*) |
 | `←` `→` `m` `l` `r` `s` `Space` `i` `S` `W` `L` `C` `Y` `y` | radio | Not for a station: `Playlist only` |
@@ -784,7 +789,12 @@ while waiting gives up.
 ## Collection
 
 The collection is where the music is stored: the `collection` setting of
-`config.toml` (`library` before 3.0). `App::load_collection` reads it at
+`config.toml` (`library` before 3.0). When `config.toml` sets none,
+`config::load_config` takes the music directory of the desktop
+(`default_collection`): the first directory found among `XDG_MUSIC_DIR` of
+`user-dirs.dirs`, `~/Musique` when the language is French, and `~/Music`.
+`--check-config` marks it `(default)`. A collection set but missing is an
+error, with no fallback. `App::load_collection` reads it at
 startup into its own `ListState`, sorted by artist, and starts a
 `SourceWatcher` on it, whatever `watch_playlist` says. When the playlist was
 loaded from the collection itself, its tracks are taken rather than read
@@ -800,8 +810,18 @@ tracks play as in a playlist (`Enter`, `n`, `b`, end of a track), and
 playback stops when leaving it. `s` sorts it, `s o` lists it in the order
 of its directories; `r`, `i` and `L` are refused (`not_for_the_collection`),
 it stays sorted and holds what is stored. The bottom border shows
-`collection`, before the sort order. Without a collection set, `c` shows
+`collection`, before the sort order. Without a collection, `c` shows
 `Error: no collection set`.
+
+**Building the playlist from it.** `a` (`App::add_to_playlist`) adds the
+selected tracks of the collection, or all of them when none is selected
+(`tracks_to_add`), at the end of the playlist set aside, as new files are
+(`ListState::append_new`): sorted among themselves, unless listed already.
+The selection of the collection is cleared then. `a` does nothing outside
+the collection. In the playlist, `C` empties it (`App::clear_playlist`,
+`ListState::clear`): the playing track stops, the filters stay, and the link
+with its source goes, so that `s o` and the new files of that source leave
+it empty. The new files of the collection still join it.
 
 **Its changes.** `App::sync_collection` merges the changes of the
 collection, once they settle, whatever the list shown:
@@ -848,6 +868,10 @@ tracks inserted from elsewhere are read again if their file is still there;
 files new in the source go last, sorted among themselves. State files
 written before 3.0 have no order: the playlist is sorted again by the saved
 key.
+
+A playlist with no source, emptied with `C` and maybe filled with `a`, is
+resumed from its saved tracks alone (`resumes_without_source`), rather than
+replaced by the collection, which only stands in when there is no session.
 
 The playlist fields describe the playlist even when the session ended in
 radio or collection mode (`App::playlist`). Such a session starts again in
