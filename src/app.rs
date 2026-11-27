@@ -332,7 +332,7 @@ impl App {
         app.last_station = saved.radio_station.as_ref().map(PathBuf::from);
         let radio = initial_path.is_none() && saved.mode == Mode::Radio;
         // A path given on the command line, or else the last session, or
-        // else the library of config.toml. The session is resumed in its
+        // else the collection of config.toml. The session is resumed in its
         // playlist, also when given on the command line.
         let given = initial_path.as_deref().map(absolute);
         let session = saved.playlist_path.as_deref()
@@ -355,8 +355,8 @@ impl App {
                     app.clamp_scroll();
                 }
             }
-        } else if let Some(library) = app.config.library.clone() {
-            app.load_playlist_from(&library);
+        } else if let Some(collection) = app.config.collection.clone() {
+            app.load_playlist_from(&collection);
         }
 
         // mpv has been booting while the playlist was being scanned; only now

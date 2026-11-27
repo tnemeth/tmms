@@ -216,9 +216,10 @@ pub struct Config {
     pub progress_char: String,
     /// Seconds before a non-error message leaves the status line (0: never)
     pub message_timeout: u64,
-    /// Music loaded at startup when no path is given and there is no last
-    /// session to resume: a directory, a playlist or a single file
-    pub library: Option<PathBuf>,
+    /// Where the music is stored: loaded at startup when no path is given
+    /// and there is no last session to resume (a directory, a playlist or a
+    /// single file)
+    pub collection: Option<PathBuf>,
     /// Radio stations, in the radios.rc format shared with other players
     pub radios: PathBuf,
     /// Follow the changes of the playlist source (m3u file or directory)
@@ -267,7 +268,7 @@ impl Default for Config {
             progress_char: default_progress_char(),
             progress_playhead: default_progress_playhead(),
             message_timeout: default_message_timeout(),
-            library: None,
+            collection: None,
             radios: default_radios(),
             watch_playlist: true,
             auto_jump: false,
@@ -314,12 +315,17 @@ impl Config {
                         errors.push(format!("{key}: expected a theme name"));
                     }
                 }
-                "library" => match value.as_str() {
+                // 'library' is the name of tmms 2: still applied, and reported
+                // so that it gets renamed
+                "collection" | "library" => match value.as_str() {
                     Some(path) => {
                         let path = expand_home(path);
 
+                        if key == "library" {
+                            errors.push("'library' is now 'collection'".to_string());
+                        }
                         if path.exists() {
-                            self.library = Some(path);
+                            self.collection = Some(path);
                         } else {
                             errors.push(format!("{key}: not found: {}", path.display()));
                         }
@@ -1046,6 +1052,24 @@ mod tests {
         assert_eq!(columns("show_year = true"), (true, false, 0));
         assert_eq!(columns("show_genre = true"), (false, true, 0));
         assert_eq!(columns("show_year = \"yes\"\nshow_genre = 1"), (false, false, 2));
+    }
+
+
+    #[test]
+    fn library_is_still_read_as_the_collection() {
+        let collection = |setting: &str| {
+            let mut config = Config::default();
+            let mut errors = Vec::new();
+
+            config.apply(&setting.parse().unwrap(), Source::Config, &mut errors);
+            (config.collection, errors.len())
+        };
+        let dir = std::env::temp_dir();
+        let setting = |key: &str| format!("{key} = {:?}", dir.display().to_string());
+
+        assert_eq!(collection(&setting("collection")), (Some(dir.clone()), 0));
+        assert_eq!(collection(&setting("library")), (Some(dir.clone()), 1), "applied, reported");
+        assert_eq!(collection("collection = \"/no/such/dir\"").0, None);
     }
 
 

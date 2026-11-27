@@ -25,7 +25,7 @@ USAGE:
 ARGS:
     PATH             directory to scan, .m3u playlist or single audio file
                      (default: the playlist of the last session, or else
-                     the library set in config.toml)
+                     the collection set in config.toml)
 
 OPTIONS:
     -h, --help       print this help and exit
@@ -47,7 +47,7 @@ KEYS:
 
 const HELP_TAIL: &str = "
 FILES:
-    ~/.config/tmms/config.toml      configuration: themes, library, spectrum
+    ~/.config/tmms/config.toml      configuration: themes, collection, spectrum
     ~/.config/tmms/styles/*.toml    style themes
     ~/.config/tmms/colors/*.toml    color themes
     ~/.config/tmms/state.json       last session: playlist, track, position
@@ -142,26 +142,26 @@ fn check_config(forced: &config::ForcedThemes) -> i32 {
     let path = config::config_path();
 
     if report.config_found {
-        println!("config:  {}", path.display());
+        println!("config:     {}", path.display());
     } else {
-        println!("config:  {} (not found, defaults apply)", path.display());
+        println!("config:     {} (not found, defaults apply)", path.display());
     }
-    println!("style:   {}", report.style_theme.as_deref().unwrap_or("none"));
-    println!("colors:  {}", report.color_theme.as_deref().unwrap_or("none"));
-    match &config.library {
-        Some(library) => println!("library: {}", library.display()),
-        None => println!("library: none"),
+    println!("style:      {}", report.style_theme.as_deref().unwrap_or("none"));
+    println!("colors:     {}", report.color_theme.as_deref().unwrap_or("none"));
+    match &config.collection {
+        Some(collection) => println!("collection: {}", collection.display()),
+        None => println!("collection: none"),
     }
     // A missing station list is no problem: the radio mode reports it
     match playlist::load_radios(&config.radios) {
-        Ok(stations) => println!("radios:  {} ({} stations)", config.radios.display(), stations.len()),
+        Ok(stations) => println!("radios:     {} ({} stations)", config.radios.display(), stations.len()),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             match config::radios_migration_hint(&config.radios) {
-                Some(hint) => println!("radios:  {} (not found; {hint})", config.radios.display()),
-                None => println!("radios:  {} (not found)", config.radios.display()),
+                Some(hint) => println!("radios:     {} (not found; {hint})", config.radios.display()),
+                None => println!("radios:     {} (not found)", config.radios.display()),
             }
         }
-        Err(e) => println!("radios:  {} ({e})", config.radios.display()),
+        Err(e) => println!("radios:     {} ({e})", config.radios.display()),
     }
     if report.problems.is_empty() {
         println!("no problem found");

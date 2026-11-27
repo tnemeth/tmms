@@ -40,7 +40,7 @@ is a directory to scan (recursively), an
 playlist or a single audio file. Without it, the playlist of the last
 session is restored (track, position, selection, repeat mode, volume), or
 else the
-.B library
+.B collection
 set in the configuration is loaded.
 .PP
 The loaded directory or playlist is watched: tracks added, removed or
@@ -64,7 +64,7 @@ of the sources it was built from, and exit.
 Load the configuration and its themes as
 .B tmms
 would, print the configuration file, the style and color themes in use
-and where they come from, the library, the station list and its number of
+and where they come from, the collection, the station list and its number of
 stations, then each problem found, and exit.
 The exit status is 1 if a problem was found.
 .TP
@@ -252,8 +252,11 @@ or one of the built-in monochrome
 .BR amber ", " green ", " cyan ", " blue ", " violet " and " white .
 With a list, the next theme is used at each launch.
 .TP
-.BI library " = path"
-Music loaded when there is no session to resume.
+.BI collection " = path"
+Where the music is stored, loaded when there is no session to resume.
+Called
+.B library
+before tmms 3.0.
 .TP
 .BI radios " = path"
 The station list of the radio mode, by default

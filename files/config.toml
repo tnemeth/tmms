@@ -24,10 +24,11 @@
 # terminal without colors, the "white" theme is applied that way unless
 # --colors is given.
 
-# Music loaded at startup when no path is given and there is no last session
-# to resume: a directory, an .m3u playlist or a single file ("~" stands for
-# the home directory).
-# library = "~/Music"
+# The collection: where the music is stored. Loaded at startup when no path is
+# given and there is no last session to resume: a directory, an .m3u playlist
+# or a single file ("~" stands for the home directory). Called "library"
+# before tmms 3.0.
+# collection = "~/Music"
 
 # Radio stations listed by the radio mode (default: radio/stations.rc in the
 # config directory, ~/.config/radio/stations.rc, shared with the radio players
