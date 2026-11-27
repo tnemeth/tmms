@@ -616,6 +616,10 @@ pub struct ConfigReport {
     pub color_theme: Option<String>,
     /// Problems, by file: ("config.toml", [...]), ("style theme x", [...])
     pub problems: Vec<(String, Vec<String>)>,
+    /// `config.toml` names a collection (or a library, its former name)
+    pub collection_set: bool,
+    /// The collection is the user's music directory, none being set
+    pub collection_default: bool,
 }
 
 
@@ -646,8 +650,54 @@ pub struct ForcedThemes {
 /// With several color themes, the one after `last_colors` (the position used
 /// at the previous launch) is picked, cycling; a forced color theme leaves
 /// that position as it was.
+///
+/// Without a collection in `config.toml`, the collection is the user's music
+/// directory (`default_collection`), if there is one.
 pub fn load_config(last_colors: Option<usize>, forced: &ForcedThemes) -> (Config, ConfigReport) {
-    load_config_in(&dirs_config(), last_colors, forced)
+    let dir = dirs_config();
+    let (mut config, mut report) = load_config_in(&dir, last_colors, forced);
+
+    if !report.collection_set {
+        let user_dirs = fs::read_to_string(dir.join("user-dirs.dirs")).ok();
+        let lang = ["LC_ALL", "LC_MESSAGES", "LANG"].iter()
+            .filter_map(|name| std::env::var(name).ok())
+            .find(|value| !value.is_empty())
+            .unwrap_or_default();
+
+        config.collection = default_collection(&dirs_home(), user_dirs.as_deref(), &lang);
+        report.collection_default = config.collection.is_some();
+    }
+    (config, report)
+}
+
+
+/// The user's music directory, the collection when none is set: the first
+/// directory found among
+/// - `XDG_MUSIC_DIR` of `user_dirs` (the `user-dirs.dirs` file, the one
+///   `xdg-user-dir MUSIC` reads), unless it is the home directory itself,
+///   which disables it;
+/// - `~/Musique` when the language (`lang`, as in `LANG`) is French;
+/// - `~/Music`.
+fn default_collection(home: &Path, user_dirs: Option<&str>, lang: &str) -> Option<PathBuf> {
+    let xdg = user_dirs.into_iter()
+        .flat_map(str::lines)
+        .filter_map(|line| line.trim().strip_prefix("XDG_MUSIC_DIR="))
+        .map(|value| {
+            let value = value.trim().trim_matches('"');
+
+            match value.strip_prefix("$HOME") {
+                Some(rest) => home.join(rest.trim_start_matches('/')),
+                None => PathBuf::from(value),
+            }
+        })
+        .filter(|dir| dir.as_path() != home)
+        .last();
+    let french = lang.starts_with("fr").then(|| home.join("Musique"));
+
+    xdg.into_iter()
+        .chain(french)
+        .chain([home.join("Music")])
+        .find(|dir| dir.is_dir())
 }
 
 
@@ -678,6 +728,7 @@ fn load_config_in(dir: &Path, last_colors: Option<usize>, forced: &ForcedThemes)
         config.colors_index = last_colors;
     }
     if let Some(table) = table {
+        report.collection_set = table.contains_key("collection") || table.contains_key("library");
         // The themes first, so that config.toml settings apply over them
         // (both settings are checked when config.toml is applied below)
         if forced.style.is_none() {
@@ -1070,6 +1121,28 @@ mod tests {
         assert_eq!(collection(&setting("collection")), (Some(dir.clone()), 0));
         assert_eq!(collection(&setting("library")), (Some(dir.clone()), 1), "applied, reported");
         assert_eq!(collection("collection = \"/no/such/dir\"").0, None);
+    }
+
+
+    #[test]
+    fn the_collection_defaults_to_the_music_directory() {
+        let home = std::env::temp_dir().join(format!("tmms-music-dir-{}", std::process::id()));
+        let found = |user_dirs: Option<&str>, lang: &str| default_collection(&home, user_dirs, lang);
+        let xdg = "# written by xdg-user-dirs-update\nXDG_MUSIC_DIR=\"$HOME/Son\"\n";
+
+        std::fs::create_dir_all(&home).unwrap();
+        assert_eq!(found(None, "fr_FR.UTF-8"), None, "no directory");
+        std::fs::create_dir_all(home.join("Music")).unwrap();
+        assert_eq!(found(None, "fr_FR.UTF-8"), Some(home.join("Music")));
+        std::fs::create_dir_all(home.join("Musique")).unwrap();
+        assert_eq!(found(None, "fr_FR.UTF-8"), Some(home.join("Musique")));
+        assert_eq!(found(None, "en_US.UTF-8"), Some(home.join("Music")));
+        assert_eq!(found(Some(xdg), "fr_FR.UTF-8"), Some(home.join("Musique")), "Son is missing");
+        std::fs::create_dir_all(home.join("Son")).unwrap();
+        assert_eq!(found(Some(xdg), "en_US.UTF-8"), Some(home.join("Son")));
+        assert_eq!(found(Some("XDG_MUSIC_DIR=\"$HOME/\""), "C"), Some(home.join("Music")),
+                   "the home directory disables it");
+        std::fs::remove_dir_all(&home).unwrap();
     }
 
 

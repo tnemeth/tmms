@@ -149,6 +149,9 @@ fn check_config(forced: &config::ForcedThemes) -> i32 {
     println!("style:      {}", report.style_theme.as_deref().unwrap_or("none"));
     println!("colors:     {}", report.color_theme.as_deref().unwrap_or("none"));
     match &config.collection {
+        Some(collection) if report.collection_default => {
+            println!("collection: {} (default)", collection.display());
+        }
         Some(collection) => println!("collection: {}", collection.display()),
         None => println!("collection: none"),
     }
