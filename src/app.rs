@@ -37,6 +37,82 @@ pub struct ListState {
 }
 
 
+impl ListState {
+    /// After the list was reordered (`order[new] == old`, tracks left out
+    /// of `order` being removed), point the playing track and the selection
+    /// at the same tracks as before; a removed playing track is forgotten.
+    fn follow_order(&mut self, order: &[usize]) {
+        let old_len = order.iter().map(|&old| old + 1).max().unwrap_or(0)
+            .max(self.current_index.map_or(0, |i| i + 1))
+            .max(self.selected.iter().map(|&i| i + 1).max().unwrap_or(0));
+        let mut new_pos = vec![None; old_len];
+
+        for (new, &old) in order.iter().enumerate() {
+            new_pos[old] = Some(new);
+        }
+        self.current_index = self.current_index.and_then(|i| new_pos[i]);
+        self.selected = self.selected.iter().filter_map(|&i| new_pos[i]).collect();
+    }
+
+
+    /// Take the tracks of modified files read again, and drop those of the
+    /// removed files, the playing track, the selection and the cursor
+    /// following the others. Whether the playing track was dropped.
+    fn merge_changes(&mut self, changes: &SourceChanges) -> bool {
+        for track in self.tracks.iter_mut() {
+            if let Some(fresh) = changes.modified.get(&track.path) {
+                *track = fresh.clone();
+            }
+        }
+        if !self.tracks.iter().any(|t| changes.removed.contains(&t.path)) {
+            return false;
+        }
+        let cursor_path = self.tracks.get(self.cursor).map(|t| t.path.clone());
+        let order: Vec<usize> = (0..self.tracks.len())
+            .filter(|&i| !changes.removed.contains(&self.tracks[i].path))
+            .collect();
+        let was_playing = self.current_index.is_some();
+
+        self.tracks = order.iter().map(|&i| self.tracks[i].clone()).collect();
+        self.follow_order(&order);
+        self.cursor = cursor_path
+            .and_then(|p| self.tracks.iter().position(|t| t.path == p))
+            .unwrap_or(self.cursor.min(self.tracks.len().saturating_sub(1)));
+        was_playing && self.current_index.is_none()
+    }
+
+
+    /// Add the `new` tracks not listed yet at the end, sorted among
+    /// themselves as the list is sorted (`SortOrder::for_new_tracks`); the
+    /// tracks already there do not move. How many were added.
+    fn append_new(&mut self, new: &[Track]) -> usize {
+        let mut listed: HashSet<&Path> = self.tracks.iter().map(|t| t.path.as_path()).collect();
+        let fresh: Vec<Track> = new.iter()
+            .filter(|t| listed.insert(t.path.as_path()))
+            .cloned()
+            .collect();
+        let count = fresh.len();
+
+        playlist::append_sorted(&mut self.tracks, fresh, self.sort_order.for_new_tracks());
+        count
+    }
+
+
+    /// Sort the list again by its sort key, if it has one, the playing
+    /// track, the selection and the cursor following.
+    fn sort_again(&mut self) {
+        let SortOrder::By(key) = self.sort_order else { return };
+        let cursor_path = self.tracks.get(self.cursor).map(|t| t.path.clone());
+        let order = playlist::sort_by(&mut self.tracks, key);
+
+        self.follow_order(&order);
+        if let Some(p) = cursor_path {
+            self.cursor = self.tracks.iter().position(|t| t.path == p).unwrap_or(0);
+        }
+    }
+}
+
+
 pub struct App {
     /// The list shown and played
     pub list: ListState,
@@ -144,6 +220,90 @@ pub struct SourceState {
 /// Modification time of a file, if it can be read
 fn mtime(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
+}
+
+
+/// The files of a source and their modification times, from its entries.
+fn source_files(entries: &[playlist::Entry]) -> HashMap<PathBuf, Option<SystemTime>> {
+    entries.iter().map(|(p, _)| (p.clone(), mtime(p))).collect()
+}
+
+
+/// What changed in a source since it was last listed.
+pub struct SourceChanges {
+    /// Its files now, and their modification times
+    pub files: HashMap<PathBuf, Option<SystemTime>>,
+    pub removed: HashSet<PathBuf>,
+    /// The tracks of the modified files, read again
+    pub modified: HashMap<PathBuf, Track>,
+    /// The tracks of the new files, read
+    pub added: Vec<Track>,
+}
+
+
+impl SourceChanges {
+    fn is_empty(&self) -> bool {
+        self.removed.is_empty() && self.modified.is_empty() && self.added.is_empty()
+    }
+
+
+    /// "+2 −1 ~3": tracks added (`added` of them, some new files being
+    /// listed already), removed and modified.
+    fn summary(&self, added: usize) -> String {
+        let mut parts = Vec::new();
+
+        if added > 0 { parts.push(format!("+{added}")); }
+        if !self.removed.is_empty() { parts.push(format!("\u{2212}{}", self.removed.len())); }
+        if !self.modified.is_empty() { parts.push(format!("~{}", self.modified.len())); }
+        parts.join(" ")
+    }
+}
+
+
+/// List `source` again and compare with what it listed: files gone,
+/// modified and new, the tags of the last two read. None if the source
+/// itself is gone.
+fn source_changes(source: &SourceState) -> Option<SourceChanges> {
+    if !source.path.exists() {
+        return None;
+    }
+    let entries = playlist::source_entries(&source.path);
+    let files = source_files(&entries);
+    let removed = source.files.keys().filter(|p| !files.contains_key(*p)).cloned().collect();
+    let mut seen = HashSet::new();
+    let (mut modified, mut added) = (Vec::new(), Vec::new());
+
+    for entry in entries {
+        if !seen.insert(entry.0.clone()) {
+            continue;
+        }
+        match source.files.get(&entry.0) {
+            None => added.push(entry),
+            Some(old) if *old != files[&entry.0] => modified.push(entry),
+            Some(_) => {}
+        }
+    }
+    let modified = playlist::load_entries(modified).into_iter()
+        .map(|t| (t.path.clone(), t))
+        .collect();
+
+    Some(SourceChanges { files, removed, modified, added: playlist::load_entries(added) })
+}
+
+
+/// Whether the source of `list` changed, and has settled since.
+fn source_changed(list: &mut ListState) -> bool {
+    list.source.as_mut()
+        .and_then(|s| s.watcher.as_mut())
+        .is_some_and(|w| w.changed())
+}
+
+
+/// The `tracks` whose paths are not among the `known` ones.
+fn unknown_tracks(tracks: &[Track], known: &[String]) -> Vec<Track> {
+    let known: HashSet<&Path> = known.iter().map(Path::new).collect();
+
+    tracks.iter().filter(|t| !known.contains(t.path.as_path())).cloned().collect()
 }
 
 
@@ -384,6 +544,11 @@ impl App {
             app.load_playlist_from(&collection);
         }
         app.load_collection();
+        // Files stored while tmms was not running join the playlist; none
+        // the first time, nothing being known yet
+        if let Some(known) = &saved.collection_files {
+            app.add_new_from_collection(known);
+        }
 
         // mpv has been booting while the playlist was being scanned; only now
         // do we need the IPC channel.
@@ -547,19 +712,35 @@ impl App {
     }
 
 
-    /// The tracks of the collection, sorted by artist. When the playlist
-    /// was loaded from the collection itself, its tracks are taken rather
-    /// than read again.
+    /// The tracks of the collection, sorted by artist, and its watcher,
+    /// whatever `watch_playlist` says. When the playlist was loaded from the
+    /// collection itself, its tracks are taken rather than read again.
     fn load_collection(&mut self) {
         let Some(path) = self.config.collection.as_deref().map(absolute) else { return };
-        let mut tracks = match &self.list.source {
-            Some(source) if source.path == path => self.list.tracks.iter()
-                .filter(|t| source.files.contains_key(&t.path))
-                .cloned()
-                .collect(),
-            _ => playlist::load_entries(playlist::source_entries(&path)),
+        let (mut tracks, files) = match &self.list.source {
+            Some(source) if source.path == path => {
+                let tracks = self.list.tracks.iter()
+                    .filter(|t| source.files.contains_key(&t.path))
+                    .cloned()
+                    .collect();
+
+                (tracks, source.files.clone())
+            }
+            _ => {
+                let entries = playlist::source_entries(&path);
+                let files = source_files(&entries);
+
+                (playlist::load_entries(entries), files)
+            }
         };
         let mut seen = HashSet::new();
+        let watcher = match SourceWatcher::new(&path) {
+            Ok(watcher) => Some(watcher),
+            Err(e) => {
+                self.error(format!("Error: cannot watch {}: {e}", path.display()));
+                None
+            }
+        };
 
         // A playlist may list a track twice; the collection, never
         tracks.retain(|t| seen.insert(t.path.clone()));
@@ -567,7 +748,8 @@ impl App {
         self.collection = ListState {
             tracks,
             sort_order: SortOrder::By(SortKey::Artist),
-            playlist_path: Some(path),
+            playlist_path: Some(path.clone()),
+            source: Some(SourceState { path, files, watcher }),
             ..ListState::default()
         };
     }
@@ -649,11 +831,14 @@ impl App {
     pub fn load_playlist_from(&mut self, path: &Path) {
         let path = &absolute(path);
         let entries = playlist::source_entries(path);
-        let files = entries.iter().map(|(p, _)| (p.clone(), mtime(p))).collect();
+        let files = source_files(&entries);
 
         self.list.tracks = playlist::load_entries(entries);
         self.list.playlist_path = Some(path.to_path_buf());
-        let watcher = if self.config.watch_playlist {
+        // The collection itself is watched for the collection, and its
+        // changes merged into the playlist from there
+        let is_collection = self.config.collection.as_deref().map(absolute).as_deref() == Some(path);
+        let watcher = if self.config.watch_playlist && !is_collection {
             match SourceWatcher::new(path) {
                 Ok(watcher) => Some(watcher),
                 Err(e) => {
@@ -823,102 +1008,122 @@ impl App {
     }
 
 
-    /// After the playlist was reordered (`order[new] == old`, tracks left
-    /// out of `order` being removed), point the playing track and the
-    /// selection at the same tracks as before; a removed playing track is
-    /// forgotten.
+    /// After the list shown was reordered: see `ListState::follow_order`.
     fn follow_order(&mut self, order: &[usize]) {
-        let old_len = order.iter().map(|&old| old + 1).max().unwrap_or(0)
-            .max(self.list.current_index.map_or(0, |i| i + 1))
-            .max(self.list.selected.iter().map(|&i| i + 1).max().unwrap_or(0));
-        let mut new_pos = vec![None; old_len];
-
-        for (new, &old) in order.iter().enumerate() {
-            new_pos[old] = Some(new);
-        }
-        self.list.current_index = self.list.current_index.and_then(|i| new_pos[i]);
-        self.list.selected = self.list.selected.iter().filter_map(|&i| new_pos[i]).collect();
+        self.list.follow_order(order);
     }
 
 
-    /// Merge the changes of the playlist source: drop the tracks of files it
-    /// no longer lists, re-read the tags of modified files, add the new
-    /// files at the end, sorted among themselves. Tracks inserted with `i`
-    /// from elsewhere stay.
-    fn sync_with_source(&mut self) {
-        let Some(source) = &self.list.source else { return };
-
-        if !source.path.exists() {
-            self.info(format!("Playlist source gone: {}", source.path.display()));
-            return;
+    /// The playlist, whether shown or set aside.
+    fn playlist_mut(&mut self) -> &mut ListState {
+        match self.mode {
+            Mode::Playlist => &mut self.list,
+            Mode::Radio | Mode::Collection => &mut self.parked,
         }
-        let entries = playlist::source_entries(&source.path);
-        let files: HashMap<PathBuf, Option<SystemTime>> =
-            entries.iter().map(|(p, _)| (p.clone(), mtime(p))).collect();
-        let removed: HashSet<&PathBuf> =
-            source.files.keys().filter(|p| !files.contains_key(*p)).collect();
-        let modified: HashSet<&PathBuf> = files.iter()
-            .filter(|(p, t)| source.files.get(*p).is_some_and(|old| old != *t))
-            .map(|(p, _)| p)
-            .collect();
-        let mut seen = HashSet::new();
-        let added: Vec<playlist::Entry> = entries.iter()
-            .filter(|(p, _)| !source.files.contains_key(p) && seen.insert(p.clone()))
-            .cloned()
-            .collect();
-        let (n_removed, n_modified, n_added) = (removed.len(), modified.len(), added.len());
+    }
 
-        if n_removed + n_modified + n_added > 0 {
-            // Re-read the modified tracks in place
-            if n_modified > 0 {
-                let ext: HashMap<&PathBuf, &Option<(f64, String)>> =
-                    entries.iter().map(|(p, e)| (p, e)).collect();
 
-                for track in self.list.tracks.iter_mut().filter(|t| modified.contains(&t.path)) {
-                    let entry = (track.path.clone(), ext[&track.path].clone());
+    /// The collection, whether shown or set aside.
+    fn collection(&self) -> &ListState {
+        match self.mode {
+            Mode::Collection => &self.list,
+            Mode::Playlist | Mode::Radio => &self.collection,
+        }
+    }
 
-                    if let Some(fresh) = playlist::load_entries(vec![entry]).pop() {
-                        *track = fresh;
-                    }
-                }
-            }
-            // Drop the removed ones, following the playing track, the
-            // selection and the cursor
-            if n_removed > 0 {
-                let cursor_path = self.list.tracks.get(self.list.cursor).map(|t| t.path.clone());
-                let order: Vec<usize> = (0..self.list.tracks.len())
-                    .filter(|&i| !removed.contains(&self.list.tracks[i].path))
-                    .collect();
-                let kept = order.iter().map(|&i| self.list.tracks[i].clone()).collect();
 
-                self.list.tracks = kept;
-                let was_playing = self.list.current_index.is_some();
-                self.follow_order(&order);
-                // The playing track's file is gone: stop it rather than play
-                // on a track the playlist no longer shows
-                if was_playing && self.list.current_index.is_none() {
-                    self.stop();
-                }
-                self.list.cursor = cursor_path
-                    .and_then(|p| self.list.tracks.iter().position(|t| t.path == p))
-                    .unwrap_or(self.list.cursor.min(self.list.tracks.len().saturating_sub(1)));
-            }
-            // Add the new ones at the end, sorted among themselves: the
-            // tracks already there do not move
-            if n_added > 0 {
-                let key = self.list.sort_order.for_new_tracks();
+    /// The collection, whether shown or set aside.
+    fn collection_mut(&mut self) -> &mut ListState {
+        match self.mode {
+            Mode::Collection => &mut self.list,
+            Mode::Playlist | Mode::Radio => &mut self.collection,
+        }
+    }
 
-                playlist::append_sorted(&mut self.list.tracks, playlist::load_entries(added), key);
+
+    /// Merge the changes of the playlist source, shown or set aside: drop
+    /// the tracks of files it no longer lists, re-read the tags of modified
+    /// files, add the new files at the end, sorted among themselves. Tracks
+    /// inserted with `i` from elsewhere stay.
+    fn sync_with_source(&mut self) {
+        let shown = self.mode == Mode::Playlist;
+        let Some(source) = &self.playlist_mut().source else { return };
+        let Some(changes) = source_changes(source) else {
+            let gone = source.path.display().to_string();
+
+            self.info(format!("Playlist source gone: {gone}"));
+            return;
+        };
+
+        if !changes.is_empty() {
+            let list = self.playlist_mut();
+            let dropped = list.merge_changes(&changes);
+            let added = list.append_new(&changes.added);
+
+            // The playing track's file is gone: stop it rather than play on
+            // a track the playlist no longer shows
+            if dropped && shown {
+                self.stop();
             }
             self.clamp_scroll();
-            let mut parts = Vec::new();
-            if n_added > 0 { parts.push(format!("+{n_added}")); }
-            if n_removed > 0 { parts.push(format!("\u{2212}{n_removed}")); }
-            if n_modified > 0 { parts.push(format!("~{n_modified}")); }
-            self.info(format!("Playlist updated: {}", parts.join(" ")));
+            self.info(format!("Playlist updated: {}", changes.summary(added)));
         }
-        if let Some(source) = &mut self.list.source {
-            source.files = files;
+        if let Some(source) = &mut self.playlist_mut().source {
+            source.files = changes.files;
+        }
+    }
+
+
+    /// Merge the changes of the collection, shown or set aside: into the
+    /// collection, kept in its order, and into the playlist, as its source
+    /// would: files gone are dropped, modified ones read again, new ones
+    /// added at the end, sorted among themselves.
+    fn sync_collection(&mut self) {
+        let Some(source) = &self.collection_mut().source else { return };
+        let Some(changes) = source_changes(source) else {
+            let gone = source.path.display().to_string();
+
+            self.info(format!("Collection gone: {gone}"));
+            return;
+        };
+
+        if !changes.is_empty() {
+            let collection = self.collection_mut();
+            let collection_dropped = collection.merge_changes(&changes);
+            let added = collection.append_new(&changes.added);
+
+            collection.sort_again();
+            let playlist = self.playlist_mut();
+            let playlist_dropped = playlist.merge_changes(&changes);
+
+            playlist.append_new(&changes.added);
+            let dropped = match self.mode {
+                Mode::Playlist => playlist_dropped,
+                Mode::Collection => collection_dropped,
+                Mode::Radio => false,
+            };
+            if dropped {
+                self.stop();
+            }
+            self.clamp_scroll();
+            self.info(format!("Collection updated: {}", changes.summary(added)));
+        }
+        if let Some(source) = &mut self.collection_mut().source {
+            source.files = changes.files;
+        }
+    }
+
+
+    /// Tracks of the collection that were not in it at the end of the last
+    /// session (`known` paths): added to the playlist, at the end.
+    fn add_new_from_collection(&mut self, known: &[String]) {
+        let new = unknown_tracks(&self.collection().tracks, known);
+        let added = self.playlist_mut().append_new(&new);
+
+        if added > 0 {
+            let plural = if added == 1 { "" } else { "s" };
+
+            self.info(format!("{added} new track{plural} from the collection"));
         }
     }
 
@@ -1394,6 +1599,9 @@ impl App {
             },
             shuffled: list.sort_order == SortOrder::Shuffled,
             tracks: Some(list.tracks.iter().map(|t| t.path.to_string_lossy().into_owned()).collect()),
+            collection_files: self.collection().source.as_ref().map(|s| {
+                s.files.keys().map(|p| p.to_string_lossy().into_owned()).collect()
+            }),
         });
     }
 
@@ -1492,12 +1700,13 @@ impl App {
             self.reconnect_when_due();
             self.analyze_ahead();
 
-            // Merge the changes of the playlist source once they settle
-            if self.list.source.as_mut()
-                .and_then(|s| s.watcher.as_mut())
-                .is_some_and(|w| w.changed())
-            {
+            // Merge the changes of the playlist source and of the
+            // collection once they settle, whatever the list shown
+            if source_changed(self.playlist_mut()) {
                 self.sync_with_source();
+            }
+            if source_changed(self.collection_mut()) {
+                self.sync_collection();
             }
 
             // Poll time position periodically (at most 5 times a second: the
@@ -2252,6 +2461,131 @@ mod tests {
         for key in ['s', ' ', 'C', 'S', 'W', 'c', 'R', 'p', 'n', 'l', '/', 'g', 'y'] {
             assert!(!not_for_the_collection(key as i32), "{key}");
         }
+    }
+
+
+    fn list_of(paths: &[&str]) -> ListState {
+        ListState { tracks: paths.iter().map(|p| track(p)).collect(), ..ListState::default() }
+    }
+
+
+    fn paths_of(list: &ListState) -> Vec<String> {
+        list.tracks.iter().map(|t| t.path.to_string_lossy().into_owned()).collect()
+    }
+
+
+    fn changes(removed: &[&str], modified: &[Track], added: &[Track]) -> SourceChanges {
+        SourceChanges {
+            files: HashMap::new(),
+            removed: removed.iter().map(PathBuf::from).collect(),
+            modified: modified.iter().map(|t| (t.path.clone(), t.clone())).collect(),
+            added: added.to_vec(),
+        }
+    }
+
+
+    #[test]
+    fn new_tracks_are_not_listed_twice() {
+        let artist = |path: &str, name: &str| Track { artist: name.to_string(), ..track(path) };
+        let mut list = list_of(&["/m/b", "/m/a"]);
+
+        list.sort_order = SortOrder::Shuffled;
+        let added = list.append_new(&[artist("/m/z", "Zz Top"), artist("/m/a", ""),
+                                      artist("/m/e", "Europe"), artist("/m/z", "Zz Top")]);
+
+        assert_eq!(added, 2);
+        assert_eq!(paths_of(&list), ["/m/b", "/m/a", "/m/e", "/m/z"], "by artist, shuffled");
+    }
+
+
+    #[test]
+    fn source_changes_follow_the_playing_track_and_the_cursor() {
+        let mut list = list_of(&["/m/a", "/m/b", "/m/c", "/m/d"]);
+        let retagged = Track { title: "New".to_string(), ..track("/m/d") };
+
+        list.current_index = Some(2);
+        list.selected = HashSet::from([0, 3]);
+        list.cursor = 3;
+        let dropped = list.merge_changes(&changes(&["/m/a", "/m/gone"], &[retagged], &[]));
+
+        assert!(!dropped);
+        assert_eq!(paths_of(&list), ["/m/b", "/m/c", "/m/d"]);
+        assert_eq!(list.current_index, Some(1));
+        assert_eq!(list.selected, HashSet::from([2]));
+        assert_eq!(list.cursor, 2);
+        assert_eq!(list.tracks[2].title, "New", "read again");
+        assert!(list.merge_changes(&changes(&["/m/c"], &[], &[])), "the playing track is gone");
+        assert_eq!(list.current_index, None);
+    }
+
+
+    #[test]
+    fn a_sorted_list_is_sorted_again() {
+        let titled = |path: &str, title: &str| Track { title: title.to_string(), ..track(path) };
+        let mut list = ListState {
+            tracks: vec![titled("/m/b", "B"), titled("/m/c", "C"), titled("/m/a", "A")],
+            sort_order: SortOrder::By(SortKey::Title),
+            current_index: Some(1),
+            cursor: 2,
+            ..ListState::default()
+        };
+
+        list.sort_again();
+        assert_eq!(paths_of(&list), ["/m/a", "/m/b", "/m/c"]);
+        assert_eq!((list.current_index, list.cursor), (Some(2), 0), "following the tracks");
+    }
+
+
+    #[test]
+    fn source_changes_are_found_on_disk() {
+        let dir = std::env::temp_dir().join(format!("tmms-source-changes-{}", std::process::id()));
+        let file = |name: &str| dir.join(name);
+
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(file("a.mp3"), b"").unwrap();
+        std::fs::write(file("b.mp3"), b"").unwrap();
+        let source = SourceState {
+            path: dir.clone(),
+            files: source_files(&playlist::source_entries(&dir)),
+            watcher: None,
+        };
+        let unchanged = source_changes(&source).unwrap();
+
+        std::fs::remove_file(file("a.mp3")).unwrap();
+        std::fs::write(file("c.mp3"), b"").unwrap();
+        let changed = source_changes(&source).unwrap();
+
+        std::fs::remove_dir_all(&dir).unwrap();
+        assert!(unchanged.is_empty());
+        assert_eq!(changed.removed, HashSet::from([file("a.mp3")]));
+        assert_eq!(changed.added.iter().map(|t| t.path.clone()).collect::<Vec<_>>(), [file("c.mp3")]);
+        assert!(changed.modified.is_empty());
+        assert_eq!(changed.summary(1), "+1 \u{2212}1");
+        assert!(source_changes(&source).is_none(), "the source is gone");
+    }
+
+
+    #[test]
+    fn files_stored_meanwhile_are_unknown() {
+        let tracks = [track("/m/a"), track("/m/new"), track("/m/b")];
+        let known = ["/m/a".to_string(), "/m/b".to_string(), "/m/gone".to_string()];
+
+        assert_eq!(paths_of(&ListState { tracks: unknown_tracks(&tracks, &known),
+                                         ..ListState::default() }), ["/m/new"]);
+    }
+
+
+    #[test]
+    fn collection_files_are_saved() {
+        let state = state::State {
+            collection_files: Some(vec!["/m/a".to_string()]),
+            ..Default::default()
+        };
+        let read: state::State = serde_json::from_str(&serde_json::to_string(&state).unwrap()).unwrap();
+
+        assert_eq!(read.collection_files, state.collection_files);
+        let older: state::State = serde_json::from_str(r#"{"selected_indices": []}"#).unwrap();
+        assert_eq!(older.collection_files, None, "nothing known before");
     }
 
 

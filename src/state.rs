@@ -89,6 +89,11 @@ pub struct State {
     /// with the tracks inserted; None in state files written before
     #[serde(default)]
     pub tracks: Option<Vec<String>>,
+    /// Paths of the collection's files, to tell those stored while tmms was
+    /// not running; None in state files written before, or with no
+    /// collection
+    #[serde(default)]
+    pub collection_files: Option<Vec<String>>,
 }
 
 
