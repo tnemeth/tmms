@@ -618,6 +618,23 @@ impl App {
     }
 
 
+    /// a in the collection: add its selected tracks, or all of them when
+    /// none is, at the end of the playlist set aside, sorted among
+    /// themselves, unless listed already. The selection is cleared.
+    fn add_to_playlist(&mut self) {
+        let tracks = tracks_to_add(&self.list);
+        let added = self.parked.append_new(&tracks);
+        let plural = if added == 1 { "" } else { "s" };
+
+        self.list.selected.clear();
+        if added == 0 {
+            self.info("Already in the playlist");
+        } else {
+            self.info(format!("{added} track{plural} added to the playlist"));
+        }
+    }
+
+
     /// Load the playing track in mpv, paused at `start` seconds, or the
     /// status would claim it plays and p would pause an idle mpv. A track no
     /// longer in the list is forgotten.
@@ -1949,6 +1966,8 @@ impl App {
                     }
                     self.move_cursor_down();
                 }
+                // a: in the collection only, add tracks to the playlist
+                x if x == 'a' as i32 && self.mode == Mode::Collection => self.add_to_playlist(),
                 // C: empty the playlist, or clear the selection of the
                 // collection; capital, not to be pressed by mistake
                 x if x == 'C' as i32 && self.mode == Mode::Playlist => self.clear_playlist(),
@@ -2340,6 +2359,17 @@ fn absolute(path: &Path) -> PathBuf {
 }
 
 
+/// The tracks `a` adds from `list`: the selected ones, in its order, or all
+/// of them when none is selected.
+fn tracks_to_add(list: &ListState) -> Vec<Track> {
+    list.tracks.iter()
+        .enumerate()
+        .filter(|(i, _)| list.selected.is_empty() || list.selected.contains(i))
+        .map(|(_, t)| t.clone())
+        .collect()
+}
+
+
 /// Whether the playlist of the last session is resumed from its saved
 /// tracks alone: no path given, and the playlist had no source (emptied with
 /// C, then filled from the collection). State files written before 3.0 have
@@ -2492,6 +2522,19 @@ mod tests {
         assert!(!resumes_without_source(true, &alone), "a path is given");
         assert!(!resumes_without_source(false, &sourced), "its source is loaded");
         assert!(!resumes_without_source(false, &older), "before 3.0: the collection");
+    }
+
+
+    #[test]
+    fn a_adds_the_selection_or_all() {
+        let mut collection = list_of(&["/m/a", "/m/b", "/m/c"]);
+        let paths = |tracks: Vec<Track>| tracks.iter()
+            .map(|t| t.path.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+
+        assert_eq!(paths(tracks_to_add(&collection)), ["/m/a", "/m/b", "/m/c"], "none selected");
+        collection.selected = HashSet::from([2, 0]);
+        assert_eq!(paths(tracks_to_add(&collection)), ["/m/a", "/m/c"], "in its order");
     }
 
 

@@ -23,7 +23,8 @@ pub const KEYS: &[(&str, &str)] = &[
     ("r",           "shuffle the playlist"),
     ("L, i",        "load / insert at the cursor a playlist, directory or file"),
     ("S, W",        "save the playlist / the selected tracks as .m3u"),
-    ("Space, C",    "select / unselect the track at the cursor, move down; C: clear"),
+    ("Space, C",    "select at the cursor, move down; C: clear selection / playlist"),
+    ("a",           "collection: add the selection (or all) to the playlist"),
 ];
 
 
