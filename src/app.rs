@@ -190,6 +190,16 @@ impl SortOrder {
             SortOrder::Shuffled => Some("shuffled"),
         }
     }
+
+
+    /// How new tracks are sorted among themselves, at the end of a playlist
+    /// in this order: by its key, else by artist.
+    pub fn for_new_tracks(self) -> SortKey {
+        match self {
+            SortOrder::By(key) => key,
+            SortOrder::None | SortOrder::Shuffled => SortKey::Artist,
+        }
+    }
 }
 
 
@@ -346,12 +356,14 @@ impl App {
                 if let Some(paths) = &saved.tracks {
                     let loaded = std::mem::take(&mut app.list.tracks);
 
-                    app.list.tracks = in_saved_order(loaded, paths, playlist::load_entries);
                     app.list.sort_order = match saved.sort {
                         _ if saved.shuffled => SortOrder::Shuffled,
                         Some(key) => SortOrder::By(key),
                         None => SortOrder::None,
                     };
+                    app.list.tracks = in_saved_order(loaded, paths,
+                                                     app.list.sort_order.for_new_tracks(),
+                                                     playlist::load_entries);
                 } else if let Some(key) = saved.sort {
                     playlist::sort_by(&mut app.list.tracks, key);
                     app.list.sort_order = SortOrder::By(key);
@@ -757,8 +769,8 @@ impl App {
 
     /// Merge the changes of the playlist source: drop the tracks of files it
     /// no longer lists, re-read the tags of modified files, add the new
-    /// files (in place if the playlist is sorted, else at the end). Tracks
-    /// inserted with `i` from elsewhere stay.
+    /// files at the end, sorted among themselves. Tracks inserted with `i`
+    /// from elsewhere stay.
     fn sync_with_source(&mut self) {
         let Some(source) = &self.list.source else { return };
 
@@ -817,18 +829,12 @@ impl App {
                     .and_then(|p| self.list.tracks.iter().position(|t| t.path == p))
                     .unwrap_or(self.list.cursor.min(self.list.tracks.len().saturating_sub(1)));
             }
-            // Add the new ones
+            // Add the new ones at the end, sorted among themselves: the
+            // tracks already there do not move
             if n_added > 0 {
-                self.list.tracks.extend(playlist::load_entries(added));
-                if let SortOrder::By(key) = self.list.sort_order {
-                    let cursor_path = self.list.tracks.get(self.list.cursor).map(|t| t.path.clone());
-                    let order = playlist::sort_by(&mut self.list.tracks, key);
+                let key = self.list.sort_order.for_new_tracks();
 
-                    self.follow_order(&order);
-                    if let Some(p) = cursor_path {
-                        self.list.cursor = self.list.tracks.iter().position(|t| t.path == p).unwrap_or(0);
-                    }
-                }
+                playlist::append_sorted(&mut self.list.tracks, playlist::load_entries(added), key);
             }
             self.clamp_scroll();
             let mut parts = Vec::new();
@@ -1942,10 +1948,12 @@ fn saved_tracks(tracks: &[Track], saved: &state::State) -> (Option<usize>, HashS
 /// - saved tracks are taken from `loaded` by path; those it does not list
 ///   (inserted from elsewhere) are read with `read`, if their file is
 ///   still there;
-/// - tracks of `loaded` not saved, new in the source, go last, in its order.
+/// - tracks of `loaded` not saved, new in the source, go last, sorted by
+///   `new_key` among themselves.
 fn in_saved_order(
     loaded: Vec<Track>,
     saved: &[String],
+    new_key: SortKey,
     read: impl FnOnce(Vec<playlist::Entry>) -> Vec<Track>,
 ) -> Vec<Track> {
     let saved_paths: HashSet<&Path> = saved.iter().map(Path::new).collect();
@@ -1966,7 +1974,9 @@ fn in_saved_order(
         .filter_map(|p| by_path.get(Path::new(p)).cloned())
         .collect();
 
-    tracks.extend(loaded.into_iter().filter(|t| !saved_paths.contains(t.path.as_path())));
+    let new = loaded.into_iter().filter(|t| !saved_paths.contains(t.path.as_path())).collect();
+
+    playlist::append_sorted(&mut tracks, new, new_key);
     tracks
 }
 
@@ -2232,21 +2242,24 @@ mod tests {
         let inserted = dir.join("inserted.flac");
         std::fs::write(&inserted, b"").unwrap();
         let inserted = inserted.to_string_lossy().into_owned();
-        // The source now lists d (new) and no longer c; the inserted track
-        // and the stream are not in the source
-        let loaded = vec![track("/m/a.flac"), track("/m/b.flac"), track("/m/d.flac")];
+        // The source now lists d and e (new) and no longer c; the inserted
+        // track and the stream are not in the source
+        let titled = |path: &str, title: &str| Track { title: title.to_string(), ..track(path) };
+        let loaded = vec![track("/m/a.flac"), titled("/m/d.flac", "Zed"), track("/m/b.flac"),
+                          titled("/m/e.flac", "Abc")];
         let saved: Vec<String> = ["/m/b.flac", &inserted, "/m/c.flac", "/m/a.flac",
                                   "https://host/live", "/m/b.flac"]
             .iter().map(|s| s.to_string()).collect();
         let mut read_paths = Vec::new();
-        let tracks = in_saved_order(loaded, &saved, |entries| {
+        let tracks = in_saved_order(loaded, &saved, SortKey::Title, |entries| {
             read_paths = entries.iter().map(|(p, _)| p.clone()).collect();
             entries.into_iter().map(|(p, _)| track(&p.to_string_lossy())).collect()
         });
 
         std::fs::remove_dir_all(&dir).unwrap();
         assert_eq!(paths(&tracks), ["/m/b.flac", &inserted, "/m/a.flac", "https://host/live",
-                                    "/m/b.flac", "/m/d.flac"]);
+                                    "/m/b.flac", "/m/e.flac", "/m/d.flac"],
+                   "new tracks last, sorted among themselves");
         assert_eq!(read_paths, [PathBuf::from(&inserted), PathBuf::from("https://host/live")],
                    "only the tracks from elsewhere are read");
     }

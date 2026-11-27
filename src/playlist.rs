@@ -491,6 +491,14 @@ pub fn sort_by(tracks: &mut Vec<Track>, key: SortKey) -> Vec<usize> {
 }
 
 
+/// Add `new` tracks at the end of `tracks`, sorted by `key` among
+/// themselves; the tracks already there do not move.
+pub fn append_sorted(tracks: &mut Vec<Track>, mut new: Vec<Track>, key: SortKey) {
+    new.sort_by(|a, b| cmp_tracks(a, b, key));
+    tracks.extend(new);
+}
+
+
 pub fn randomize(tracks: &mut Vec<Track>) -> Vec<usize> {
     // Simple Fisher-Yates using std
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -615,6 +623,28 @@ mod tests {
         let paths: Vec<&str> = tracks.iter().map(|t| t.path.to_str().unwrap()).collect();
         assert_eq!(paths, ["/a", "/b", "/a", "/c", "/y", "/x"]);
         assert_eq!(order, [2, 4, 5, 1, 0, 3]);
+    }
+
+
+    #[test]
+    fn new_tracks_are_sorted_among_themselves_at_the_end() {
+        let track = |path: &str, artist: &str| Track {
+            path: PathBuf::from(path),
+            title: String::new(),
+            artist: artist.to_string(),
+            album: String::new(),
+            genre: String::new(),
+            year: None,
+            track_number: None,
+            duration_secs: 0.0,
+        };
+        // Shuffled: the tracks already there stay where they are
+        let mut tracks = vec![track("/z", "Zz Top"), track("/a", "AIR")];
+        let new = vec![track("/m", "Manau"), track("/e", "Europe"), track("/b", "")];
+
+        append_sorted(&mut tracks, new, SortKey::Artist);
+        let paths: Vec<&str> = tracks.iter().map(|t| t.path.to_str().unwrap()).collect();
+        assert_eq!(paths, ["/z", "/a", "/e", "/m", "/b"], "untagged last");
     }
 
 
