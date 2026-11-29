@@ -260,11 +260,24 @@ pub fn cleanup_ncurses() {
 }
 
 
+/// What plays, for the header: the track or station, its position in its
+/// list and the length of that list.
+#[derive(Clone, Copy)]
+pub struct Playing<'a> {
+    pub track: &'a Track,
+    pub position: usize,
+    pub total: usize,
+}
+
+
 /// Everything a frame shows, taken from the app state for one `Tui::draw`.
 #[derive(Clone, Copy)]
 pub struct View<'a> {
     pub tracks: &'a [Track],
+    /// The playing track among `tracks`, if it is in the list shown
     pub current_index: Option<usize>,
+    /// What plays, whatever the list shown
+    pub playing: Option<Playing<'a>>,
     pub cursor: usize,
     pub scroll_offset: usize,
     pub time_pos: f64,
@@ -297,10 +310,10 @@ pub struct View<'a> {
     /// The spectrum analyzer, when shown: height and peak of each bar, as
     /// fractions of the full height
     pub spectrum: Option<(&'a [f32], &'a [f32])>,
-    /// Radio mode: the list holds stations, whose streams have no duration
+    /// A station plays: its stream has no duration
     pub radio: bool,
-    /// Name of the list shown, other than the playlist: "radio",
-    /// "collection"
+    /// Name of the list shown: "radio", "collection", or the file of a
+    /// playlist loaded from one; none for the playlist of the collection
     pub list_name: Option<&'a str>,
     /// What the playing station says it plays
     pub stream_title: Option<&'a str>,
@@ -540,7 +553,7 @@ impl Tui {
 
     /// The bottom border carries the status line: what is being typed over
     /// the whole width, or else the message (or search reminder) on the left
-    /// and the radio mode, sort order and genre filter on the right.
+    /// and the list's name, sort order and filters on the right.
     fn draw_bottom_border(&self, view: &View, inner: usize) {
         let b = &self.glyphs.border;
         let y = self.rows - 1;
@@ -641,7 +654,7 @@ impl Tui {
     /// Playback state: "▶"
     fn state_text(&self, view: &View) -> String {
         let g = &self.glyphs;
-        let symbol = if view.current_index.is_some() {
+        let symbol = if view.playing.is_some() {
             if view.paused { &g.pause } else { &g.play }
         } else {
             &g.stop
@@ -681,11 +694,10 @@ impl Tui {
     }
 
 
-    /// Position of the playing track in the playlist: "7/89"
+    /// Position of the playing track in its list: "7/89"
     fn position_text(&self, view: &View) -> String {
-        view.current_index
-            .filter(|&idx| idx < view.tracks.len())
-            .map(|idx| format!("{}/{}", idx + 1, view.tracks.len()))
+        view.playing
+            .map(|p| format!("{}/{}", p.position + 1, p.total))
             .unwrap_or_default()
     }
 
@@ -693,7 +705,7 @@ impl Tui {
     /// "Artist - Title" of the playing track; for a station, its name and
     /// what it says it plays: "FIP · Artist - Title"
     fn title_text(&self, view: &View) -> String {
-        let Some(track) = view.current_index.and_then(|idx| view.tracks.get(idx)) else {
+        let Some(track) = view.playing.map(|p| p.track) else {
             return String::new();
         };
 
@@ -706,8 +718,8 @@ impl Tui {
     }
 
 
-    /// List shown other than the playlist, sort order, genre and year
-    /// filters, if any: "artist · rock · 1970s"
+    /// Name of the list shown, sort order, genre and year filters, if any:
+    /// "artist · rock · 1970s"
     fn list_info_text(&self, view: &View) -> String {
         let mut parts = Vec::new();
 
@@ -730,7 +742,7 @@ impl Tui {
     /// The progress bar, `width` cells: played part (and playhead with a 🬋
     /// bar) in the progress role, remaining part in the progress_bg one
     fn progress_bar(&self, view: &View, width: usize) -> Vec<Span> {
-        let halves = view.current_index
+        let halves = view.playing
             .and_then(|_| progress_halves(view.time_pos, view.duration, width));
         // The playhead sits on the last played half cell: the left half of
         // its cell, or the right half after a played left half. Without it,

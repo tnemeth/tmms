@@ -30,20 +30,6 @@ impl RepeatMode {
 }
 
 
-/// Which list is shown and played.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Mode {
-    /// The playlist: files, from a directory, an m3u or a single file
-    #[default]
-    Playlist,
-    /// The radio stations, the playlist being set aside
-    Radio,
-    /// The tracks of the collection, sorted, the playlist being set aside
-    Collection,
-}
-
-
 #[derive(Debug, Serialize, Deserialize, Default)]
 pub struct State {
     pub playlist_path: Option<String>,
@@ -71,10 +57,6 @@ pub struct State {
     /// mpv volume, in percent
     #[serde(default)]
     pub volume: Option<f64>,
-    /// Radio or playlist shown last; the playlist fields above describe the
-    /// playlist either way
-    #[serde(default)]
-    pub mode: Mode,
     /// URL of the station played last
     #[serde(default)]
     pub radio_station: Option<String>,

@@ -7,8 +7,8 @@ use crate::config::{self, Config};
 use crate::player::{Player, PlayerEvent};
 use crate::playlist::{self, SortKey, Track};
 use crate::spectrum::{bars_from_bands, Analysis, AnalysisState, SpectrumBars};
-use crate::state::{self, Mode, RepeatMode};
-use crate::tui::{Tui, View};
+use crate::state::{self, RepeatMode};
+use crate::tui::{Playing, Tui, View};
 use crate::watch::SourceWatcher;
 
 
@@ -32,8 +32,18 @@ pub struct ListState {
     pub playlist_path: Option<PathBuf>,
     /// Files read from the playlist source, followed for changes
     pub source: Option<SourceState>,
-    /// While set aside, where to resume the playing track
-    pub resume_at: Option<f64>,
+}
+
+
+/// The list shown: the playlist, or a window over it, which leaves what
+/// plays alone.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Shown {
+    Playlist,
+    /// The tracks of the collection, sorted, to add to the playlist
+    Collection,
+    /// The radio stations, to pick one
+    Radio,
 }
 
 
@@ -126,14 +136,18 @@ impl ListState {
 
 
 pub struct App {
-    /// The list shown and played
+    /// The list shown
     pub list: ListState,
-    pub mode: Mode,
-    /// The playlist, set aside in radio and collection modes
+    pub shown: Shown,
+    /// The playlist, set aside while a window shows another list
     pub parked: ListState,
     /// The tracks of the collection, sorted, set aside while not shown
     pub collection: ListState,
-    /// Station played last, where the cursor lands in radio mode
+    /// The radio stations, as read when their window was last opened
+    pub stations: Vec<Track>,
+    /// The playing station, in place of a track of the playlist
+    pub radio: Option<Track>,
+    /// Station played last, where the cursor lands in the stations
     pub last_station: Option<PathBuf>,
     /// The playing station's stream dropped and is being played again
     pub reconnect: Option<Reconnect>,
@@ -470,9 +484,11 @@ impl App {
 
         let mut app = App {
             list: ListState::default(),
-            mode: Mode::Playlist,
+            shown: Shown::Playlist,
             parked: ListState::default(),
             collection: ListState::default(),
+            stations: Vec::new(),
+            radio: None,
             last_station: None,
             reconnect: None,
             stream_title: None,
@@ -510,12 +526,10 @@ impl App {
         };
 
         // Load initial path or restore state. The repeat mode and the last
-        // station are restored either way; the radio and collection modes
-        // only with the session, a path given asking for the playlist.
+        // station are restored either way.
         let saved = state::load_state();
         app.repeat = saved.repeat;
         app.last_station = saved.radio_station.as_ref().map(PathBuf::from);
-        let shown = if initial_path.is_none() { saved.mode } else { Mode::Playlist };
         // A path given on the command line, or else the last session, or
         // else the collection of config.toml. The session is resumed in its
         // playlist, also when given on the command line.
@@ -549,21 +563,10 @@ impl App {
         }
         app.player.request_volume();
 
-        // Back to the radio or the collection, the restored track is set
-        // aside with its position, as R or c would do while it is paused
-        // there
-        let start = saved.time_position.unwrap_or(0.0).max(0.0);
-        if shown != Mode::Playlist {
-            app.set_time_pos(start);
-            app.paused = true;
-            app.switch_to(shown);
-        }
         // A restored track must be loaded in mpv too: paused where the last
-        // session left it. Also when the stations or the collection could
-        // not be shown, the playlist being shown then.
-        if app.mode == Mode::Playlist {
-            app.resume_paused(start);
-        }
+        // session left it
+        let start = saved.time_position.unwrap_or(0.0).max(0.0);
+        app.resume_paused(start);
 
         if !config_errors.is_empty() {
             app.error(format!("Error: {}", config_errors.join("; ")));
@@ -618,12 +621,11 @@ impl App {
     }
 
 
-    /// a in the collection: add its selected tracks, or all of them when
-    /// none is, at the end of the playlist set aside, sorted among
-    /// themselves, unless listed already. The selection is cleared.
-    fn add_to_playlist(&mut self) {
-        let tracks = tracks_to_add(&self.list);
-        let added = self.parked.append_new(&tracks);
+    /// a or Enter in the collection: add `tracks` at the end of the
+    /// playlist set aside, sorted among themselves, unless listed already.
+    /// The selection is cleared.
+    fn add_to_playlist(&mut self, tracks: &[Track]) {
+        let added = self.parked.append_new(tracks);
         let plural = if added == 1 { "" } else { "s" };
 
         self.list.selected.clear();
@@ -639,9 +641,9 @@ impl App {
     /// status would claim it plays and p would pause an idle mpv. A track no
     /// longer in the list is forgotten.
     fn resume_paused(&mut self, start: f64) {
-        let Some(idx) = self.list.current_index else { return };
-        let Some(path) = self.list.tracks.get(idx).map(|t| t.path.clone()) else {
-            self.list.current_index = None;
+        let Some(idx) = self.playlist().current_index else { return };
+        let Some(path) = self.playlist().tracks.get(idx).map(|t| t.path.clone()) else {
+            self.playlist_mut().current_index = None;
             return;
         };
 
@@ -652,43 +654,40 @@ impl App {
     }
 
 
-    /// The playlist, whether shown or set aside for the radio or the
-    /// collection.
+    /// The playlist, whether shown or set aside for a window.
     fn playlist(&self) -> &ListState {
-        match self.mode {
-            Mode::Playlist => &self.list,
-            Mode::Radio | Mode::Collection => &self.parked,
+        match self.shown {
+            Shown::Playlist => &self.list,
+            Shown::Radio | Shown::Collection => &self.parked,
         }
     }
 
 
-    /// R or c: show the radio stations or the collection, or the playlist
-    /// back when the key's list is already shown.
-    fn toggle_mode(&mut self, mode: Mode) {
-        self.switch_to(if self.mode == mode { Mode::Playlist } else { mode });
+    /// R or c: open the window of the stations or of the collection, or
+    /// close it when it is already open.
+    fn toggle_window(&mut self, window: Shown) {
+        self.show(if self.shown == window { Shown::Playlist } else { window });
     }
 
 
-    /// Show the list of `target` in place of the one shown. Leaving the
-    /// playlist sets it aside, the playing track stopped and its position
-    /// kept; back to it, its track is reloaded paused there. Nothing plays
-    /// in the radio or the collection on arrival.
+    /// Show the list of `target` in place of the one shown: a window over
+    /// the playlist, or the playlist back. What plays goes on.
     /// - The radio stations are read again from the radios file, the cursor
-    ///   on the station played last; a missing or empty file is an error,
-    ///   and nothing changes.
+    ///   on the playing station, or else on the one played last; a missing
+    ///   or empty file is an error, and nothing changes.
     /// - The collection keeps its cursor and filters from one visit to the
     ///   next; it is an error when none is set.
-    fn switch_to(&mut self, target: Mode) {
-        if target == self.mode {
+    fn show(&mut self, target: Shown) {
+        if target == self.shown {
             return;
         }
         let incoming = match target {
-            Mode::Playlist => None,
-            Mode::Radio => match self.read_stations() {
-                Some(radio) => Some(radio),
+            Shown::Playlist => None,
+            Shown::Radio => match self.read_stations() {
+                Some(stations) => Some(stations),
                 None => return,
             },
-            Mode::Collection => {
+            Shown::Collection => {
                 if self.config.collection.is_none() {
                     self.error("Error: no collection set");
                     return;
@@ -696,51 +695,34 @@ impl App {
                 Some(std::mem::take(&mut self.collection))
             }
         };
+        let outgoing = std::mem::take(&mut self.list);
 
-        if self.mode == Mode::Playlist {
-            self.list.resume_at = self.list.current_index.map(|_| self.playback_time());
+        match self.shown {
+            Shown::Playlist => self.parked = outgoing,
+            Shown::Collection => self.collection = outgoing,
+            Shown::Radio => {}
         }
-        // A live stream cannot resume, nor a track of the collection
-        self.stop();
-        let mut outgoing = std::mem::take(&mut self.list);
-        match self.mode {
-            Mode::Playlist => self.parked = outgoing,
-            Mode::Collection => {
-                outgoing.current_index = None;
-                self.collection = outgoing;
-            }
-            Mode::Radio => {}
-        }
-        self.mode = target;
-        match incoming {
-            Some(list) => self.list = list,
-            None => {
-                self.list = std::mem::take(&mut self.parked);
-                let start = self.list.resume_at.take().unwrap_or(0.0);
-                self.resume_paused(start);
-            }
-        }
-        // Centered, like `j` does, on arrival in the radio
-        if self.mode == Mode::Radio {
+        self.shown = target;
+        self.list = incoming.unwrap_or_else(|| std::mem::take(&mut self.parked));
+        // Centered, like `j` does, on arrival in the stations
+        if self.shown == Shown::Radio {
             self.list.scroll_offset = self.list.cursor.saturating_sub(self.playlist_height() / 2);
         }
         self.clamp_scroll();
         let count = self.list.tracks.len();
         let plural = if count == 1 { "" } else { "s" };
-        self.info(match self.mode {
-            Mode::Radio => format!("Radio: {count} station{plural}"),
-            Mode::Collection => format!("Collection: {count} track{plural}"),
-            Mode::Playlist => match &self.list.playlist_path {
-                Some(path) => format!("Playlist: {}", file_name(path)),
-                None => "Playlist".to_string(),
-            },
-        });
+        match self.shown {
+            Shown::Radio => self.info(format!("Radio: {count} station{plural}")),
+            Shown::Collection => self.info(format!("Collection: {count} track{plural}")),
+            Shown::Playlist => {}
+        }
     }
 
 
-    /// The radio stations, read again from the radios file, the cursor on
-    /// the station played last; None, with an error shown, when the file is
-    /// missing or lists none.
+    /// The radio stations, read again from the radios file and kept for
+    /// `n` and `b`, the cursor on the playing station, or else on the one
+    /// played last; None, with an error shown, when the file is missing or
+    /// lists none.
     fn read_stations(&mut self) -> Option<ListState> {
         let path = self.config.radios.clone();
         let stations = match playlist::load_radios(&path) {
@@ -757,11 +739,78 @@ impl App {
                 return None;
             }
         };
-        let cursor = self.last_station.as_ref()
+        let landing = self.radio.as_ref().map(|t| &t.path).or(self.last_station.as_ref());
+        let cursor = landing
             .and_then(|p| stations.iter().position(|t| t.path == *p))
             .unwrap_or(0);
 
+        self.stations = stations.clone();
         Some(ListState { tracks: stations, cursor, ..ListState::default() })
+    }
+
+
+    /// Position of the playing station among the stations, if one plays.
+    fn station_index(&self) -> Option<usize> {
+        let playing = self.radio.as_ref()?;
+
+        self.stations.iter().position(|t| t.path == playing.path)
+    }
+
+
+    /// Position of what plays in the list shown, if it is there: the track
+    /// in the playlist, the station in the stations; never in the
+    /// collection.
+    fn shown_playing_index(&self) -> Option<usize> {
+        match self.shown {
+            Shown::Playlist => self.list.current_index,
+            Shown::Radio => self.station_index(),
+            Shown::Collection => None,
+        }
+    }
+
+
+    /// Play `station` in place of the track of the playlist, which stops.
+    fn play_station(&mut self, station: Track) {
+        let path = station.path.clone();
+
+        // mpv's pause outlives the file: lift it, or a station picked while
+        // paused would load paused
+        self.player.set_pause(false);
+        self.player.load_file(&path.to_string_lossy());
+        self.reconnect = None;
+        self.stream_title = None;
+        self.playlist_mut().current_index = None;
+        self.set_time_pos(0.0);
+        self.duration = 0.0;
+        self.paused = false;
+        self.analyze(&path);
+        self.last_station = Some(path);
+        self.radio = Some(station);
+    }
+
+
+    /// Enter or p in the stations: play the one at the cursor, or pause or
+    /// play it if it is playing, and close the window.
+    fn pick_station(&mut self) {
+        let Some(station) = self.list.tracks.get(self.list.cursor).cloned() else { return };
+
+        if self.radio.as_ref().is_some_and(|t| t.path == station.path) {
+            self.toggle_pause();
+        } else {
+            self.play_station(station);
+        }
+        self.show(Shown::Playlist);
+    }
+
+
+    /// n or b while a station plays: play the next or previous one, round
+    /// the list.
+    fn step_station(&mut self, step: isize) {
+        let Some(playing) = &self.radio else { return };
+        let Some(next) = next_station(&self.stations, &playing.path, step) else { return };
+        let station = self.stations[next].clone();
+
+        self.play_station(station);
     }
 
 
@@ -810,10 +859,18 @@ impl App {
 
     /// Name of the playing track or station, for messages
     fn playing_name(&self) -> String {
-        self.list.current_index
-            .and_then(|i| self.list.tracks.get(i))
+        self.playing_track()
             .map(|t| t.title.clone())
             .unwrap_or_default()
+    }
+
+
+    /// The playing station, or else the playing track of the playlist.
+    fn playing_track(&self) -> Option<&Track> {
+        let list = self.playlist();
+
+        self.radio.as_ref()
+            .or_else(|| list.current_index.and_then(|i| list.tracks.get(i)))
     }
 
 
@@ -834,7 +891,7 @@ impl App {
                                   attempt + 1, RECONNECT_DELAYS.len()));
             }
             None => {
-                self.list.current_index = None;
+                self.radio = None;
                 self.stop();
                 self.error(format!("Stream lost: {name}"));
             }
@@ -846,11 +903,12 @@ impl App {
     /// it is due.
     fn reconnect_when_due(&mut self) {
         let Some(Reconnect { attempts, due: Some(due) }) = self.reconnect else { return };
-        let Some(index) = self.list.current_index else { return };
+        let Some(station) = self.radio.clone() else { return };
 
         if Instant::now() >= due {
-            // play_track forgets the attempts, as a station picked by hand does
-            self.play_track(index);
+            // play_station forgets the attempts, as a station picked by hand
+            // does
+            self.play_station(station);
             self.reconnect = Some(Reconnect { attempts, due: None });
         }
     }
@@ -946,7 +1004,7 @@ impl App {
             return;
         }
         let Some(path) = self.next_track_index()
-            .and_then(|i| self.list.tracks.get(i))
+            .and_then(|i| self.playlist().tracks.get(i))
             .map(|t| t.path.clone())
             .filter(|p| *p != current.path && !playlist::is_stream(p))
         else {
@@ -958,53 +1016,53 @@ impl App {
     }
 
 
+    /// Play track `index` of the playlist, in place of any station.
     fn play_track(&mut self, index: usize) {
-        if index < self.list.tracks.len() {
-            let path = self.list.tracks[index].path.to_string_lossy().to_string();
-            let follow = self.cursor_follows_playing();
+        let Some(path) = self.playlist().tracks.get(index).map(|t| t.path.clone()) else {
+            return;
+        };
+        // The cursor follows the playing track only on screen
+        let follow = self.shown == Shown::Playlist && self.cursor_follows_playing();
 
-            // mpv's pause outlives the file: lift it, or a track picked while
-            // paused would load paused
-            self.player.set_pause(false);
-            self.player.load_file(&path);
-            self.reconnect = None;
-            self.stream_title = None;
-            self.list.current_index = Some(index);
-            if follow && self.filtered_indices().contains(&index) {
-                self.list.cursor = index;
-                self.clamp_scroll();
-            }
-            self.set_time_pos(0.0);
-            self.paused = false;
-            let track_path = self.list.tracks[index].path.clone();
-            self.analyze(&track_path);
-            if self.mode == Mode::Radio {
-                self.last_station = Some(track_path);
-            }
+        // mpv's pause outlives the file: lift it, or a track picked while
+        // paused would load paused
+        self.player.set_pause(false);
+        self.player.load_file(&path.to_string_lossy());
+        self.reconnect = None;
+        self.stream_title = None;
+        self.radio = None;
+        self.playlist_mut().current_index = Some(index);
+        if follow && self.filtered_indices().contains(&index) {
+            self.list.cursor = index;
+            self.clamp_scroll();
         }
+        self.set_time_pos(0.0);
+        self.paused = false;
+        self.analyze(&path);
     }
 
 
-    /// Whether `n`, `b` and the end of a track may land on track `i`: when
-    /// some tracks are selected, only those are played.
+    /// Whether `n`, `b` and the end of a track may land on track `i` of the
+    /// playlist: when some tracks are selected, only those are played.
     fn is_playable(&self, i: usize) -> bool {
-        self.list.selected.is_empty() || self.list.selected.contains(&i)
+        let list = self.playlist();
+
+        list.selected.is_empty() || list.selected.contains(&i)
     }
 
 
-    /// Whether `n` and `b` go round the list: in list repeat mode, and
-    /// always between radio stations.
+    /// Whether `n` and `b` go round the playlist: in list repeat mode.
     fn wraps_around(&self) -> bool {
-        self.repeat == RepeatMode::List || self.mode == Mode::Radio
+        self.repeat == RepeatMode::List
     }
 
 
     /// Next playable track after the current one; going round the list,
     /// wraps around to the first one.
     fn next_track_index(&self) -> Option<usize> {
-        let current = self.list.current_index?;
+        let current = self.playlist().current_index?;
 
-        (current + 1..self.list.tracks.len())
+        (current + 1..self.playlist().tracks.len())
             .find(|&i| self.is_playable(i))
             .or_else(|| {
                 self.wraps_around()
@@ -1017,14 +1075,15 @@ impl App {
     /// Previous playable track before the current one; going round the
     /// list, wraps around to the last one.
     fn prev_track_index(&self) -> Option<usize> {
-        let current = self.list.current_index?;
+        let current = self.playlist().current_index?;
+        let len = self.playlist().tracks.len();
 
         (0..current)
             .rev()
             .find(|&i| self.is_playable(i))
             .or_else(|| {
                 self.wraps_around()
-                    .then(|| (current..self.list.tracks.len()).rev().find(|&i| self.is_playable(i)))
+                    .then(|| (current..len).rev().find(|&i| self.is_playable(i)))
                     .flatten()
             })
     }
@@ -1069,27 +1128,27 @@ impl App {
 
     /// The playlist, whether shown or set aside.
     fn playlist_mut(&mut self) -> &mut ListState {
-        match self.mode {
-            Mode::Playlist => &mut self.list,
-            Mode::Radio | Mode::Collection => &mut self.parked,
+        match self.shown {
+            Shown::Playlist => &mut self.list,
+            Shown::Radio | Shown::Collection => &mut self.parked,
         }
     }
 
 
     /// The collection, whether shown or set aside.
     fn collection(&self) -> &ListState {
-        match self.mode {
-            Mode::Collection => &self.list,
-            Mode::Playlist | Mode::Radio => &self.collection,
+        match self.shown {
+            Shown::Collection => &self.list,
+            Shown::Playlist | Shown::Radio => &self.collection,
         }
     }
 
 
     /// The collection, whether shown or set aside.
     fn collection_mut(&mut self) -> &mut ListState {
-        match self.mode {
-            Mode::Collection => &mut self.list,
-            Mode::Playlist | Mode::Radio => &mut self.collection,
+        match self.shown {
+            Shown::Collection => &mut self.list,
+            Shown::Playlist | Shown::Radio => &mut self.collection,
         }
     }
 
@@ -1099,7 +1158,6 @@ impl App {
     /// files, add the new files at the end, sorted among themselves. Tracks
     /// inserted with `i` from elsewhere stay.
     fn sync_with_source(&mut self) {
-        let shown = self.mode == Mode::Playlist;
         let Some(source) = &self.playlist_mut().source else { return };
         let Some(changes) = source_changes(source) else {
             let gone = source.path.display().to_string();
@@ -1115,7 +1173,7 @@ impl App {
 
             // The playing track's file is gone: stop it rather than play on
             // a track the playlist no longer shows
-            if dropped && shown {
+            if dropped {
                 self.stop();
             }
             self.clamp_scroll();
@@ -1142,19 +1200,16 @@ impl App {
 
         if !changes.is_empty() {
             let collection = self.collection_mut();
-            let collection_dropped = collection.merge_changes(&changes);
+
+            // Nothing plays from the collection: its playing track is none
+            collection.merge_changes(&changes);
             let added = collection.append_new(&changes.added);
 
             collection.sort_again();
             let playlist = self.playlist_mut();
-            let playlist_dropped = playlist.merge_changes(&changes);
+            let dropped = playlist.merge_changes(&changes);
 
             playlist.append_new(&changes.added);
-            let dropped = match self.mode {
-                Mode::Playlist => playlist_dropped,
-                Mode::Collection => collection_dropped,
-                Mode::Radio => false,
-            };
             if dropped {
                 self.stop();
             }
@@ -1195,10 +1250,10 @@ impl App {
     }
 
 
-    /// Whether mpv is playing: a track is on and not paused, and not a
-    /// dropped stream waiting to be played again.
+    /// Whether mpv is playing: a track or a station is on and not paused,
+    /// and not a dropped stream waiting to be played again.
     fn is_playing(&self) -> bool {
-        self.list.current_index.is_some()
+        self.playing_track().is_some()
             && !self.paused
             && !self.waiting_to_reconnect()
     }
@@ -1214,7 +1269,7 @@ impl App {
     /// instead, mpv having nothing to pause.
     fn toggle_pause(&mut self) {
         if self.waiting_to_reconnect() {
-            self.list.current_index = None;
+            self.radio = None;
             self.stop();
             self.info("Reconnection cancelled");
             return;
@@ -1225,12 +1280,12 @@ impl App {
 
 
     fn advance_track(&mut self) {
-        if let (RepeatMode::Track, Some(current)) = (self.repeat, self.list.current_index) {
+        if let (RepeatMode::Track, Some(current)) = (self.repeat, self.playlist().current_index) {
             self.play_track(current);
         } else if let Some(next) = self.next_track_index() {
             self.play_track(next);
         } else {
-            self.list.current_index = None;
+            self.playlist_mut().current_index = None;
             self.set_time_pos(0.0);
             self.duration = 0.0;
         }
@@ -1333,9 +1388,10 @@ impl App {
     }
 
 
-    /// Put the cursor on the playing track, centered in the list view.
+    /// Put the cursor on the playing track or station, centered in the list
+    /// view.
     fn jump_to_playing(&mut self) {
-        let Some(idx) = self.list.current_index else {
+        let Some(idx) = self.shown_playing_index() else {
             self.info("Nothing playing");
             return;
         };
@@ -1623,13 +1679,11 @@ impl App {
     }
 
 
-    /// Save the playlist's session, even while the radio is on.
+    /// Save the playlist's session, even while a window is open or a
+    /// station plays.
     fn save_state(&self) {
         let list = self.playlist();
-        let time_position = match self.mode {
-            Mode::Playlist => self.time_pos,
-            Mode::Radio | Mode::Collection => list.resume_at.unwrap_or(0.0),
-        };
+        let time_position = if list.current_index.is_some() { self.time_pos } else { 0.0 };
         let mut selected_indices: Vec<usize> = list.selected.iter().copied().collect();
 
         selected_indices.sort();
@@ -1644,7 +1698,6 @@ impl App {
             repeat: self.repeat,
             colors_index: self.config.colors_index,
             volume: self.volume,
-            mode: self.mode,
             radio_station: self.last_station.as_ref().map(|p| p.to_string_lossy().into_owned()),
             sort: match list.sort_order {
                 SortOrder::By(key) => Some(key),
@@ -1684,9 +1737,25 @@ impl App {
                     .collect()
             });
 
+        let playing = match &self.radio {
+            Some(station) => Some(Playing {
+                track: station,
+                position: self.station_index().unwrap_or(0),
+                total: self.stations.len().max(1),
+            }),
+            None => {
+                let list = self.playlist();
+
+                list.current_index
+                    .and_then(|i| list.tracks.get(i).map(|t| (i, t)))
+                    .map(|(i, track)| Playing { track, position: i, total: list.tracks.len() })
+            }
+        };
+
         self.tui.draw(&View {
             tracks: &self.list.tracks,
-            current_index: self.list.current_index,
+            current_index: self.shown_playing_index(),
+            playing,
             cursor: self.list.cursor,
             scroll_offset: self.list.scroll_offset,
             time_pos: self.playback_time(),
@@ -1711,11 +1780,11 @@ impl App {
             picker_selected: self.genre_pick,
             spectrum: self.spectrum_on_screen()
                 .then_some((&self.spectrum_bars.heights[..], &self.spectrum_bars.peaks[..])),
-            radio: self.mode == Mode::Radio,
-            list_name: match self.mode {
-                Mode::Playlist => None,
-                Mode::Radio => Some("radio"),
-                Mode::Collection => Some("collection"),
+            radio: self.radio.is_some(),
+            list_name: match self.shown {
+                Shown::Playlist => None,
+                Shown::Radio => Some("radio"),
+                Shown::Collection => Some("collection"),
             },
             stream_title: self.stream_title.as_deref(),
         });
@@ -1743,9 +1812,10 @@ impl App {
                 self.handle_player_event(evt, &mut end_file);
             }
             if end_file {
-                match self.mode {
-                    Mode::Playlist | Mode::Collection => self.advance_track(),
-                    Mode::Radio => self.stream_ended(),
+                if self.radio.is_some() {
+                    self.stream_ended();
+                } else {
+                    self.advance_track();
                 }
             }
 
@@ -1764,13 +1834,11 @@ impl App {
 
             // Poll time position periodically (at most 5 times a second: the
             // analyzer extrapolates between two answers)
-            if self.list.current_index.is_some() && self.polled_at.elapsed() >= Duration::from_millis(200) {
+            if self.playing_track().is_some() && self.polled_at.elapsed() >= Duration::from_millis(200) {
                 self.player.poll_time_pos();
                 self.polled_at = Instant::now();
             }
-            if self.mode == Mode::Radio
-                && self.list.current_index.is_some()
-                && self.title_polled_at.elapsed() >= TITLE_POLL
+            if self.radio.is_some() && self.title_polled_at.elapsed() >= TITLE_POLL
             {
                 self.player.request_stream_title();
                 self.title_polled_at = Instant::now();
@@ -1833,8 +1901,8 @@ impl App {
                 continue;
             }
 
-            if (self.mode == Mode::Radio && playlist_only(ch))
-                || (self.mode == Mode::Collection && not_for_the_collection(ch))
+            if (self.shown == Shown::Radio && not_for_stations(ch))
+                || (self.shown == Shown::Collection && not_for_the_collection(ch))
             {
                 self.info("Playlist only");
                 continue;
@@ -1858,11 +1926,14 @@ impl App {
                     self.list.search_query = String::new();
                     self.enter_command_mode("Search: ", CommandAction::Search);
                 }
-                // p: play/pause
+                // p: in the stations, as Enter; elsewhere play/pause, or
+                // when nothing plays, play the track at the cursor
                 x if x == 'p' as i32 => {
-                    if self.list.current_index.is_some() {
+                    if self.shown == Shown::Radio {
+                        self.pick_station();
+                    } else if self.playing_track().is_some() {
                         self.toggle_pause();
-                    } else if !self.list.tracks.is_empty() {
+                    } else if self.shown == Shown::Playlist && !self.list.tracks.is_empty() {
                         let idx = self.list.cursor.min(self.list.tracks.len() - 1);
 
                         self.play_track(idx);
@@ -1903,10 +1974,11 @@ impl App {
                         RepeatMode::List => "Repeat playlist",
                     });
                 }
-                // R, c: switch to the radio stations, the collection, or
-                // back to the playlist
-                x if x == 'R' as i32 => self.toggle_mode(Mode::Radio),
-                x if x == 'c' as i32 => self.toggle_mode(Mode::Collection),
+                // R, c: open the window of the radio stations or of the
+                // collection, or close it; Escape closes it too
+                x if x == 'R' as i32 => self.toggle_window(Shown::Radio),
+                x if x == 'c' as i32 => self.toggle_window(Shown::Collection),
+                27 => self.show(Shown::Playlist),
                 // j: jump to the playing track
                 x if x == 'j' as i32 => self.jump_to_playing(),
                 // J: auto-jump on / off; turned on, the cursor goes to the
@@ -1966,11 +2038,16 @@ impl App {
                     }
                     self.move_cursor_down();
                 }
-                // a: in the collection only, add tracks to the playlist
-                x if x == 'a' as i32 && self.mode == Mode::Collection => self.add_to_playlist(),
+                // a: in the collection only, add the selection, or all its
+                // tracks, to the playlist
+                x if x == 'a' as i32 && self.shown == Shown::Collection => {
+                    let tracks = tracks_to_add(&self.list);
+
+                    self.add_to_playlist(&tracks);
+                }
                 // C: empty the playlist, or clear the selection of the
                 // collection; capital, not to be pressed by mistake
-                x if x == 'C' as i32 && self.mode == Mode::Playlist => self.clear_playlist(),
+                x if x == 'C' as i32 && self.shown == Shown::Playlist => self.clear_playlist(),
                 x if x == 'C' as i32 => {
                     let n = self.list.selected.len();
 
@@ -2009,37 +2086,56 @@ impl App {
                 KEY_LEFT => {
                     self.player.seek(-5.0);
                 }
-                // Enter: play/pause on the playing track, else play the
-                // cursor track
-                KEY_ENTER | 10 | 13 => {
-                    if !self.list.tracks.is_empty() {
-                        let idx = self.list.cursor.min(self.list.tracks.len() - 1);
-
-                        if self.list.current_index == Some(idx) {
-                            self.toggle_pause();
-                        } else {
-                            self.play_track(idx);
-                        }
-                    }
-                }
-                // n: next track
+                KEY_ENTER | 10 | 13 => self.enter(),
+                // n: next track, or next station while one plays
                 x if x == 'n' as i32 => {
-                    if let Some(next) = self.next_track_index() {
+                    if self.radio.is_some() {
+                        self.step_station(1);
+                    } else if let Some(next) = self.next_track_index() {
                         self.play_track(next);
-                    } else if self.list.current_index.is_none() {
-                        if let Some(first) = (0..self.list.tracks.len()).find(|&i| self.is_playable(i)) {
+                    } else if self.playlist().current_index.is_none() {
+                        let len = self.playlist().tracks.len();
+
+                        if let Some(first) = (0..len).find(|&i| self.is_playable(i)) {
                             self.play_track(first);
                         }
                     }
                 }
-                // b: previous track
+                // b: previous track, or previous station while one plays
                 x if x == 'b' as i32 => {
-                    if let Some(prev) = self.prev_track_index() {
+                    if self.radio.is_some() {
+                        self.step_station(-1);
+                    } else if let Some(prev) = self.prev_track_index() {
                         self.play_track(prev);
                     }
                 }
                 _ => {}
             }
+        }
+    }
+
+
+    /// Enter, depending on the list shown:
+    /// - in the playlist, play the track at the cursor, or pause or play it
+    ///   if it is playing;
+    /// - in the collection, add the selection, or else the track at the
+    ///   cursor, to the playlist;
+    /// - in the stations, play the one at the cursor and close the window.
+    fn enter(&mut self) {
+        if self.list.tracks.is_empty() {
+            return;
+        }
+        let idx = self.list.cursor.min(self.list.tracks.len() - 1);
+
+        match self.shown {
+            Shown::Playlist if self.list.current_index == Some(idx) => self.toggle_pause(),
+            Shown::Playlist => self.play_track(idx),
+            Shown::Collection => {
+                let tracks = tracks_to_enter(&self.list);
+
+                self.add_to_playlist(&tracks);
+            }
+            Shown::Radio => self.pick_station(),
         }
     }
 
@@ -2067,7 +2163,7 @@ impl App {
             // A live stream has no duration: mpv gives the length of its
             // cache, which would hold the elapsed time back
             PlayerEvent::Duration(d) => {
-                if self.mode != Mode::Radio {
+                if self.radio.is_none() {
                     self.duration = d;
                 }
             }
@@ -2083,7 +2179,7 @@ impl App {
             PlayerEvent::EndFile { reason } => {
                 // A stream that fails ends too; a file that fails is passed
                 // over in silence, as before
-                if reason == "eof" || (self.mode == Mode::Radio && reason == "error") {
+                if reason == "eof" || (self.radio.is_some() && reason == "error") {
                     *end_file = true;
                 }
             }
@@ -2125,7 +2221,7 @@ impl App {
 
     /// `s o`: undo any sort or shuffle, the playlist back in the order of
     /// its source (file or directory), read again. Tracks the source does
-    /// not list go last. Not for the radio: `s` is playlist only.
+    /// not list go last. Not for the stations: `s` is refused there.
     fn restore_loaded_order(&mut self) {
         let source: Vec<PathBuf> = match &self.list.source {
             Some(source) => playlist::source_entries(&source.path)
@@ -2253,13 +2349,20 @@ impl App {
             KEY_HOME => self.move_cursor_home(),
             KEY_END => self.move_cursor_end(),
             x if x == 'j' as i32 => self.jump_to_playing(),
+            // The search ends once a track plays from the playlist; it goes
+            // on in the collection, to add more
             KEY_ENTER | 10 | 13 => {
-                let idx = self.list.cursor.min(self.list.tracks.len().saturating_sub(1));
+                if self.list.tracks.is_empty() {
+                    return;
+                }
+                if self.shown == Shown::Playlist {
+                    let idx = self.list.cursor.min(self.list.tracks.len() - 1);
 
-                if !self.list.tracks.is_empty() {
                     self.play_track(idx);
                     self.list.search_mode = false;
                     self.list.search_query = String::new();
+                } else {
+                    self.enter();
                 }
             }
             _ => {}
@@ -2330,11 +2433,10 @@ fn in_saved_order(
 }
 
 
-/// Keys that only make sense on a playlist: seeking, repeat, order,
-/// selection, loading, saving, inserting, remaining time, year column.
-fn playlist_only(ch: i32) -> bool {
-    matches!(ch, KEY_LEFT | KEY_RIGHT)
-        || char::from_u32(ch as u32).is_some_and(|c| "lrsiSWLmCYy ".contains(c))
+/// Keys refused in the stations, which are only there to pick one: order,
+/// selection, loading, saving, inserting, year filter.
+fn not_for_stations(ch: i32) -> bool {
+    char::from_u32(ch as u32).is_some_and(|c| "rsiSWLCy ".contains(c))
 }
 
 
@@ -2367,6 +2469,33 @@ fn tracks_to_add(list: &ListState) -> Vec<Track> {
         .filter(|(i, _)| list.selected.is_empty() || list.selected.contains(i))
         .map(|(_, t)| t.clone())
         .collect()
+}
+
+
+/// The tracks Enter adds from `list`: the selected ones, in its order, or
+/// the one at the cursor when none is selected.
+fn tracks_to_enter(list: &ListState) -> Vec<Track> {
+    if list.selected.is_empty() {
+        list.tracks.get(list.cursor).cloned().into_iter().collect()
+    } else {
+        tracks_to_add(list)
+    }
+}
+
+
+/// Position among `stations` of the one `step` places from the `playing`
+/// one, round the list; the first one when the playing one is no longer
+/// listed. None when there is no station.
+fn next_station(stations: &[Track], playing: &Path, step: isize) -> Option<usize> {
+    if stations.is_empty() {
+        return None;
+    }
+    let Some(current) = stations.iter().position(|t| t.path == playing) else {
+        return Some(0);
+    };
+    let len = stations.len() as isize;
+
+    Some((current as isize + step).rem_euclid(len) as usize)
 }
 
 
@@ -2569,16 +2698,57 @@ mod tests {
 
 
     #[test]
-    fn some_keys_are_for_the_playlist_only() {
-        for key in [KEY_LEFT, KEY_RIGHT, 'l' as i32, 'r' as i32, 's' as i32, ' ' as i32,
-                    'i' as i32, 'S' as i32, 'L' as i32, 'm' as i32, 'C' as i32,
-                    'y' as i32] {
-            assert!(playlist_only(key), "{key}");
+    fn the_stations_are_only_there_to_pick_one() {
+        for key in ['r', 's', ' ', 'i', 'S', 'W', 'L', 'C', 'y'] {
+            assert!(not_for_stations(key as i32), "{key}");
         }
-        for key in [KEY_UP, KEY_DOWN, KEY_ENTER, 10, 'p' as i32, 'n' as i32, 'b' as i32,
-                    'R' as i32, 'c' as i32, 'q' as i32, '/' as i32, 'g' as i32, '+' as i32] {
-            assert!(!playlist_only(key), "{key}");
+        for key in [KEY_UP, KEY_DOWN, KEY_ENTER, 10, 27, KEY_LEFT, KEY_RIGHT] {
+            assert!(!not_for_stations(key), "{key}");
         }
+        // What plays is driven from anywhere
+        for key in ['p', 'n', 'b', 'l', 'm', 'Y', 'R', 'c', 'q', '/', 'g', '+', 'j'] {
+            assert!(!not_for_stations(key as i32), "{key}");
+        }
+    }
+
+
+    #[test]
+    fn enter_adds_the_selection_or_the_cursor_track() {
+        let mut collection = list_of(&["/m/a", "/m/b", "/m/c"]);
+
+        collection.cursor = 1;
+        assert_eq!(paths_of(&ListState { tracks: tracks_to_enter(&collection),
+                                         ..ListState::default() }), ["/m/b"]);
+        collection.selected = HashSet::from([2, 0]);
+        assert_eq!(paths_of(&ListState { tracks: tracks_to_enter(&collection),
+                                         ..ListState::default() }), ["/m/a", "/m/c"]);
+        assert!(tracks_to_enter(&ListState::default()).is_empty(), "nothing to add");
+    }
+
+
+    #[test]
+    fn stations_go_round() {
+        let stations = [track("https://a"), track("https://b"), track("https://c")];
+        let next = |playing: &str, step| next_station(&stations, Path::new(playing), step);
+
+        assert_eq!(next("https://a", 1), Some(1));
+        assert_eq!(next("https://c", 1), Some(0), "after the last, the first");
+        assert_eq!(next("https://a", -1), Some(2), "before the first, the last");
+        assert_eq!(next("https://gone", 1), Some(0), "no longer listed");
+        assert_eq!(next_station(&[], Path::new("https://a"), 1), None);
+    }
+
+
+    #[test]
+    fn the_playlist_keeps_its_order_as_tracks_join_or_leave() {
+        let artist = |path: &str, name: &str| Track { artist: name.to_string(), ..track(path) };
+        let mut playlist = list_of(&["/m/c", "/m/a", "/m/d", "/m/b"]);
+
+        playlist.sort_order = SortOrder::By(SortKey::Artist);
+        playlist.append_new(&[artist("/m/z", "Zz Top"), artist("/m/e", "Europe")]);
+        playlist.merge_changes(&changes(&["/m/d"], &[], &[]));
+        assert_eq!(paths_of(&playlist), ["/m/c", "/m/a", "/m/b", "/m/e", "/m/z"],
+                   "the tracks there do not move, new ones go last, sorted");
     }
 
 
@@ -2719,17 +2889,6 @@ mod tests {
 
 
     #[test]
-    fn collection_mode_is_saved() {
-        let state = state::State { mode: Mode::Collection, ..Default::default() };
-        let json = serde_json::to_string(&state).unwrap();
-
-        assert!(json.contains(r#""mode":"collection""#), "{json}");
-        let read: state::State = serde_json::from_str(&json).unwrap();
-        assert_eq!(read.mode, Mode::Collection);
-    }
-
-
-    #[test]
     fn year_filters_take_a_year_a_range_or_a_decade() {
         let range = |text: &str| parse_year_filter(text).map(|f| (f.from, f.to, f.label));
 
@@ -2772,8 +2931,7 @@ mod tests {
 
         assert_eq!(saved.current_track, None);
         assert_eq!(saved.selected_tracks, None);
-        assert_eq!(saved.mode, Mode::Playlist, "no radio before 2.0");
-        assert_eq!(saved.radio_station, None);
+        assert_eq!(saved.radio_station, None, "no radio before 2.0");
         assert_eq!(saved.sort, None, "no sort in older state files");
     }
 
@@ -2842,17 +3000,18 @@ mod tests {
 
 
     #[test]
-    fn radio_mode_and_station_are_saved() {
+    fn the_station_is_saved_and_the_mode_forgotten() {
         let state = state::State {
-            mode: Mode::Radio,
             radio_station: Some("https://host/live".to_string()),
             ..Default::default()
         };
         let json = serde_json::to_string(&state).unwrap();
-
-        assert!(json.contains(r#""mode":"radio""#), "{json}");
         let read: state::State = serde_json::from_str(&json).unwrap();
-        assert_eq!(read.mode, Mode::Radio);
+
+        assert!(!json.contains("mode"), "{json}");
         assert_eq!(read.radio_station.as_deref(), Some("https://host/live"));
+        // Older state files with a mode still load, the mode ignored
+        let older = serde_json::from_str::<state::State>(r#"{"selected_indices": [], "mode": "radio"}"#);
+        assert!(older.is_ok());
     }
 }
