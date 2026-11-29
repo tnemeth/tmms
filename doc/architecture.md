@@ -47,14 +47,14 @@ tmms/
 | Module | Responsibility |
 |---|---|
 | `main` | Parse the command line (`-h`/`--help`, `--check-config`, `--make-theme`, `--style`, `--colors`, optional path), install panic hook and signal handlers, init ncurses, pick the forced themes (the `white` colors on a terminal without colors), load the config, run the app, cleanup |
-| `app` | Own all runtime state (`App`), run the event loop, dispatch keystrokes, drive player and TUI. The list shown is a `ListState`; in radio mode (`Mode::Radio`) or collection mode (`Mode::Collection`), the stations or the collection take its place and the playlist waits in `parked`, the collection in `collection` while not shown (see *Radio Mode* and *Collection*) |
+| `app` | Own all runtime state (`App`), run the event loop, dispatch keystrokes, drive player and TUI. The list shown is a `ListState` (`shown`: a `Shown`); the playlist is the only permanent view, the radio stations and the collection are windows shown in its place, the playlist waiting in `parked`, the collection in `collection` while not shown (see *Radio* and *Collection*). What plays (`radio`, or the playing track of the playlist) does not depend on the list shown |
 | `tui` | Stateless rendering: takes a `View` of the app state and paints the ncurses screen each frame. Each piece of the screen (status, time, volume, position, title, progress bar, list info, track rows, status line) is a widget function returning text or `Span`s (text + attributes) for a given width; `draw` lays them out |
 | `player` | Resolve the socket path, spawn mpv, maintain the Unix socket connection, send IPC commands, relay events and failures via channel |
 | `playlist` | `Track` struct, load m3u / scan directory / load single file, parallel tag reading (title, artist, album, genre, year, track number), save m3u, sort (`sort_by` a `SortKey`, untagged values last), shuffle; radio stations read from a radios.rc file (`load_radios`), stream URLs told from files (`is_stream`) |
 | `config` | `Config` + `ColorsConfig` (one `Style` per color role: colors, background, attributes) + `GlyphsConfig` structs; two kinds of themes (`ThemeKind`), both applied before `config.toml` unless forced (`ForcedThemes`: command line, or `white` without colors, applied after it): a style theme (`style_theme`: border style, progress bar, glyphs) and a color theme (`color_theme`: colors only, one or a list cycled per launch, the position kept in `state.json`), each loaded by `load_theme` from the user's `styles/<name>.toml` or `colors/<name>.toml`, else a built-in one; TOML parsing key by key (`Config::apply`: an invalid or unknown setting is reported and skipped, the others still apply), color name / `colorN` / `#RRGGBB` (nearest of the 256-color palette) → ncurses color, falling back on the nearest basic color when the terminal has fewer (`COLORS`) |
 | `keys` | `KEYS` table of `(key, description)` pairs, printed by `--help` and drawn by the help overlay |
 | `spectrum` | Frequency analysis of a track for the spectrum analyzer: decodes it with `symphonia` (MP3, FLAC, Ogg Vorbis, WAV, AAC, ALAC) or, for files symphonia cannot open (Opus, WMA…), with the `ffmpeg` command when installed (mono float samples on its output, the process killed when the analysis is dropped), mixes it to mono and cuts it into frames of 2048 samples, ~30 per second; each frame's FFT (`rustfft`, Hann window) is grouped into `BANDS` (64) logarithmic bands from 40 Hz to 16 kHz, each a level 0–255: the band's energy (sum of its bins' power, so that pink noise shows flat), tilted by +1.5 dB per octave above 1 kHz (and lowered below) to make up for the music's weaker highs, mapped from −48 to −12 dB relative to a full-scale sine (both fitted on a sample of music). `Spectrum::at` gives the frame for a playback time. `Analysis` runs it in a thread of its own, sharing the frames as they come |
-| `state` | `State` struct, JSON serialize/deserialize to `~/.config/tmms/state.json`; `RepeatMode` and `Mode` (playlist, radio or collection) |
+| `state` | `State` struct, JSON serialize/deserialize to `~/.config/tmms/state.json`; `RepeatMode` |
 | `watch` | `SourceWatcher`: `notify` watch of the playlist source (a directory recursively, a file through its parent directory), reporting a change once it has been quiet for 0.5 s |
 
 ---
@@ -65,9 +65,11 @@ tmms/
 classDiagram
     class App {
         +ListState list
-        +Mode mode
+        +Shown shown
         +ListState parked
         +ListState collection
+        +Vec~Track~ stations
+        +Option~Track~ radio
         +Option~PathBuf~ last_station
         +Option~Reconnect~ reconnect
         +Option~String~ stream_title
@@ -103,14 +105,22 @@ classDiagram
         -playlist() ListState
         -playlist_mut() ListState
         -collection() ListState
-        -toggle_mode(Mode)
-        -switch_to(Mode)
+        -toggle_window(Shown)
+        -show(Shown)
         -read_stations() Option~ListState~
+        -station_index() Option~usize~
+        -shown_playing_index() Option~usize~
+        -playing_track() Option~Track~
+        -play_station(Track)
+        -pick_station()
+        -step_station(isize)
+        -enter()
         -load_collection()
         -add_new_from_collection(known)
+        -playlist_follows_collection() bool
         -resume_session(State)
         -clear_playlist()
-        -add_to_playlist()
+        -add_to_playlist(tracks)
         -stream_ended()
         -reconnect_when_due()
         -check_reconnected()
@@ -158,7 +168,6 @@ classDiagram
         +Option~YearFilter~ year_filter
         +Option~PathBuf~ playlist_path
         +Option~SourceState~ source
-        +Option~f64~ resume_at
         -clear()
         -follow_order(order)
         -merge_changes(SourceChanges) bool
@@ -175,11 +184,11 @@ classDiagram
         -summary(added) String
     }
 
-    class Mode {
+    class Shown {
         <<enumeration>>
         Playlist
-        Radio
         Collection
+        Radio
     }
 
     class Reconnect {
@@ -305,14 +314,20 @@ classDiagram
     }
 
     class View {
-        +tracks, current_index, cursor, scroll_offset
+        +tracks, current_index, playing, cursor, scroll_offset
         +time_pos, duration, paused, show_remaining, show_genre, show_year
         +volume, repeat, selected, filtered
         +genre_filter, year_filter, sort_label
         +command_line, command_is_error
         +command_mode, command_prompt, command_buffer
         +picker, picker_selected
-        +spectrum, radio, stream_title
+        +spectrum, radio, list_name, stream_title
+    }
+
+    class Playing {
+        +Track track
+        +usize position
+        +usize total
     }
 
     class Track {
@@ -384,7 +399,6 @@ classDiagram
         +RepeatMode repeat
         +Option~usize~ colors_index
         +Option~f64~ volume
-        +Mode mode
         +Option~String~ radio_station
         +Option~String~ current_track
         +Option~Vec~String~~ selected_tracks
@@ -411,7 +425,8 @@ classDiagram
     App *-- ListState : list, parked, collection
     ListState o-- Track : Vec
     ListState --> SourceChanges : merges
-    App --> Mode : uses
+    App --> Shown : uses
+    View --> Playing : header
     App *-- Reconnect : while a stream is dropped
     TrackMeta --> Track : tags feed build_track
     App --> CommandAction : uses
@@ -505,14 +520,14 @@ flowchart TD
     SIG -- yes --> Quit[save_state\nplayer.quit\nbreak]
     SIG -- no --> PollMpv[Drain mpv channel\nhandle_player_event for each]
     PollMpv --> EndFile{end-file\nreceived?}
-    EndFile -- "yes, playlist\nor collection" --> Advance[advance_track\nplay next or stop]
-    EndFile -- "yes, radio" --> Ended[stream_ended\nschedule an attempt\nor stop]
+    EndFile -- "yes, a track" --> Advance[advance_track\nplay next or stop]
+    EndFile -- "yes, a station" --> Ended[stream_ended\nschedule an attempt\nor stop]
     EndFile -- no --> Expire[expire_status\ndrop a non-error message\nolder than message_timeout]
     Advance --> Expire
     Ended --> Expire
     Expire --> Sync[sync_with_source,\nsync_collection\nonce their watchers settle]
     Sync --> Retry[reconnect_when_due\nplay the dropped stream\nagain once due]
-    Retry --> Poll[poll_time_pos\nfire-and-forget IPC\nradio: stream title every 2 s]
+    Retry --> Poll[poll_time_pos\nfire-and-forget IPC\nstation: stream title every 2 s]
     Poll --> Draw[tui.draw\nerase + repaint\n+ help overlay if open\nrefresh]
     Draw --> Key[get_wch\ntimeout 500 ms]
     Key --> Err{ERR\ntimeout?}
@@ -573,25 +588,34 @@ flowchart TD
 ```
 
 - **Header, left panel** (`Tui::draw`, `spread`): playback state and elapsed
-  (or, with `m`, remaining) time; repeat mode and position of the playing
-  track in the playlist. Its width fits the widest row, with at least
-  `HEADER_GAP` cells between the two pieces.
-- **Header, right panel** (`title_cell`, `bar_cell`): title of the playing
-  track and its duration; progress bar and volume. The duration and the
-  volume are left out when they do not fit.
+  (or, with `m`, remaining) time; repeat mode and position of what plays in
+  its list (`7/89`: the playlist, or the stations for a station). Its width
+  fits the widest row, with at least `HEADER_GAP` cells between the two
+  pieces.
+- **Header, right panel** (`title_cell`, `bar_cell`): title of what plays
+  and its duration; progress bar and volume. The duration and the volume are
+  left out when they do not fit.
 - **Spectrum analyzer** (`spectrum_row`), shown with `v`: `spectrum_height`
   rows of bars (see *Spectrum Analyzer*) and a separator. With only 4 list
   rows left (9 screen rows), it covers them; on a smaller screen it is
   hidden (`Tui::spectrum_rows`, `Tui::playlist_rows`).
-- **Playlist**: one row per visible track (`track_row`), the scrollbar thumb
-  on the right border.
+- **List**: the list shown, the playlist or a window over it; one row per
+  visible track (`track_row`), the scrollbar thumb on the right border.
 - **Bottom border** (`draw_bottom_border`): the status line on the left (see
   *Status line messages*), the sort order and genre filter on the right,
-  after `radio` in radio mode.
+  after the name of the list (`list_name`): `collection` or `radio` for a
+  window; for the playlist, the file name of its source when it does not
+  follow the collection, nothing otherwise.
 
-In radio mode, the right panel shows the station's name and, when it sends
-one, the title of what it plays (`FIP · Artist - Title`), without duration;
-the progress bar stays empty and the left panel shows the time listened to.
+The header takes what plays from `View::playing` (`tui::Playing`: the track
+or station, its position, the length of its list), whatever the list shown.
+`View::current_index` is only the playing marker in the list shown: none in
+the collection, from which nothing plays.
+
+While a station plays (`View::radio`), the right panel shows its name and,
+when it sends one, the title of what it plays (`FIP · Artist - Title`),
+without duration; the progress bar stays empty and the left panel shows the
+time listened to.
 
 Every symbol comes from the glyphs of the style theme, every color from the
 color roles of the color theme.
@@ -633,10 +657,10 @@ empty, reported once as `No spectrum: …`.
 | `h` / `?` | normal | Show the key help overlay; playback goes on |
 | `↑` `↓` `PgUp` `PgDn` | help | Scroll the key list |
 | `h` / `?` / `q` / `ESC` | help | Close the key help |
-| `Enter` | normal | Play/pause if the cursor is on the playing track, else play the cursor track |
-| `p` | normal | Play/pause toggle; if stopped, play at cursor |
-| `n` | normal | Next track |
-| `b` | normal | Previous track |
+| `Enter` | normal | By list shown (`enter`): in the playlist, play/pause if the cursor is on the playing track, else play the cursor track; in the collection, add the selection, or else the cursor track, to the playlist (`tracks_to_enter`); in the stations, play the cursor station, or play/pause it if it plays, then close the window (`pick_station`) |
+| `p` | normal | In the stations, as `Enter` (`pick_station`); elsewhere play/pause toggle, or, if nothing plays, play the cursor track of the playlist |
+| `n` | normal | Next track of the playlist; while a station plays, next station, round the list (`step_station`) |
+| `b` | normal | Previous track of the playlist; while a station plays, previous station, round the list |
 | `↑` / `↓` | normal / search | Move cursor up / down |
 | `PgUp` / `PgDn` | normal / search | Move cursor one page up / down |
 | `←` / `→` | normal | Rewind / fast-forward 5 s |
@@ -652,6 +676,7 @@ empty, reported once as `No spectrum: …`.
 | `g` | normal | Filter by genre: a list of the playlist's genres (with track counts) opens above the input; typing narrows it, `↑` `↓` `PgUp` `PgDn` move, `Enter` picks the highlighted genre (or "(all genres)" to lift the filter), or applies the typed text when nothing matches. Combines with `/` |
 | `y` | normal | Prompt: filter by year — a year (`1975`), a range (`1970-1979`, either way round) or a decade (`197x`, `1970s`, `70s`; `00s`–`20s` are in the 2000s); empty lifts the filter, anything else is an error. Combines with `/` and `g` |
 | `ESC` | search / command | Cancel, restore full list |
+| `ESC` | normal | Close the window, back to the playlist (`show(Shown::Playlist)`); a search is cancelled first |
 | `L` | normal | Prompt: load playlist or directory |
 | `S` | normal | Prompt: save playlist as .m3u |
 | `W` | normal | Prompt: save the selected tracks as .m3u, in playlist order; a message if none is selected |
@@ -662,11 +687,11 @@ empty, reported once as `No spectrum: …`.
 | `o` | sort menu | Back to the loaded order, undoing any sort or shuffle: the source is listed again (`playlist::source_entries`) and `playlist::restore_order` follows it; tracks it does not list (inserted with `i`) go last, in their current order |
 | `Space` | normal | Toggle the cursor track's selection, then move the cursor down |
 | `C` | normal | In the playlist, empty it, cut from its source (`clear_playlist`); in the collection, clear the selection. A capital, not to be pressed by mistake |
-| `a` | collection | Add the selected tracks, or all of the collection when none is, at the end of the playlist (`add_to_playlist`); ignored elsewhere |
-| `R` | normal | Show the radio stations, or the playlist back from them; from the collection, straight to the stations (see *Radio Mode*) |
-| `c` | normal | Show the collection, or the playlist back from it; from the radio, straight to the collection (see *Collection*) |
-| `←` `→` `m` `l` `r` `s` `Space` `i` `S` `W` `L` `C` `Y` `y` | radio | Not for a station: `Playlist only` |
-| `r` `i` `L` | collection | Not for the collection, which stays sorted and whole: `Playlist only` |
+| `a` | collection | Add the selected tracks, or all of the collection when none is, at the end of the playlist (`tracks_to_add`, `add_to_playlist`); the collection stays open; ignored elsewhere |
+| `R` | normal | Open the window of the radio stations, or close it (`toggle_window`); from the collection, straight to the stations (see *Radio*) |
+| `c` | normal | Open the window of the collection, or close it; from the stations, straight to the collection (see *Collection*) |
+| `r` `s` `i` `S` `W` `L` `C` `y` `Space` | stations | Not for the stations, only there to pick one (`not_for_stations`): `Playlist only` |
+| `r` `i` `L` | collection | Not for the collection, which stays sorted and whole (`not_for_the_collection`): `Playlist only` |
 
 ---
 
@@ -729,7 +754,7 @@ giving a `SourceChanges`), then merges them (`ListState::merge_changes` and
 
 - tracks of files the source no longer lists are dropped, the playing track,
   the selection and the cursor following the others (a removed playing
-  track is forgotten, and stopped if the playlist is shown);
+  track is forgotten and stopped, whatever the list shown);
 - tracks of files whose modification time changed get their tags read again;
 - new files are added at the end, sorted among themselves
   (`playlist::append_sorted`) by the playlist's sort key, or by artist when
@@ -746,35 +771,53 @@ collection's merges its changes (see *Collection*).
 
 ---
 
-## Radio Mode
+## Radio
 
-`R` (`App::toggle_mode`) switches the list shown between the playlist and
-the radio stations; from the collection, it goes straight to the stations.
+The playlist is the only permanent view. The radio stations and the
+collection are windows shown in its place (`App::shown`, a `Shown`), and
+what plays goes on: opening or closing a window never stops playback.
 Everything that describes a list lives in a `ListState` (tracks, playing one,
 cursor, scroll, selection, order, filters, source), so the rest of `App`
-keeps working on `self.list` whatever it holds. `App::switch_to` moves the
-lists around, for the radio and the collection alike:
+keeps working on `self.list` whatever it holds.
 
-- **Into the radio**: the stations are read again from the `radios` file
-  (`read_stations`, `playlist::load_radios`; each station is a `Track` whose
-  `path` is the stream URL). The playing track stops; leaving the playlist,
-  its position is kept in `ListState::resume_at` and the playlist moves to
-  `parked`. The cursor lands on the station played last (`last_station`).
-  Nothing plays. A missing or empty file is an error, and nothing changes.
-- **Back to the playlist**: the station stops, the playlist comes back from
-  `parked` (`mem::take`) and its track is loaded paused at `resume_at`
-  (`resume_paused`, as at startup). The changes of its source made meanwhile
-  were merged into it as they came.
+`R` and `c` (`App::toggle_window`) open a window, or close it when it is
+open; from one window, the other replaces it. `Esc` closes it too. `App::show`
+moves the lists around: the playlist waits in `parked` while a window is
+shown, the collection in `collection` while not shown.
 
-A stream differs from a file in a few places, each checked on `self.mode`:
+Playback is kept apart from the list shown. `play_track`,
+`next_track_index`, `prev_track_index`, `is_playable`, `advance_track`,
+`resume_paused` and `analyze_ahead` work on the playlist, shown or set aside
+(`App::playlist`, `playlist_mut`). A station plays in its place:
 
-- `n` / `b` go round the station list (`wraps_around`), whatever the repeat
-  mode;
+- **Opening the stations**: they are read again from the `radios` file
+  each time (`read_stations`, `playlist::load_radios`; each station is a
+  `Track` whose `path` is the stream URL), and kept in `App::stations`. The
+  cursor lands on the playing station, or else on the one played last
+  (`last_station`). A missing or empty file is an error, and nothing
+  changes.
+- **Picking one**: `Enter` or `p` (`pick_station`),
+  plays the cursor station, or pauses or plays it if it is playing, then
+  closes the window. `play_station` stops the playlist's track (its
+  `current_index` set to None) and keeps the station in `App::radio`.
+- **Back to a track**: playing a track of the playlist (`play_track`) drops
+  the station.
+
+`n` and `b` go round the stations while one plays (`step_station`, the pure
+`next_station`), whatever the repeat mode. In the playlist, they wrap
+around only in list repeat mode (`wraps_around`).
+
+A stream differs from a file in a few places, each checked on
+`self.radio.is_some()`:
+
+- the end of the file calls `stream_ended` rather than `advance_track`;
 - the duration mpv gives for a stream is its cache length: it is ignored;
 - a stream is never analyzed (`playlist::is_stream` in `analyze` and
   `analyze_ahead`): the analyzer stays flat;
-- its title is asked every 2 s (`metadata/by-key/icy-title`, request 104);
-- the keys of `playlist_only` show `Playlist only`.
+- its title is asked every 2 s (`metadata/by-key/icy-title`, request 104).
+
+In the stations window, the keys of `not_for_stations` (order, selection,
+loading, saving, inserting, year filter) show `Playlist only`.
 
 **Reconnection.** An `end-file` of reason `eof` or `error` on a station
 (`stop` is a replaced or stopped file) calls `stream_ended`, which plays it
@@ -800,44 +843,53 @@ startup into its own `ListState`, sorted by artist, and starts a
 loaded from the collection itself, its tracks are taken rather than read
 again.
 
-**The view.** `c` (`App::toggle_mode`) shows the collection in place of the
-playlist, and the playlist back; from the radio, it goes straight to the
-collection. `switch_to` moves the lists as for the radio (see *Radio Mode*):
-the playlist waits in `parked`, its track's position in `resume_at`; the
+**The window.** `c` (`App::toggle_window`) shows the collection in place of
+the playlist, and `c` again or `Esc` closes it; from the stations, it goes
+straight to the collection. `show` moves the lists as for the radio (see
+*Radio*): the playlist waits in `parked`, and what plays goes on. The
 collection waits in `App::collection` while not shown, keeping its cursor,
-sort and filters from one visit to the next. Nothing plays on arrival; its
-tracks play as in a playlist (`Enter`, `n`, `b`, end of a track), and
-playback stops when leaving it. `s` sorts it, `s o` lists it in the order
-of its directories; `r`, `i` and `L` are refused (`not_for_the_collection`),
-it stays sorted and holds what is stored. The bottom border shows
-`collection`, before the sort order. Without a collection, `c` shows
+sort and filters from one visit to the next. Nothing plays from it: no
+playing marker shows there. `s` sorts it, `s o` lists it in the order of its
+directories; `r`, `i` and `L` are refused (`not_for_the_collection`), it
+stays sorted and holds what is stored. The bottom border shows `collection`,
+before the sort order. Without a collection, `c` shows
 `Error: no collection set`.
 
-**Building the playlist from it.** `a` (`App::add_to_playlist`) adds the
-selected tracks of the collection, or all of them when none is selected
-(`tracks_to_add`), at the end of the playlist set aside, as new files are
-(`ListState::append_new`): sorted among themselves, unless listed already.
-The selection of the collection is cleared then. `a` does nothing outside
-the collection. In the playlist, `C` empties it (`App::clear_playlist`,
-`ListState::clear`): the playing track stops, the filters stay, and the link
-with its source goes, so that `s o` and the new files of that source leave
-it empty. The new files of the collection still join it.
+**Building the playlist from it.** `a` adds the selected tracks of the
+collection, or all of them when none is selected (`tracks_to_add`); `Enter`
+adds the selected tracks, or else the cursor track (`tracks_to_enter`). Both
+go through `App::add_to_playlist`: at the end of the playlist set aside, as
+new files are (`ListState::append_new`), sorted among themselves, unless
+listed already. The selection of the collection is cleared then, and the
+collection stays open. `a` does nothing outside the collection. In the
+playlist, `C` empties it (`App::clear_playlist`, `ListState::clear`): the
+playing track stops, the filters stay, and the link with its source goes,
+so that `s o` and the new files of that source leave it empty.
+
+**Following the collection.** A playlist follows the collection when its
+source is the collection, or when it has none (emptied with `C`, then
+filled with `a`): the pure `follows_collection`, wrapped by
+`App::playlist_follows_collection`. Only such a playlist takes the new
+files of the collection. A playlist loaded from a file or another directory
+keeps to its own source, and the bottom border names it after that source.
 
 **Its changes.** `App::sync_collection` merges the changes of the
 collection, once they settle, whatever the list shown:
 
 - into the collection: files gone are dropped, modified ones read again, new
   ones added, then the whole is sorted again (`ListState::sort_again`);
-- into the playlist, shown or set aside, the same way as its own source
-  would (see *Playlist Source Watching*): new files go at its end, sorted
-  among themselves, unless listed already.
+- into the playlist, shown or set aside: files gone are dropped and modified
+  ones read again, whatever its source; new files go at its end only when it
+  follows the collection, sorted among themselves, unless listed already
+  (see *Playlist Source Watching*).
 
 The merge is reported as `Collection updated: +added −removed ~modified`.
 
 **Between sessions.** `state.json` keeps the paths of the collection's files
 (`collection_files`). At the next launch, the files of the collection it
-does not list were stored meanwhile: they join the playlist, at its end
-(`add_new_from_collection`), reported as `N new tracks from the collection`.
+does not list were stored meanwhile: they join the playlist, at its end,
+when it follows the collection (`add_new_from_collection`), reported as
+`N new tracks from the collection`.
 Nothing is new the first time, nothing being known yet.
 
 ---
@@ -852,7 +904,7 @@ and themes are read from there, laid out like `files/` in the sources:
 | `config.toml` | TOML | Style and color themes, UI colors, border style, glyphs, progress bar, message timeout, collection |
 | `styles/<name>.toml` | TOML | Style theme: border style, progress bar, `[glyphs]`; read, never written |
 | `colors/<name>.toml` | TOML | Color theme: `[colors]` only; read, written only by `--make-theme` |
-| `state.json` | JSON | Last playlist path, its tracks in the order shown, its sort key or whether it was shuffled, playing and selected tracks, playback position, repeat mode, position in the color theme cycle, volume (set again in mpv at startup), mode (playlist, radio or collection), station played last, files of the collection |
+| `state.json` | JSON | Last playlist path, its tracks in the order shown, its sort key or whether it was shuffled, playing and selected tracks, playback position, repeat mode, position in the color theme cycle, volume (set again in mpv at startup), station played last, files of the collection |
 
 State is saved on every clean exit (`q`, SIGINT, SIGTERM) and on panic via the
 panic hook.
@@ -873,17 +925,19 @@ A playlist with no source, emptied with `C` and maybe filled with `a`, is
 resumed from its saved tracks alone (`resumes_without_source`), rather than
 replaced by the collection, which only stands in when there is no session.
 
-The playlist fields describe the playlist even when the session ended in
-radio or collection mode (`App::playlist`). Such a session starts again in
-that mode, nothing playing, its playlist restored and set aside with its
-position, as `R` or `c` would do; a `PATH` asks for the playlist mode.
+The playlist fields describe the playlist even when the session ended with
+a window open or a station playing (`App::playlist`). The playback position
+is saved only when the playlist has a playing track; a station is not
+resumed, only remembered as the one played last. The list shown is not
+saved: tmms always starts on the playlist. A `mode` left by an older state
+file still loads, ignored.
 
 The radio stations come from `~/.config/radio/stations.rc` (the `radios`
 setting), a file the radio players radio and radioland share, and radio
 rewrites: tmms reads it, never writes it. A `[DEFAULT]` section is no
 station. When the file is missing while the `~/.config/radios.rc` of tmms 2.0
-is still there, the radio mode and `--check-config` say so and point to the
-`migration-config.sh` script of radio (`config::radios_migration_hint`).
+is still there, opening the stations and `--check-config` say so and point to
+the `migration-config.sh` script of radio (`config::radios_migration_hint`).
 
 ---
 

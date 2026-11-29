@@ -49,15 +49,17 @@ end of the playlist, sorted among themselves as the playlist is sorted (by
 artist when it is shuffled or in the loaded order); the tracks already
 there do not move.
 .PP
+The playlist is the only list kept on screen. The
+.B c
+key opens the collection, where the music is stored, over it, to add tracks
+to it; see
+.BR COLLECTION .
 The
 .B R
-key switches to the radio mode, which lists radio stations in place of the
-playlist; see
-.BR "RADIO MODE" .
-The
-.B c
-key shows the collection, where the music is stored; see
-.BR COLLECTION .
+key opens the radio stations, to pick one; see
+.BR RADIO .
+.B Esc
+closes them. What plays goes on meanwhile.
 .SH OPTIONS
 .TP
 .BR \-h ", " \-\-help
@@ -110,13 +112,15 @@ Quit, saving the session.
 Show the key list.
 .TP
 .B Enter
-Play the track at the cursor; play/pause it if it is playing.
+Play the track at the cursor; play/pause it if it is playing. In the
+collection, add it to the playlist; in the stations, play the one at the
+cursor.
 .TP
 .B p
 Play/pause; play the track at the cursor when stopped.
 .TP
 .BR n ", " b
-Next / previous track.
+Next / previous track; next / previous station while one plays.
 .TP
 .BR Left ", " Right
 Rewind / fast-forward 5 seconds.
@@ -128,10 +132,13 @@ Volume up / down.
 Cycle the repeat mode: off, track, playlist.
 .TP
 .B R
-Show the radio stations, or the playlist back.
+Open the radio stations over the playlist, or close them.
 .TP
 .B c
-Show the collection, or the playlist back.
+Open the collection over the playlist, or close it.
+.TP
+.B Esc
+Close the stations or the collection; first end the search, if any.
 .TP
 .BR Up ", " Down
 Move the cursor.
@@ -206,28 +213,26 @@ In the playlist, empty it; in the collection, clear the selection.
 .B a
 In the collection, add the selected tracks, or all of them, to the
 playlist.
-.SH RADIO MODE
-In radio mode, the list shows the radio stations of the
-.B radios
-file instead of the playlist. The playlist is set aside as it is (order,
-selection, search, filter); its playing track stops, and is loaded again,
-paused where it stopped, when
+.SH RADIO
 .B R
-brings the playlist back;
-.B c
-goes straight to the collection. The station list is read again each time the
-radio mode is entered, and nothing plays until a station is picked; the
-cursor is on the station played last.
+opens the radio stations of the
+.B radios
+file over the playlist, which stays as it is (order, selection, search,
+filter); what plays goes on. The station list is read again each time, the
+cursor on the playing station, or else on the one played last. The bottom
+border shows
+.BR radio .
 .PP
 .BR Enter " or " p
-plays a station;
+plays a station and closes the list: the station takes the place of the
+playlist's track, which stops. While it plays,
 .BR n " and " b
-go to the next and previous station, round the list. A stream has no
-duration: the header shows the time listened to, an empty progress bar,
+go to the next and previous station, round the list.
+.B Enter
+on a track of the playlist plays it in place of the station. A stream has
+no duration: the header shows the time listened to, an empty progress bar,
 and the station's name followed by what it plays when the station sends it
-(its ICY title). The bottom border shows
-.BR radio .
-The spectrum analyzer stays flat.
+(its ICY title). The spectrum analyzer stays flat.
 .PP
 When a stream ends or fails, it is played again after 2, 5 then 10
 seconds; after the third failure, playback stops with
@@ -237,16 +242,14 @@ again. Picking a station starts afresh;
 .B p
 while waiting gives up.
 .PP
-The keys that only make sense on a playlist
-.RB ( Left ", " Right ", " m ", " l ", " r ", " s ", " Space ", " C ", " i ", " S ", " W ", " L ", " Y ", " y )
+The keys that change a list
+.RB ( r ", " s ", " Space ", " C ", " i ", " S ", " W ", " L ", " y )
 show
 .B Playlist only
-in radio mode.
+among the stations.
 .PP
-The mode and the station played last are saved with the session: tmms
-starts again in radio mode, nothing playing, unless a
-.I PATH
-is given.
+The station played last is saved with the session; tmms always starts on
+the playlist.
 .SH COLLECTION
 The collection is where the music is stored: the
 .B collection
@@ -256,13 +259,9 @@ startup, sorted by artist, and watched for as long as tmms runs, whatever
 says.
 .PP
 .B c
-shows it in place of the playlist, and brings the playlist back;
-.B R
-goes straight to the radio. The playlist is set aside as in radio mode,
-its playing track loaded again, paused where it stopped, when it comes
-back. The collection keeps its cursor, sort and filters from one visit to
-the next. Nothing plays on arrival; its tracks play as in a playlist, and
-playback stops when leaving it. The bottom border shows
+opens it over the playlist, which stays as it is; what plays goes on.
+It keeps its cursor, sort and filters from one visit to the next. Nothing
+plays from it: it is there to build the playlist. The bottom border shows
 .BR collection .
 .B s
 sorts it;
@@ -271,11 +270,13 @@ show
 .B Playlist only
 there.
 .PP
-The playlist can be built from the collection.
 .B a
 adds the selected tracks of the collection, or all of them when none is
-selected, at the end of the playlist, sorted among themselves; tracks it
-lists already are not added twice. The selection is cleared then.
+selected, at the end of the playlist, sorted among themselves;
+.B Enter
+adds the selected tracks, or else the one at the cursor. Tracks the
+playlist lists already are not added twice. The selection is cleared then,
+and the collection stays open, to add more.
 .B a
 does nothing elsewhere. In the playlist,
 .B C
@@ -284,16 +285,19 @@ the playlist is no longer tied to the directory or file it was loaded
 from. It is restored as it is at the next launch.
 .PP
 Files stored in the collection, removed from it or retagged are merged
-into the collection and into the playlist, shown or not, reported as
+into the collection and into the playlist, reported as
 .BR "Collection updated" .
-New files go at the end of the playlist, sorted among themselves, unless
-it lists them already. Files stored while tmms was not running join the
-playlist the same way at the next launch.
 .PP
-A session that ended in the collection starts again in it, nothing
-playing, unless a
-.I PATH
-is given.
+New files join the playlist only when it follows the collection: when it
+was loaded from the collection itself, or emptied with
+.B C
+and filled from it. They go at the end, sorted among themselves as the
+playlist is sorted, unless it lists them already; the tracks already there
+do not move. Files stored while tmms was not running join it the same way
+at the next launch. A playlist loaded from a
+.B .m3u
+file, another directory or a single file keeps to its own source; the
+bottom border shows its name.
 .SH CONFIGURATION
 The configuration is read from
 .IR ~/.config/tmms/config.toml .
@@ -335,7 +339,9 @@ Called
 before tmms 3.0.
 .TP
 .BI radios " = path"
-The station list of the radio mode, by default
+The station list opened by
+.BR R ,
+by default
 .IR ~/.config/radio/stations.rc ,
 a file shared with the radio players
 .B radio
@@ -370,7 +376,9 @@ of tmms 2.0 is moved there by the
 .B migration\-config.sh
 script of
 .BR radio ;
-until then, the radio mode and
+until then,
+.B R
+and
 .B \-\-check\-config
 point to it.
 .TP
@@ -432,7 +440,8 @@ Color themes.
 .TP
 .I ~/.config/tmms/state.json
 The last session, written on exit: the playlist in its order, the
-playing track and its position, the selection, the mode, and the files of
+playing track and its position, the selection, the station played last,
+and the files of
 the collection, to tell those stored meanwhile.
 .TP
 .I ~/.config/radio/stations.rc
