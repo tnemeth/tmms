@@ -1188,8 +1188,10 @@ impl App {
     /// Merge the changes of the collection, shown or set aside: into the
     /// collection, kept in its order, and into the playlist, as its source
     /// would: files gone are dropped, modified ones read again, new ones
-    /// added at the end, sorted among themselves.
+    /// added at the end, sorted among themselves, only when the playlist
+    /// follows the collection (see `follows_collection`).
     fn sync_collection(&mut self) {
+        let follows = self.playlist_follows_collection();
         let Some(source) = &self.collection_mut().source else { return };
         let Some(changes) = source_changes(source) else {
             let gone = source.path.display().to_string();
@@ -1209,7 +1211,9 @@ impl App {
             let playlist = self.playlist_mut();
             let dropped = playlist.merge_changes(&changes);
 
-            playlist.append_new(&changes.added);
+            if follows {
+                playlist.append_new(&changes.added);
+            }
             if dropped {
                 self.stop();
             }
@@ -1223,8 +1227,12 @@ impl App {
 
 
     /// Tracks of the collection that were not in it at the end of the last
-    /// session (`known` paths): added to the playlist, at the end.
+    /// session (`known` paths): added to the playlist, at the end, when it
+    /// follows the collection.
     fn add_new_from_collection(&mut self, known: &[String]) {
+        if !self.playlist_follows_collection() {
+            return;
+        }
         let new = unknown_tracks(&self.collection().tracks, known);
         let added = self.playlist_mut().append_new(&new);
 
@@ -1233,6 +1241,16 @@ impl App {
 
             self.info(format!("{added} new track{plural} from the collection"));
         }
+    }
+
+
+    /// Whether the playlist takes the new tracks of the collection: see
+    /// `follows_collection`.
+    fn playlist_follows_collection(&self) -> bool {
+        follows_collection(
+            self.playlist().source.as_ref().map(|s| s.path.as_path()),
+            self.collection().source.as_ref().map(|s| s.path.as_path()),
+        )
     }
 
 
@@ -1737,6 +1755,11 @@ impl App {
                     .collect()
             });
 
+        // A playlist kept to its own file or directory is named after it;
+        // the one following the collection goes unnamed
+        let source_name = (!self.playlist_follows_collection())
+            .then(|| self.playlist().source.as_ref().map(|s| file_name(&s.path)))
+            .flatten();
         let playing = match &self.radio {
             Some(station) => Some(Playing {
                 track: station,
@@ -1782,7 +1805,7 @@ impl App {
                 .then_some((&self.spectrum_bars.heights[..], &self.spectrum_bars.peaks[..])),
             radio: self.radio.is_some(),
             list_name: match self.shown {
-                Shown::Playlist => None,
+                Shown::Playlist => source_name.as_deref(),
                 Shown::Radio => Some("radio"),
                 Shown::Collection => Some("collection"),
             },
@@ -2483,6 +2506,15 @@ fn tracks_to_enter(list: &ListState) -> Vec<Track> {
 }
 
 
+/// Whether a playlist loaded from `source` follows the collection loaded
+/// from `collection`, taking its new tracks: when loaded from it, or from
+/// nothing (emptied, then filled from the collection). A playlist loaded
+/// from a file or another directory keeps to its own source.
+fn follows_collection(source: Option<&Path>, collection: Option<&Path>) -> bool {
+    source.is_none() || source == collection
+}
+
+
 /// Position among `stations` of the one `step` places from the `playing`
 /// one, round the list; the first one when the playing one is no longer
 /// listed. None when there is no station.
@@ -2723,6 +2755,18 @@ mod tests {
         assert_eq!(paths_of(&ListState { tracks: tracks_to_enter(&collection),
                                          ..ListState::default() }), ["/m/a", "/m/c"]);
         assert!(tracks_to_enter(&ListState::default()).is_empty(), "nothing to add");
+    }
+
+
+    #[test]
+    fn only_the_playlist_of_the_collection_follows_it() {
+        let music = Some(Path::new("/m"));
+
+        assert!(follows_collection(Some(Path::new("/m")), music), "loaded from it");
+        assert!(follows_collection(None, music), "emptied, then filled from it");
+        assert!(!follows_collection(Some(Path::new("/m/list.m3u")), music), "a file");
+        assert!(!follows_collection(Some(Path::new("/m/Jazz")), music), "another directory");
+        assert!(!follows_collection(Some(Path::new("/m")), None), "no collection");
     }
 
 
