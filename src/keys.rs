@@ -24,7 +24,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("L, i",        "load / insert at the cursor a playlist, directory or file"),
     ("S, W",        "save the playlist / the selected tracks as .m3u"),
     ("Space, C",    "select at the cursor, move down; C: clear selection / playlist"),
-    ("a",           "collection: add the selection (or all) to the playlist"),
+    ("a, A",        "collection: add the selection, or the cursor track / all"),
 ];
 
 

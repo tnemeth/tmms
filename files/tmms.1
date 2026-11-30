@@ -211,8 +211,11 @@ selected, only those are played.
 In the playlist, empty it; in the collection, clear the selection.
 .TP
 .B a
-In the collection, add the selected tracks, or all of them, to the
-playlist.
+In the collection, add the selected tracks, or else the one at the cursor,
+to the playlist.
+.TP
+.B A
+In the collection, add all the tracks the search and the filters show.
 .SH RADIO
 .B R
 opens the radio stations of the
@@ -270,15 +273,15 @@ show
 .B Playlist only
 there.
 .PP
-.B a
-adds the selected tracks of the collection, or all of them when none is
-selected, at the end of the playlist, sorted among themselves;
-.B Enter
-adds the selected tracks, or else the one at the cursor. Tracks the
-playlist lists already are not added twice. The selection is cleared then,
-and the collection stays open, to add more.
-.B a
-does nothing elsewhere. In the playlist,
+.BR a " or " Enter
+adds the selected tracks of the collection, or else the one at the cursor,
+at the end of the playlist, sorted among themselves;
+.B A
+adds all the tracks the search and the filters show, whatever is selected.
+Tracks the playlist lists already are not added twice. The selection is
+cleared then, and the collection stays open, to add more.
+.BR a " and " A
+do nothing elsewhere. In the playlist,
 .B C
 empties it, without touching the collection: the playing track stops, and
 the playlist is no longer tied to the directory or file it was loaded

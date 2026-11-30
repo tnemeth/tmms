@@ -657,7 +657,7 @@ empty, reported once as `No spectrum: …`.
 | `h` / `?` | normal | Show the key help overlay; playback goes on |
 | `↑` `↓` `PgUp` `PgDn` | help | Scroll the key list |
 | `h` / `?` / `q` / `ESC` | help | Close the key help |
-| `Enter` | normal | By list shown (`enter`): in the playlist, play/pause if the cursor is on the playing track, else play the cursor track; in the collection, add the selection, or else the cursor track, to the playlist (`tracks_to_enter`); in the stations, play the cursor station, or play/pause it if it plays, then close the window (`pick_station`) |
+| `Enter` | normal | By list shown (`enter`): in the playlist, play/pause if the cursor is on the playing track, else play the cursor track; in the collection, add the selection, or else the cursor track, to the playlist (`tracks_to_add`); in the stations, play the cursor station, or play/pause it if it plays, then close the window (`pick_station`) |
 | `p` | normal | In the stations, as `Enter` (`pick_station`); elsewhere play/pause toggle, or, if nothing plays, play the cursor track of the playlist |
 | `n` | normal | Next track of the playlist; while a station plays, next station, round the list (`step_station`) |
 | `b` | normal | Previous track of the playlist; while a station plays, previous station, round the list |
@@ -687,7 +687,8 @@ empty, reported once as `No spectrum: …`.
 | `o` | sort menu | Back to the loaded order, undoing any sort or shuffle: the source is listed again (`playlist::source_entries`) and `playlist::restore_order` follows it; tracks it does not list (inserted with `i`) go last, in their current order |
 | `Space` | normal | Toggle the cursor track's selection, then move the cursor down |
 | `C` | normal | In the playlist, empty it, cut from its source (`clear_playlist`); in the collection, clear the selection. A capital, not to be pressed by mistake |
-| `a` | collection | Add the selected tracks, or all of the collection when none is, at the end of the playlist (`tracks_to_add`, `add_to_playlist`); the collection stays open; ignored elsewhere |
+| `a` | collection | Add the selected tracks, or else the cursor track, at the end of the playlist, as `Enter` does (`tracks_to_add`, `add_to_playlist`); the collection stays open; ignored elsewhere |
+| `A` | collection | Add all the tracks the search and the filters leave visible (`filtered_indices`), whatever is selected; ignored elsewhere |
 | `R` | normal | Open the window of the radio stations, or close it (`toggle_window`); from the collection, straight to the stations (see *Radio*) |
 | `c` | normal | Open the window of the collection, or close it; from the stations, straight to the collection (see *Collection*) |
 | `r` `s` `i` `S` `W` `L` `C` `y` `Space` | stations | Not for the stations, only there to pick one (`not_for_stations`): `Playlist only` |
@@ -855,13 +856,14 @@ stays sorted and holds what is stored. The bottom border shows `collection`,
 before the sort order. Without a collection, `c` shows
 `Error: no collection set`.
 
-**Building the playlist from it.** `a` adds the selected tracks of the
-collection, or all of them when none is selected (`tracks_to_add`); `Enter`
-adds the selected tracks, or else the cursor track (`tracks_to_enter`). Both
-go through `App::add_to_playlist`: at the end of the playlist set aside, as
-new files are (`ListState::append_new`), sorted among themselves, unless
-listed already. The selection of the collection is cleared then, and the
-collection stays open. `a` does nothing outside the collection. In the
+**Building the playlist from it.** `a` and `Enter` add the selected tracks
+of the collection, or else the cursor track (`tracks_to_add`). `A` adds all
+the tracks the search and the filters leave visible (`filtered_indices`),
+whatever is selected. All go through `App::add_to_playlist`: at the end of
+the playlist set aside, as new files are (`ListState::append_new`), sorted
+among themselves, unless listed already. The selection of the collection is
+cleared then, and the collection stays open. `a` and `A` do nothing outside
+the collection. In the
 playlist, `C` empties it (`App::clear_playlist`, `ListState::clear`): the
 playing track stops, the filters stay, and the link with its source goes,
 so that `s o` and the new files of that source leave it empty.

@@ -621,7 +621,7 @@ impl App {
     }
 
 
-    /// a or Enter in the collection: add `tracks` at the end of the
+    /// a, A or Enter in the collection: add `tracks` at the end of the
     /// playlist set aside, sorted among themselves, unless listed already.
     /// The selection is cleared.
     fn add_to_playlist(&mut self, tracks: &[Track]) {
@@ -2061,10 +2061,19 @@ impl App {
                     }
                     self.move_cursor_down();
                 }
-                // a: in the collection only, add the selection, or all its
-                // tracks, to the playlist
+                // a: in the collection only, add the selection, or else the
+                // cursor track, to the playlist, as Enter does
                 x if x == 'a' as i32 && self.shown == Shown::Collection => {
                     let tracks = tracks_to_add(&self.list);
+
+                    self.add_to_playlist(&tracks);
+                }
+                // A: in the collection only, add all its tracks left visible
+                // by the search and the filters, whatever is selected
+                x if x == 'A' as i32 && self.shown == Shown::Collection => {
+                    let tracks: Vec<Track> = self.filtered_indices().into_iter()
+                        .map(|i| self.list.tracks[i].clone())
+                        .collect();
 
                     self.add_to_playlist(&tracks);
                 }
@@ -2154,7 +2163,7 @@ impl App {
             Shown::Playlist if self.list.current_index == Some(idx) => self.toggle_pause(),
             Shown::Playlist => self.play_track(idx),
             Shown::Collection => {
-                let tracks = tracks_to_enter(&self.list);
+                let tracks = tracks_to_add(&self.list);
 
                 self.add_to_playlist(&tracks);
             }
@@ -2484,25 +2493,18 @@ fn absolute(path: &Path) -> PathBuf {
 }
 
 
-/// The tracks `a` adds from `list`: the selected ones, in its order, or all
-/// of them when none is selected.
+/// The tracks `a` or Enter adds from `list`: the selected ones, in its
+/// order, or the one at the cursor when none is selected.
 fn tracks_to_add(list: &ListState) -> Vec<Track> {
+    if list.selected.is_empty() {
+        return list.tracks.get(list.cursor).cloned().into_iter().collect();
+    }
+
     list.tracks.iter()
         .enumerate()
-        .filter(|(i, _)| list.selected.is_empty() || list.selected.contains(i))
+        .filter(|(i, _)| list.selected.contains(i))
         .map(|(_, t)| t.clone())
         .collect()
-}
-
-
-/// The tracks Enter adds from `list`: the selected ones, in its order, or
-/// the one at the cursor when none is selected.
-fn tracks_to_enter(list: &ListState) -> Vec<Track> {
-    if list.selected.is_empty() {
-        list.tracks.get(list.cursor).cloned().into_iter().collect()
-    } else {
-        tracks_to_add(list)
-    }
 }
 
 
@@ -2687,19 +2689,6 @@ mod tests {
 
 
     #[test]
-    fn a_adds_the_selection_or_all() {
-        let mut collection = list_of(&["/m/a", "/m/b", "/m/c"]);
-        let paths = |tracks: Vec<Track>| tracks.iter()
-            .map(|t| t.path.to_string_lossy().into_owned())
-            .collect::<Vec<_>>();
-
-        assert_eq!(paths(tracks_to_add(&collection)), ["/m/a", "/m/b", "/m/c"], "none selected");
-        collection.selected = HashSet::from([2, 0]);
-        assert_eq!(paths(tracks_to_add(&collection)), ["/m/a", "/m/c"], "in its order");
-    }
-
-
-    #[test]
     fn an_emptied_list_keeps_its_filters_only() {
         let mut list = list_of(&["/m/a", "/m/b"]);
 
@@ -2745,16 +2734,17 @@ mod tests {
 
 
     #[test]
-    fn enter_adds_the_selection_or_the_cursor_track() {
+    fn a_adds_the_selection_or_the_cursor_track() {
         let mut collection = list_of(&["/m/a", "/m/b", "/m/c"]);
 
         collection.cursor = 1;
-        assert_eq!(paths_of(&ListState { tracks: tracks_to_enter(&collection),
+        assert_eq!(paths_of(&ListState { tracks: tracks_to_add(&collection),
                                          ..ListState::default() }), ["/m/b"]);
         collection.selected = HashSet::from([2, 0]);
-        assert_eq!(paths_of(&ListState { tracks: tracks_to_enter(&collection),
-                                         ..ListState::default() }), ["/m/a", "/m/c"]);
-        assert!(tracks_to_enter(&ListState::default()).is_empty(), "nothing to add");
+        assert_eq!(paths_of(&ListState { tracks: tracks_to_add(&collection),
+                                         ..ListState::default() }), ["/m/a", "/m/c"],
+                   "in its order");
+        assert!(tracks_to_add(&ListState::default()).is_empty(), "nothing to add");
     }
 
 
