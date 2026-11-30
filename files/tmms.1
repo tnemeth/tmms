@@ -210,6 +210,9 @@ selected, only those are played.
 .B C
 In the playlist, empty it; in the collection, clear the selection.
 .TP
+.B Del
+In the playlist, remove the selected tracks, or else the one at the cursor.
+.TP
 .B a
 In the collection, add the selected tracks, or else the one at the cursor,
 to the playlist.
@@ -286,6 +289,12 @@ do nothing elsewhere. In the playlist,
 empties it, without touching the collection: the playing track stops, and
 the playlist is no longer tied to the directory or file it was loaded
 from. It is restored as it is at the next launch.
+.B Del
+removes the selected tracks from the playlist, or else the one at the
+cursor; their files stay in the collection, and the playing track removed
+stops.
+.B Del
+does nothing in the collection or among the stations.
 .PP
 Files stored in the collection, removed from it or retagged are merged
 into the collection and into the playlist, reported as

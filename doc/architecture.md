@@ -666,7 +666,7 @@ empty, reported once as `No spectrum: …`.
 | `←` / `→` | normal | Rewind / fast-forward 5 s |
 | `j` | normal / search | Move the cursor to the playing track, centered in the list; a message if nothing plays or the track is filtered out |
 | `J` | normal | Toggle auto-jump: while the cursor is on the playing track, it follows it to the next track and through sorting and shuffling (`auto_jump` key, off by default) |
-| `m` | normal | Toggle elapsed / remaining time in the top border |
+| `m` | normal | Toggle elapsed / remaining time in the top border (shares the help line of `G` and `Y`) |
 | `v` | normal | Show / hide the spectrum analyzer |
 | `G` | normal | Show / hide the genre column of the playlist (up to a quarter of the room, no wider than the longest genre) |
 | `Y` | normal | Show / hide the year column of the playlist (4 cells, left out when it would take more than a quarter of the room) |
@@ -687,6 +687,7 @@ empty, reported once as `No spectrum: …`.
 | `o` | sort menu | Back to the loaded order, undoing any sort or shuffle: the source is listed again (`playlist::source_entries`) and `playlist::restore_order` follows it; tracks it does not list (inserted with `i`) go last, in their current order |
 | `Space` | normal | Toggle the cursor track's selection, then move the cursor down |
 | `C` | normal | In the playlist, empty it, cut from its source (`clear_playlist`); in the collection, clear the selection. A capital, not to be pressed by mistake |
+| `Del` | playlist | Remove the selected tracks, or else the cursor track (`remove_from_playlist`, `ListState::remove`): the playing track and the selection follow the others, the cursor keeps its place, the playing track removed stops. The files stay on disk, and the source still adds its new files; ignored in the collection and the stations |
 | `a` | collection | Add the selected tracks, or else the cursor track, at the end of the playlist, as `Enter` does (`tracks_to_add`, `add_to_playlist`); the collection stays open; ignored elsewhere |
 | `A` | collection | Add all the tracks the search and the filters leave visible (`filtered_indices`), whatever is selected; ignored elsewhere |
 | `R` | normal | Open the window of the radio stations, or close it (`toggle_window`); from the collection, straight to the stations (see *Radio*) |
@@ -866,7 +867,11 @@ cleared then, and the collection stays open. `a` and `A` do nothing outside
 the collection. In the
 playlist, `C` empties it (`App::clear_playlist`, `ListState::clear`): the
 playing track stops, the filters stay, and the link with its source goes,
-so that `s o` and the new files of that source leave it empty.
+so that `s o` and the new files of that source leave it empty. `Del`
+removes the selected tracks, or else the cursor track
+(`App::remove_from_playlist`, `ListState::remove`), the files staying on
+disk; the playing track removed stops. The source keeps its known files,
+so a removed track does not come back as a new file.
 
 **Following the collection.** A playlist follows the collection when its
 source is the collection, or when it has none (emptied with `C`, then

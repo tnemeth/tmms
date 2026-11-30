@@ -104,6 +104,28 @@ impl ListState {
     }
 
 
+    /// Drop the tracks at `indices`, the playing track and the selection
+    /// following the others. The cursor keeps its place, on the track that
+    /// followed the one it was on if that one goes. Whether the playing
+    /// track was dropped.
+    fn remove(&mut self, indices: &HashSet<usize>) -> bool {
+        let order: Vec<usize> = (0..self.tracks.len())
+            .filter(|i| !indices.contains(i))
+            .collect();
+        let before_cursor = indices.iter().filter(|&&i| i < self.cursor).count();
+        let was_playing = self.current_index.is_some();
+
+        self.tracks = std::mem::take(&mut self.tracks).into_iter()
+            .enumerate()
+            .filter(|(i, _)| !indices.contains(i))
+            .map(|(_, t)| t)
+            .collect();
+        self.follow_order(&order);
+        self.cursor = (self.cursor - before_cursor).min(self.tracks.len().saturating_sub(1));
+        was_playing && self.current_index.is_none()
+    }
+
+
     /// Add the `new` tracks not listed yet at the end, sorted among
     /// themselves as the list is sorted (`SortOrder::for_new_tracks`); the
     /// tracks already there do not move. How many were added.
@@ -618,6 +640,29 @@ impl App {
         }
         self.list.clear();
         self.info(format!("Playlist emptied: {count} track{plural}"));
+    }
+
+
+    /// Del in the playlist: remove the selected tracks, or else the cursor
+    /// track. The playing track removed stops. The files stay on disk, and
+    /// the new files of the source are still added.
+    fn remove_from_playlist(&mut self) {
+        let indices = if self.list.selected.is_empty() {
+            if self.list.tracks.is_empty() {
+                return;
+            }
+            HashSet::from([self.list.cursor])
+        } else {
+            std::mem::take(&mut self.list.selected)
+        };
+        let count = indices.len();
+        let plural = if count == 1 { "" } else { "s" };
+
+        if self.list.remove(&indices) {
+            self.stop();
+        }
+        self.clamp_scroll();
+        self.info(format!("{count} track{plural} removed from the playlist"));
     }
 
 
@@ -2080,6 +2125,9 @@ impl App {
                 // C: empty the playlist, or clear the selection of the
                 // collection; capital, not to be pressed by mistake
                 x if x == 'C' as i32 && self.shown == Shown::Playlist => self.clear_playlist(),
+                // Del: in the playlist only, remove the selection, or else
+                // the cursor track; the collection holds what is on disk
+                KEY_DC if self.shown == Shown::Playlist => self.remove_from_playlist(),
                 x if x == 'C' as i32 => {
                     let n = self.list.selected.len();
 
@@ -2685,6 +2733,27 @@ mod tests {
         assert!(!resumes_without_source(true, &alone), "a path is given");
         assert!(!resumes_without_source(false, &sourced), "its source is loaded");
         assert!(!resumes_without_source(false, &older), "before 3.0: the collection");
+    }
+
+
+    #[test]
+    fn removed_tracks_leave_the_others_followed() {
+        let mut list = list_of(&["/m/a", "/m/b", "/m/c", "/m/d"]);
+
+        list.current_index = Some(3);
+        list.selected = HashSet::from([2]);
+        list.cursor = 1;
+        assert!(!list.remove(&HashSet::from([0, 1])));
+        assert_eq!(paths_of(&list), ["/m/c", "/m/d"]);
+        assert_eq!(list.current_index, Some(1), "the playing track followed");
+        assert_eq!(list.selected, HashSet::from([0]), "the selection followed");
+        assert_eq!(list.cursor, 0, "on the track that followed");
+        assert!(list.remove(&HashSet::from([1])), "the playing track went");
+        assert_eq!(list.current_index, None);
+        assert_eq!(list.cursor, 0);
+        assert!(!list.remove(&HashSet::from([0])));
+        assert!(list.tracks.is_empty());
+        assert_eq!(list.cursor, 0, "an empty list");
     }
 
 

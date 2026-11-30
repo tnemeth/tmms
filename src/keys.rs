@@ -14,8 +14,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("Up, Down",    "move the cursor"),
     ("PgUp, PgDn",  "page up / down; Home, End: first / last track"),
     ("j, J",        "jump to the playing track; J: keep the cursor on it"),
-    ("m",           "show elapsed / remaining time"),
-    ("G, Y",        "show / hide the genre / year column"),
+    ("G, Y, m",     "show / hide the genre / year column; m: elapsed / remaining"),
     ("v",           "show / hide the spectrum analyzer"),
     ("/",           "search titles (ESC restores the full list)"),
     ("g, y",        "filter by genre (pick or type part of one) / year (1975, 70s)"),
@@ -24,6 +23,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("L, i",        "load / insert at the cursor a playlist, directory or file"),
     ("S, W",        "save the playlist / the selected tracks as .m3u"),
     ("Space, C",    "select at the cursor, move down; C: clear selection / playlist"),
+    ("Del",         "remove the selection, or the cursor track, from the playlist"),
     ("a, A",        "collection: add the selection, or the cursor track / all"),
 ];
 
