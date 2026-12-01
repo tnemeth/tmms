@@ -2,6 +2,10 @@
 //! short frames whose spectrum (rustfft) is grouped into logarithmic bands,
 //! each given a level from 0 to 255. Done once per track, ahead of playback;
 //! the display then reads the frame at the playback position.
+//!
+//! [`Analysis`] runs it in a thread of its own and shares the [`Spectrum`]
+//! as it grows. [`bars_from_bands`] and [`SpectrumBars`] then turn the frame
+//! at the playback position into the bars that [`crate::tui`] draws.
 
 use rustfft::num_complex::Complex;
 use rustfft::{Fft, FftPlanner};
@@ -20,40 +24,72 @@ use symphonia::core::meta::MetadataOptions;
 use symphonia::core::probe::Hint;
 
 
-/// Samples per FFT window (~46 ms at 44.1 kHz)
+/// Samples per FFT window: 2048 (~46 ms at 44.1 kHz).
 const WINDOW: usize = 2048;
-/// Frames per second of analysis
+/// Frames per second of analysis: 30.
 const FRAME_RATE: f64 = 30.0;
-/// Number of frequency bands of a frame
+/// Number of frequency bands of a frame: 64.
 pub const BANDS: usize = 64;
-/// Frequency range covered by the bands
+/// Low end of the frequency range covered by the bands: 40 Hz.
 const LOW_HZ: f64 = 40.0;
+/// High end of the frequency range covered by the bands: 16 000 Hz, or the
+/// Nyquist frequency (half the sample rate) when lower.
 const HIGH_HZ: f64 = 16_000.0;
-/// Levels from FLOOR_DB to CEILING_DB, in dB relative to a full-scale sine,
-/// span the whole height. Measured on a varied sample of 12 tracks with band
-/// energies and the tilt below, the loudest band of a frame reaches the upper
+/// Level 0, the bottom of the analyzer: -48 dB relative to a full-scale
+/// sine.
+///
+/// Levels from [`FLOOR_DB`] to [`CEILING_DB`] span the whole height.
+/// Measured on a varied sample of 12 tracks with band energies and the tilt
+/// of [`TILT_DB_PER_OCTAVE`], the loudest band of a frame reaches the upper
 /// half (red by default) in 65 % of frames, and 12 % of all bands do.
 const FLOOR_DB: f32 = -48.0;
+/// Level 255, the top of the analyzer: -12 dB relative to a full-scale
+/// sine. See [`FLOOR_DB`].
 const CEILING_DB: f32 = -12.0;
-/// Each band is lifted by this many dB per octave above `TILT_PIVOT_HZ` (and
-/// lowered below). Band energies already show pink noise flat; music has
-/// still less energy in the highs: on the same sample, lows, mids and highs
-/// average 76, 54 and 27 (of 255) untilted, 55, 52 and 39 with this tilt.
+/// Tilt of the bands: each is lifted by 1.5 dB per octave above
+/// [`TILT_PIVOT_HZ`] (and lowered below).
+///
+/// Band energies already show pink noise flat; music has still less energy
+/// in the highs: on the sample of [`FLOOR_DB`], lows, mids and highs average
+/// 76, 54 and 27 (of 255) untilted, 55, 52 and 39 with this tilt.
 const TILT_DB_PER_OCTAVE: f64 = 1.5;
+/// Frequency where the tilt is 0 dB: 1000 Hz.
 const TILT_PIVOT_HZ: f64 = 1000.0;
 
 
-/// The analysis of a track: `BANDS` levels (0 to 255) per frame.
+/// The analysis of a track: [`BANDS`] levels (0 to 255) per frame.
 #[derive(Debug, Clone)]
 pub struct Spectrum {
+    /// Sample rate of the analyzed samples, in Hz.
     sample_rate: u32,
-    /// Samples between the starts of two frames
+    /// Samples between the starts of two frames: the sample rate divided by
+    /// [`FRAME_RATE`], at least 1.
     hop: usize,
+    /// Levels (0 to 255) of the frames so far, [`BANDS`] per frame, frame
+    /// after frame, lowest band first.
     levels: Vec<u8>,
 }
 
 
 impl Spectrum {
+    /// Create an empty analysis of samples at `sample_rate`.
+    ///
+    /// Why: the hop between frames depends on the sample rate, known only
+    /// once the file is opened.
+    ///
+    /// When: by [`analyze_with_symphonia`] and [`analyze_with_ffmpeg`], once
+    /// the sample rate is known, before the [`Analyzer`] is made from it.
+    ///
+    /// How: the hop is the sample rate divided by [`FRAME_RATE`], rounded,
+    /// and at least 1 sample. There is no frame yet.
+    ///
+    /// # Arguments
+    ///
+    /// * `sample_rate` - Sample rate of the samples to analyze, in Hz.
+    ///
+    /// # Returns
+    ///
+    /// A spectrum without frames.
     pub fn new(sample_rate: u32) -> Self {
         let hop = ((f64::from(sample_rate) / FRAME_RATE).round() as usize).max(1);
 
@@ -61,13 +97,42 @@ impl Spectrum {
     }
 
 
+    /// Count the frames analyzed so far.
+    ///
+    /// Why: tells whether a decoding produced anything at all.
+    ///
+    /// When: by [`analyze_with_ffmpeg`], to tell an ffmpeg that failed from
+    /// one cut short, and by the tests.
+    ///
+    /// How: the number of levels divided by [`BANDS`].
+    ///
+    /// # Returns
+    ///
+    /// The number of frames, one every 1 / [`FRAME_RATE`] s (about 33 ms).
     pub fn frames(&self) -> usize {
         self.levels.len() / BANDS
     }
 
 
-    /// The band levels at `time` seconds into the track: those of the frame
-    /// whose window is centered nearest to it, if analyzed yet.
+    /// Read the band levels at `time` seconds into the track.
+    ///
+    /// Why: the analyzer shows the spectrum of what is heard.
+    ///
+    /// When: at each frame of the analyzer, by
+    /// [`crate::app::App::update_spectrum`], at the playback position.
+    ///
+    /// How: takes the frame whose window is centered nearest to `time`: the
+    /// time in samples, less half a [`WINDOW`], divided by the hop.
+    ///
+    /// # Arguments
+    ///
+    /// * `time` - Position in the track, in seconds from its start.
+    ///
+    /// # Returns
+    ///
+    /// The [`BANDS`] levels (0 to 255, lowest band first) of that frame.
+    /// `None` when `time` is negative or not finite, or when that frame is
+    /// not analyzed yet.
     pub fn at(&self, time: f64) -> Option<&[u8]> {
         if !time.is_finite() || time < 0.0 {
             return None;
@@ -78,6 +143,18 @@ impl Spectrum {
     }
 
 
+    /// Append a frame.
+    ///
+    /// Why: frames are only ever added, in time order.
+    ///
+    /// When: by [`Analyzer::push`], for each window completed.
+    ///
+    /// How: appends its levels to those of the previous frames.
+    ///
+    /// # Arguments
+    ///
+    /// * `levels` - The [`BANDS`] levels of the frame, 0 to 255, lowest band
+    ///   first.
     fn push_frame(&mut self, levels: &[u8; BANDS]) {
         self.levels.extend_from_slice(levels);
     }
@@ -85,6 +162,18 @@ impl Spectrum {
 
     /// Add the frames of `other`, the same analysis further on, that this
     /// one does not have yet.
+    ///
+    /// Why: the display reads a copy shared with the analysis thread; it
+    /// must follow the analysis without copying it all after each chunk.
+    ///
+    /// When: in the thread of [`Analysis::start`], after each decoded chunk.
+    ///
+    /// How: appends the levels of `other` beyond the length of this one;
+    /// nothing when `other` has no more.
+    ///
+    /// # Arguments
+    ///
+    /// * `other` - The same analysis, as far as it has gone.
     fn catch_up(&mut self, other: &Spectrum) {
         if let Some(new) = other.levels.get(self.levels.len()..) {
             self.levels.extend_from_slice(new);
@@ -93,9 +182,27 @@ impl Spectrum {
 }
 
 
-/// The levels of `bands` (0 to 255) spread over `count` bars, as fractions
-/// of the full height: each bar takes the loudest of its bands (several bars
-/// share a band when there are more bars than bands).
+/// Spread the levels of `bands` over `count` bars.
+///
+/// Why: the analyzer has as many bars as the screen width allows, not one
+/// per band.
+///
+/// When: at each frame of the analyzer, by
+/// [`crate::app::App::update_spectrum`], on the frame at the playback
+/// position.
+///
+/// How: each bar takes the loudest of its bands (several bars share a band
+/// when there are more bars than bands), as a fraction of the full height.
+///
+/// # Arguments
+///
+/// * `bands` - Band levels, 0 to 255, lowest band first.
+/// * `count` - Number of bars, 0 or more.
+///
+/// # Returns
+///
+/// `count` heights, from 0.0 to 1.0 of the full height, lowest frequencies
+/// first.
 pub fn bars_from_bands(bands: &[u8], count: usize) -> Vec<f32> {
     let n = bands.len();
 
@@ -110,9 +217,9 @@ pub fn bars_from_bands(bands: &[u8], count: usize) -> Vec<f32> {
 }
 
 
-/// Fall speed of the bars and peaks, in full heights per second
+/// Fall speed of the bars and peaks: 1.0 full height per second.
 const FALL: f32 = 1.0;
-/// How long a peak stays before falling, in seconds
+/// How long a peak stays before falling: 0.5 s.
 const PEAK_HOLD: f32 = 0.5;
 
 
@@ -121,16 +228,41 @@ const PEAK_HOLD: f32 = 0.5;
 /// the full height.
 #[derive(Debug, Default)]
 pub struct SpectrumBars {
+    /// Height of each bar, from 0.0 to 1.0 of the full height.
     pub heights: Vec<f32>,
+    /// Height of each bar's peak, from 0.0 to 1.0 of the full height; never
+    /// below its bar.
     pub peaks: Vec<f32>,
-    /// Time left before each peak falls
+    /// Time left before each peak falls, in seconds, up to [`PEAK_HOLD`].
     holds: Vec<f32>,
 }
 
 
 impl SpectrumBars {
-    /// Move the bars towards `targets` over `elapsed` seconds. Returns
-    /// whether they still move (falling bars or peaks).
+    /// Move the bars towards `targets` over `elapsed` seconds.
+    ///
+    /// Why: bars that jump to the levels of each frame flicker. Falling
+    /// slowly, under peaks held a moment, they are readable.
+    ///
+    /// When: at each frame of the analyzer, by
+    /// [`crate::app::App::update_spectrum`], with the bars of the frame at
+    /// the playback position, or all 0.0 when there is none.
+    ///
+    /// How: a bar rises at once to its target, or falls towards it by
+    /// [`FALL`] per second. A peak follows its bar up, stays [`PEAK_HOLD`],
+    /// then falls at the same speed, down to its bar. A change in the
+    /// number of bars starts them all over from 0.
+    ///
+    /// # Arguments
+    ///
+    /// * `targets` - Height each bar heads for, from 0.0 to 1.0 of the full
+    ///   height.
+    /// * `elapsed` - Time since the previous update, in seconds.
+    ///
+    /// # Returns
+    ///
+    /// Whether they still move (falling bars or peaks): `true` while a bar
+    /// is above its target or a peak above its bar.
     pub fn update(&mut self, targets: &[f32], elapsed: f32) -> bool {
         if self.heights.len() != targets.len() {
             *self = SpectrumBars {
@@ -164,15 +296,21 @@ impl SpectrumBars {
 /// Where a background analysis is.
 #[derive(Debug, Clone, PartialEq)]
 pub enum AnalysisState {
+    /// The thread still decodes and analyzes the file.
     Running,
+    /// The analysis ended without error: the whole file is analyzed, unless
+    /// it was cancelled.
     Done,
+    /// The file could not be analyzed; the message says why.
     Failed(String),
 }
 
 
 /// What the analysis thread shares: the frames so far, and its state.
 struct Shared {
+    /// The frames analyzed so far; `None` until the first decoded chunk.
     spectrum: Option<Spectrum>,
+    /// Where the analysis is.
     state: AnalysisState,
 }
 
@@ -180,16 +318,27 @@ struct Shared {
 /// The analysis of a file in a thread of its own. Its frames can be read
 /// while it goes on; dropping it stops the thread.
 pub struct Analysis {
+    /// The file analyzed.
     pub path: PathBuf,
+    /// The frames and state, written by the thread, read by the display.
     shared: Arc<Mutex<Shared>>,
+    /// Set when the analysis is dropped, to stop the thread.
     cancel: Arc<AtomicBool>,
 }
 
 
 /// Run the calling thread, and the processes it starts (ffmpeg), at the
-/// lowest priority: the analysis must not take the CPU from mpv, whose
-/// sound would break up on a slow device. On Linux and Android the nice
-/// value is per thread, so the rest of tmms keeps its own.
+/// lowest priority.
+///
+/// Why: the analysis must not take the CPU from mpv, whose sound would break
+/// up on a slow device.
+///
+/// When: first thing in the thread of [`Analysis::start`].
+///
+/// How: sets the nice value of the calling thread to 19, the lowest
+/// priority; the processes it starts inherit it. On Linux and Android the
+/// nice value is per thread, so the rest of tmms keeps its own. A failure
+/// is ignored.
 fn lower_priority() {
     // SAFETY: plain system calls on the calling thread
     unsafe {
@@ -201,6 +350,28 @@ fn lower_priority() {
 
 
 impl Analysis {
+    /// Start analyzing the file at `path` in a thread of its own.
+    ///
+    /// Why: decoding a whole track takes seconds. The display must not wait
+    /// for it, and can show the frames as they come.
+    ///
+    /// When: by [`crate::app::App::analyze`] for the track that starts
+    /// playing, and by [`crate::app::App::analyze_ahead`] for the one that
+    /// will follow it.
+    ///
+    /// How: spawns a thread at the lowest priority ([`lower_priority`])
+    /// that runs [`analyze_file`]. After each decoded chunk, the thread
+    /// brings the shared copy up to date ([`Spectrum::catch_up`]). At the
+    /// end, it records the outcome as the [`AnalysisState`].
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - Audio file to analyze.
+    ///
+    /// # Returns
+    ///
+    /// The analysis, [`Running`](AnalysisState::Running). Dropping it stops
+    /// the thread.
     pub fn start(path: PathBuf) -> Self {
         let shared = Arc::new(Mutex::new(Shared { spectrum: None, state: AnalysisState::Running }));
         let cancel = Arc::new(AtomicBool::new(false));
@@ -227,17 +398,59 @@ impl Analysis {
     }
 
 
+    /// Tell where the analysis is.
+    ///
+    /// Why: the next track is analyzed only once the current one is done,
+    /// and a failure is reported to the user.
+    ///
+    /// When: by [`crate::app::App::analyze_ahead`], and by
+    /// [`crate::app::App::update_spectrum`] to report a failure.
+    ///
+    /// How: copies the shared state under the lock.
+    ///
+    /// # Returns
+    ///
+    /// A copy of the current state.
     pub fn state(&self) -> AnalysisState {
         self.lock().state.clone()
     }
 
 
     /// Call `f` with the frames analyzed so far, if any.
+    ///
+    /// Why: the frames are shared with the thread, behind a lock. A closure
+    /// holds the lock only while they are read, without copying them.
+    ///
+    /// When: at each frame of the analyzer, by
+    /// [`crate::app::App::update_spectrum`].
+    ///
+    /// How: calls `f` with the lock held.
+    ///
+    /// # Arguments
+    ///
+    /// * `f` - Reads the frames; gets `None` before the first decoded chunk.
+    ///
+    /// # Returns
+    ///
+    /// What `f` returns.
     pub fn with_spectrum<R>(&self, f: impl FnOnce(Option<&Spectrum>) -> R) -> R {
         f(self.lock().spectrum.as_ref())
     }
 
 
+    /// Lock the state shared with the thread.
+    ///
+    /// Why: a thread that panicked while holding the lock must not stop
+    /// the display.
+    ///
+    /// When: by [`state`](Self::state) and
+    /// [`with_spectrum`](Self::with_spectrum).
+    ///
+    /// How: takes the lock, recovering it when it is poisoned.
+    ///
+    /// # Returns
+    ///
+    /// The guard of the shared state; the lock is released when it drops.
     fn lock(&self) -> std::sync::MutexGuard<'_, Shared> {
         self.shared.lock().unwrap_or_else(|e| e.into_inner())
     }
@@ -245,6 +458,16 @@ impl Analysis {
 
 
 impl Drop for Analysis {
+    /// Stop the analysis thread.
+    ///
+    /// Why: an analysis no longer needed, another track playing, must not
+    /// keep using the CPU.
+    ///
+    /// When: as the [`Analysis`] is dropped, replaced by that of another
+    /// track or by none.
+    ///
+    /// How: sets the cancel flag. The thread sees it before its next chunk
+    /// and ends, killing ffmpeg if it was decoding with it.
     fn drop(&mut self) {
         self.cancel.store(true, Ordering::Relaxed);
     }
@@ -253,19 +476,44 @@ impl Drop for Analysis {
 
 /// Turns mono samples into frames of band levels, as they come.
 pub struct Analyzer {
+    /// Forward FFT of [`WINDOW`] samples.
     fft: Arc<dyn Fft<f32>>,
+    /// Hann window: the weight of each of the [`WINDOW`] samples, 0.0 to 1.0.
     hann: Vec<f32>,
-    /// FFT bin range [start, end) of each band, and its tilt in dB
+    /// FFT bin range [start, end) of each band.
     bands: Vec<(usize, usize)>,
+    /// Tilt of each band, in dB (see [`band_tilts`]).
     tilts: Vec<f32>,
-    /// Samples not yet consumed by a full window
+    /// Samples not yet consumed by a full window (mono, -1.0 to 1.0).
     pending: Vec<f32>,
+    /// Samples between the starts of two frames, as in the [`Spectrum`].
     hop: usize,
+    /// FFT buffer: the windowed samples, then their [`WINDOW`] bins.
     buffer: Vec<Complex<f32>>,
 }
 
 
 impl Analyzer {
+    /// Create an analyzer for the frames of `spectrum`.
+    ///
+    /// Why: the FFT plan, the window and the bins of the bands depend only
+    /// on the sample rate; they are computed once per track.
+    ///
+    /// When: by [`analyze_with_symphonia`] and [`analyze_with_ffmpeg`],
+    /// right after [`Spectrum::new`].
+    ///
+    /// How: plans a forward FFT of [`WINDOW`] samples, computes the Hann
+    /// window, then the bins ([`band_bins`]) and tilts ([`band_tilts`]) of
+    /// the bands at the sample rate of `spectrum`, whose hop it takes.
+    ///
+    /// # Arguments
+    ///
+    /// * `spectrum` - The spectrum the frames will go to; only its sample
+    ///   rate and hop are read.
+    ///
+    /// # Returns
+    ///
+    /// An analyzer without pending samples.
     pub fn new(spectrum: &Spectrum) -> Self {
         let fft = FftPlanner::new().plan_fft_forward(WINDOW);
         let hann = (0..WINDOW)
@@ -290,6 +538,23 @@ impl Analyzer {
 
     /// Analyze `samples` (mono, -1.0 to 1.0) following those given before,
     /// adding each frame completed to `spectrum`.
+    ///
+    /// Why: decoders hand samples in chunks of any size, while frames
+    /// overlap and need a whole window each.
+    ///
+    /// When: after each decoded chunk, by [`analyze_with_symphonia`] and
+    /// [`analyze_with_ffmpeg`].
+    ///
+    /// How: appends the samples to the pending ones. For each full window,
+    /// starting every hop samples, applies the Hann window, runs the FFT and
+    /// adds the [`levels`](Self::levels) as a frame. The samples the next
+    /// windows need stay pending.
+    ///
+    /// # Arguments
+    ///
+    /// * `samples` - The next mono samples, -1.0 to 1.0.
+    /// * `spectrum` - Gets the frames completed; the one given to
+    ///   [`new`](Self::new).
     pub fn push(&mut self, samples: &[f32], spectrum: &mut Spectrum) {
         self.pending.extend_from_slice(samples);
         let mut start = 0;
@@ -307,9 +572,19 @@ impl Analyzer {
     }
 
 
-    /// Band levels of the FFT now in `buffer`: the energy of each band (the
-    /// sum of its bins' power), in dB relative to a full-scale sine, tilted,
-    /// mapped from `FLOOR_DB`..`CEILING_DB` to 0..255.
+    /// Compute the band levels of the FFT now in `buffer`.
+    ///
+    /// Why: a frame keeps one level per band, not the bins of the FFT.
+    ///
+    /// When: by [`push`](Self::push), after each FFT.
+    ///
+    /// How: the energy of each band (the sum of its bins' power), in dB
+    /// relative to a full-scale sine, tilted, mapped from [`FLOOR_DB`] ..
+    /// [`CEILING_DB`] to 0..255.
+    ///
+    /// # Returns
+    ///
+    /// The [`BANDS`] levels, 0 to 255, lowest band first.
     fn levels(&self) -> [u8; BANDS] {
         // A full-scale sine peaks at WINDOW / 4 with a Hann window, its power
         // spread over 1.5 bins (the window's equivalent noise bandwidth)
@@ -327,7 +602,26 @@ impl Analyzer {
 }
 
 
-/// Frequency of the edge `i` (0 to `BANDS`) between the logarithmic bands.
+/// Compute the frequency of the edge `i` between the logarithmic bands.
+///
+/// Why: the bands are spread evenly over octaves, as hearing is, so the
+/// lows get as many bands as the highs.
+///
+/// When: by [`band_bins`] and [`band_tilts`], and by the tests.
+///
+/// How: [`LOW_HZ`] times the ratio of the top to [`LOW_HZ`], raised to
+/// `i` / [`BANDS`]. The top is [`HIGH_HZ`], or the Nyquist frequency when
+/// lower.
+///
+/// # Arguments
+///
+/// * `i` - Edge, 0 (the bottom of the lowest band) to [`BANDS`] (the top of
+///   the highest).
+/// * `sample_rate` - Sample rate of the samples, in Hz.
+///
+/// # Returns
+///
+/// The frequency of the edge, in Hz.
 fn band_edge_hz(i: usize, sample_rate: u32) -> f64 {
     let high = HIGH_HZ.min(f64::from(sample_rate) / 2.0);
 
@@ -335,8 +629,25 @@ fn band_edge_hz(i: usize, sample_rate: u32) -> f64 {
 }
 
 
-/// The tilt of each band, in dB: `TILT_DB_PER_OCTAVE` per octave from
-/// `TILT_PIVOT_HZ` to the band's center.
+/// Compute the tilt of each band, in dB: [`TILT_DB_PER_OCTAVE`] per octave
+/// from [`TILT_PIVOT_HZ`] to the band's center.
+///
+/// Why: music has less energy in the highs; untilted, they would hardly
+/// show.
+///
+/// When: by [`Analyzer::new`], and by the tests.
+///
+/// How: the center of a band is the geometric mean of its edges
+/// ([`band_edge_hz`]); its tilt grows with its octaves from the pivot.
+///
+/// # Arguments
+///
+/// * `sample_rate` - Sample rate of the samples, in Hz.
+///
+/// # Returns
+///
+/// The [`BANDS`] tilts, in dB, lowest band first: negative below
+/// [`TILT_PIVOT_HZ`], positive above.
 fn band_tilts(sample_rate: u32) -> Vec<f32> {
     (0..BANDS)
         .map(|i| {
@@ -348,9 +659,27 @@ fn band_tilts(sample_rate: u32) -> Vec<f32> {
 }
 
 
-/// FFT bin range [start, end) of each of the `BANDS` logarithmic bands from
-/// `LOW_HZ` to `HIGH_HZ` (or the Nyquist frequency). Every band gets at least
-/// one bin, so that low bands, narrower than a bin, still show something.
+/// Compute the FFT bin range [start, end) of each of the [`BANDS`]
+/// logarithmic bands from [`LOW_HZ`] to [`HIGH_HZ`] (or the Nyquist
+/// frequency).
+///
+/// Why: a band's energy is the sum of the power of its bins.
+///
+/// When: by [`Analyzer::new`], and by the tests.
+///
+/// How: each edge ([`band_edge_hz`]) is rounded to a bin, from 1 to
+/// [`WINDOW`] / 2. Every band gets at least one bin, so that low bands,
+/// narrower than a bin, still show something.
+///
+/// # Arguments
+///
+/// * `sample_rate` - Sample rate of the samples, in Hz; a bin is
+///   `sample_rate` / [`WINDOW`] Hz wide.
+///
+/// # Returns
+///
+/// The [`BANDS`] bin ranges, lowest band first, each holding bins from 1 to
+/// [`WINDOW`] / 2 - 1.
 fn band_bins(sample_rate: u32) -> Vec<(usize, usize)> {
     let bin_hz = f64::from(sample_rate) / WINDOW as f64;
     let last_bin = WINDOW / 2;
@@ -370,10 +699,30 @@ fn band_bins(sample_rate: u32) -> Vec<(usize, usize)> {
 
 /// Decode the audio file at `path` and analyze it, calling `progress` with
 /// the spectrum so far after each decoded chunk, until done or `cancel` is
-/// set. Returns the whole spectrum.
+/// set.
 ///
-/// Files that symphonia cannot open (Opus, WMA…) are decoded by the
-/// `ffmpeg` command instead, when it is installed.
+/// Why: the analyzer needs the spectrum of the whole track, frame by frame.
+///
+/// When: in the thread of [`Analysis::start`], and by the tests.
+///
+/// How: through [`analyze_with_fallback`]. Files that symphonia cannot open
+/// (Opus, WMA…) are decoded by the `ffmpeg` command instead, when it is
+/// installed.
+///
+/// # Arguments
+///
+/// * `path` - Audio file to analyze.
+/// * `cancel` - Stops the analysis before the next chunk once set.
+/// * `progress` - Called with the spectrum so far after each decoded chunk.
+///
+/// # Returns
+///
+/// The whole spectrum; only the frames done so far when cancelled.
+///
+/// # Errors
+///
+/// Why the file could not be decoded. When neither symphonia nor ffmpeg
+/// can open it, both reasons, separated by "; ".
 pub fn analyze_file(
     path: &Path,
     cancel: &AtomicBool,
@@ -383,6 +732,33 @@ pub fn analyze_file(
 }
 
 
+/// Analyze `path` with symphonia, or with the `ffmpeg` command when
+/// symphonia cannot open it.
+///
+/// Why: the name of the ffmpeg command is a parameter, so that the tests can
+/// give one that does not exist.
+///
+/// When: by [`analyze_file`] with "ffmpeg", and by the tests.
+///
+/// How: runs [`analyze_with_symphonia`]. On
+/// [`Unsupported`](Failure::Unsupported), runs [`analyze_with_ffmpeg`]; on
+/// [`Failed`](Failure::Failed), gives up.
+///
+/// # Arguments
+///
+/// * `path` - Audio file to analyze.
+/// * `cancel` - Stops the analysis before the next chunk once set.
+/// * `progress` - Called with the spectrum so far after each decoded chunk.
+/// * `ffmpeg` - Name or path of the ffmpeg command.
+///
+/// # Returns
+///
+/// The whole spectrum; only the frames done so far when cancelled.
+///
+/// # Errors
+///
+/// The reason symphonia failed on the way. When symphonia cannot open the
+/// file and ffmpeg fails too, both reasons, separated by "; ".
 fn analyze_with_fallback(
     path: &Path,
     cancel: &AtomicBool,
@@ -401,11 +777,42 @@ fn analyze_with_fallback(
 /// Why symphonia did not analyze a file: it cannot open it at all (another
 /// decoder may), or it failed on the way.
 enum Failure {
+    /// Symphonia cannot open the file at all: unknown format or codec, no
+    /// audio track, unknown sample rate. The message says why.
     Unsupported(String),
+    /// Symphonia failed on the way: the file cannot be opened or read, or
+    /// decoding fails. The message says why.
     Failed(String),
 }
 
 
+/// Decode `path` with symphonia and analyze it.
+///
+/// Why: symphonia decodes the common formats within tmms, without any
+/// other program.
+///
+/// When: by [`analyze_with_fallback`], first.
+///
+/// How: probes the format, with the file extension as a hint, and takes
+/// its first audio track. Each packet is decoded, its channels averaged to
+/// mono and pushed to the [`Analyzer`], then `progress` is called. A
+/// damaged packet is skipped; the end of the stream ends the analysis, as
+/// does `cancel`.
+///
+/// # Arguments
+///
+/// * `path` - Audio file to analyze.
+/// * `cancel` - Stops the analysis before the next packet once set.
+/// * `progress` - Called with the spectrum so far after each packet.
+///
+/// # Returns
+///
+/// The whole spectrum; only the frames done so far when cancelled.
+///
+/// # Errors
+///
+/// [`Failure::Unsupported`] when symphonia cannot open the file at all,
+/// [`Failure::Failed`] when it fails on the way.
 fn analyze_with_symphonia(
     path: &Path,
     cancel: &AtomicBool,
@@ -474,12 +881,39 @@ fn analyze_with_symphonia(
 
 /// Decode `path` with the `program` command (ffmpeg) to mono 32-bit float
 /// samples at `FFMPEG_RATE` on its output, and analyze them as they come.
+///
+/// Why: ffmpeg reads the formats symphonia does not (Opus, WMA…).
+///
+/// When: by [`analyze_with_fallback`], when symphonia cannot open the file.
+///
+/// How: reads the output of ffmpeg by blocks of 16 KiB, keeps the bytes of
+/// a sample split between two reads, and pushes the samples to the
+/// [`Analyzer`], then calls `progress`. Once `cancel` is set, ffmpeg is
+/// killed.
+///
+/// # Arguments
+///
+/// * `program` - Name or path of the ffmpeg command.
+/// * `path` - Audio file to analyze.
+/// * `cancel` - Stops the analysis before the next read once set.
+/// * `progress` - Called with the spectrum so far after each read.
+///
+/// # Returns
+///
+/// The whole spectrum; only the frames done so far when cancelled.
+///
+/// # Errors
+///
+/// "`program` not found" when the command is not installed. Otherwise the
+/// error of starting it or reading its output, or "could not decode the
+/// file" when it fails without a single frame.
 fn analyze_with_ffmpeg(
     program: &str,
     path: &Path,
     cancel: &AtomicBool,
     progress: &mut dyn FnMut(&Spectrum),
 ) -> Result<Spectrum, String> {
+    /// Sample rate ffmpeg converts the file to: 44 100 Hz.
     const FFMPEG_RATE: u32 = 44_100;
     let mut child = Command::new(program)
         .args(["-nostdin", "-loglevel", "error", "-i"])
@@ -578,6 +1012,7 @@ mod tests {
     }
 
 
+    /// The spectrum of `samples` at `rate` Hz, pushed in chunks of 1000
     fn analyze(samples: &[f32], rate: u32) -> Spectrum {
         let mut spectrum = Spectrum::new(rate);
         let mut analyzer = Analyzer::new(&spectrum);
