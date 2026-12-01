@@ -1,3 +1,9 @@
+//! Watching of a playlist source for changes on disk.
+//!
+//! [`SourceWatcher`] turns the events of the `notify` crate into a single
+//! question the main loop asks at each turn: has the source changed, and
+//! has it been quiet since?
+
 use notify::{Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::ffi::OsString;
 use std::path::Path;
@@ -5,8 +11,10 @@ use std::sync::mpsc::{channel, Receiver};
 use std::time::{Duration, Instant};
 
 
-/// Quiet time after the last change before reporting it, so that a burst of
-/// changes (an album being copied, an editor saving) is handled once.
+/// Quiet time after the last change before reporting it: 500 ms.
+///
+/// A burst of changes (an album being copied, an editor saving) is then
+/// handled once, after its last event, instead of once per event.
 const SETTLE: Duration = Duration::from_millis(500);
 
 
@@ -14,14 +22,41 @@ const SETTLE: Duration = Duration::from_millis(500);
 /// playlist or single track) through its parent directory, as editors often
 /// replace a file rather than write to it.
 pub struct SourceWatcher {
-    // Watching stops when this is dropped
+    /// The `notify` watcher; watching stops when it is dropped.
     _watcher: RecommendedWatcher,
+    /// One `()` per relevant event, sent from the thread of `notify`.
     events: Receiver<()>,
+    /// When the last change was seen, while it waits to be reported.
     pending_since: Option<Instant>,
 }
 
 
 impl SourceWatcher {
+    /// Start watching `source`.
+    ///
+    /// Why: a playlist follows its source, so that files added or removed
+    /// on disk show up without reloading it.
+    ///
+    /// When: once, as the collection or a playlist with a source is loaded
+    /// (unless `watch_playlist` is off).
+    ///
+    /// How: a directory is watched recursively. A file is watched through
+    /// its parent directory, keeping only the events that name it. Reads
+    /// (mpv playing a file) are ignored. Each remaining event sends a `()`
+    /// on a channel that [`changed`](Self::changed) drains.
+    ///
+    /// # Arguments
+    ///
+    /// * `source` - Directory, m3u playlist or single track to watch.
+    ///
+    /// # Returns
+    ///
+    /// The watcher, already watching. It stops when dropped.
+    ///
+    /// # Errors
+    ///
+    /// The error of `notify` when the watch cannot be set up, for instance
+    /// when `source` or its directory does not exist.
     pub fn new(source: &Path) -> notify::Result<Self> {
         let (tx, events) = channel();
         let (target, mode, only): (&Path, _, Option<OsString>) = if source.is_dir() {
@@ -52,7 +87,22 @@ impl SourceWatcher {
     }
 
 
-    /// Whether the source changed and has been quiet for `SETTLE` since.
+    /// Tell whether the source changed and has been quiet for [`SETTLE`]
+    /// since.
+    ///
+    /// Why: rereading the source is slow; it must happen once per burst of
+    /// changes, not once per event.
+    ///
+    /// When: at each turn of the main loop. It never waits.
+    ///
+    /// How: drains the pending events. Any event restarts the quiet time.
+    /// Once [`SETTLE`] has passed without event, the change is reported, and
+    /// forgotten.
+    ///
+    /// # Returns
+    ///
+    /// `true` once per burst of changes, at least [`SETTLE`] (500 ms) after
+    /// its last event; `false` otherwise.
     pub fn changed(&mut self) -> bool {
         if self.events.try_iter().count() > 0 {
             self.pending_since = Some(Instant::now());
