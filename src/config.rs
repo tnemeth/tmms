@@ -841,13 +841,14 @@ fn migration_hint(radios: &Path, legacy: &Path) -> Option<String> {
 /// [`radios_migration_hint`], [`load_config`] and [`themes_dir`].
 ///
 /// How: `$XDG_CONFIG_HOME`, or else `.config` in the home directory
-/// ([`dirs_home`]).
+/// ([`dirs_home`]). An empty `$XDG_CONFIG_HOME` counts as unset, as the
+/// XDG specification asks.
 ///
 /// # Returns
 ///
 /// The directory, whether it exists or not.
 fn dirs_config() -> PathBuf {
-    if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+    if let Some(xdg) = std::env::var("XDG_CONFIG_HOME").ok().filter(|s| !s.is_empty()) {
         PathBuf::from(xdg)
     } else {
         let mut home = dirs_home();

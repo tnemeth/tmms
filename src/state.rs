@@ -119,13 +119,14 @@ pub struct State {
 ///
 /// How: `$XDG_CONFIG_HOME/tmms/state.json`, or else
 /// `$HOME/.config/tmms/state.json`, with `/tmp` standing for an unset
-/// `$HOME`.
+/// `$HOME`. An empty `$XDG_CONFIG_HOME` counts as unset, as the XDG
+/// specification asks.
 ///
 /// # Returns
 ///
 /// The path of `state.json`, whether it exists or not.
 fn state_path() -> PathBuf {
-    let config_dir = if let Ok(xdg) = std::env::var("XDG_CONFIG_HOME") {
+    let config_dir = if let Some(xdg) = std::env::var("XDG_CONFIG_HOME").ok().filter(|s| !s.is_empty()) {
         PathBuf::from(xdg)
     } else {
         let home = std::env::var("HOME").unwrap_or_else(|_| "/tmp".to_string());
