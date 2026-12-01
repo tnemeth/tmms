@@ -678,8 +678,8 @@ empty, reported once as `No spectrum: …`.
 | `ESC` | search / command | Cancel, restore full list |
 | `ESC` | normal | Close the window, back to the playlist (`show(Shown::Playlist)`); a search is cancelled first |
 | `L` | normal | Prompt: load playlist or directory |
-| `S` | normal | Prompt: save playlist as .m3u |
-| `W` | normal | Prompt: save the selected tracks as .m3u, in playlist order; a message if none is selected |
+| `S` | normal | Prompt: save playlist as .m3u, starting with the path of the m3u file it was loaded from (`default_save_name`); another existing file asks `Overwrite name? (y/n)` first (`needs_overwrite_confirmation`, `App::overwrite`): `y` saves, any other key cancels |
+| `W` | normal | Prompt: save the selected tracks as .m3u, in playlist order, asking before it replaces an existing file; a message if none is selected |
 | `i` | normal | Prompt: insert file / dir / playlist at cursor |
 | `r` | normal | Shuffle playlist (Fisher-Yates) |
 | `s` | normal | Open the sort menu in the status line |

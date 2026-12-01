@@ -329,6 +329,9 @@ pub struct App {
     pub repeat: RepeatMode,
     /// Waiting for the key that picks the sort order, after `s`
     pub sort_menu: bool,
+    /// A save waits for `y`: the existing file it would replace, and what
+    /// to save
+    pub overwrite: Option<(PathBuf, CommandAction)>,
     /// The configuration, as read at startup.
     pub config: Config,
     /// Highlighted entry of the genre list shown while typing a genre
@@ -927,6 +930,7 @@ impl App {
             volume: None,
             repeat: RepeatMode::Off,
             sort_menu: false,
+            overwrite: None,
             config,
             genre_pick: 0,
             command_mode: false,
@@ -2927,9 +2931,31 @@ impl App {
     /// * `prompt` - Shown before the typed text, such as "Search: ".
     /// * `action` - What Enter does with the text.
     fn enter_command_mode(&mut self, prompt: &str, action: CommandAction) {
+        self.enter_command_mode_with(prompt, action, "");
+    }
+
+
+    /// Open the command line with `prompt`, for `action`, the text
+    /// already typed.
+    ///
+    /// Why: saving proposes the name of the file the playlist came from;
+    /// the listener edits it or presses Enter.
+    ///
+    /// When: from [`run`](Self::run), on `S`, and by
+    /// [`enter_command_mode`](Self::enter_command_mode).
+    ///
+    /// How: as [`enter_command_mode`](Self::enter_command_mode), with
+    /// `initial` in the buffer.
+    ///
+    /// # Arguments
+    ///
+    /// * `prompt` - Shown before the typed text, such as "Save: ".
+    /// * `action` - What Enter does with the text.
+    /// * `initial` - The text to start from; empty for none.
+    fn enter_command_mode_with(&mut self, prompt: &str, action: CommandAction, initial: &str) {
         self.command_mode = true;
         self.command_prompt = prompt.to_string();
-        self.command_buffer = String::new();
+        self.command_buffer = initial.to_string();
         self.command_action = action;
         curs_set(ncurses::CURSOR_VISIBILITY::CURSOR_VISIBLE);
         timeout(-1);
@@ -2956,6 +2982,73 @@ impl App {
     }
 
 
+    /// Write the list or the selection of the list shown to `path`, as m3u.
+    ///
+    /// Why: one place saves, whether the file was free or the overwrite
+    /// was confirmed.
+    ///
+    /// When: by [`process_command`](Self::process_command) and
+    /// [`handle_overwrite_input`](Self::handle_overwrite_input).
+    ///
+    /// How: with [`CommandAction::SavePlaylist`] saves every track, with
+    /// [`CommandAction::SaveSelection`] the selected ones in list order
+    /// ([`playlist::save_m3u`]). Reports the file saved, or the error.
+    ///
+    /// # Arguments
+    ///
+    /// * `action` - What to save; any other action does nothing.
+    /// * `path` - The file to write, replaced if it exists.
+    fn save_to(&mut self, action: &CommandAction, path: &Path) {
+        match action {
+            CommandAction::SavePlaylist => {
+                match playlist::save_m3u(path, &self.list.tracks) {
+                    Ok(_) => self.info(format!("Saved {}", file_name(path))),
+                    Err(e) => self.error(format!("Error: {}", e)),
+                }
+            }
+            CommandAction::SaveSelection => {
+                let tracks: Vec<&Track> = self.list.tracks.iter()
+                    .enumerate()
+                    .filter(|(i, _)| self.list.selected.contains(i))
+                    .map(|(_, t)| t)
+                    .collect();
+
+                match playlist::save_m3u(path, tracks.iter().copied()) {
+                    Ok(_) => self.info(format!("Saved {} ({} tracks)", file_name(path), tracks.len())),
+                    Err(e) => self.error(format!("Error: {}", e)),
+                }
+            }
+            _ => {}
+        }
+    }
+
+
+    /// Take the key after the question about replacing a file: `y`
+    /// saves; any other key cancels.
+    ///
+    /// Why: saving over an existing file loses it; the listener must say
+    /// so.
+    ///
+    /// When: by [`run`](Self::run), for the key following the question
+    /// ([`overwrite`](Self::overwrite)).
+    ///
+    /// How: takes the pending save, then writes it ([`save_to`](Self::save_to))
+    /// on `y` or `Y`, else reports `Not saved`.
+    ///
+    /// # Arguments
+    ///
+    /// * `ch` - The key, as an ncurses key code.
+    fn handle_overwrite_input(&mut self, ch: i32) {
+        let Some((path, action)) = self.overwrite.take() else { return };
+
+        if ch == 'y' as i32 || ch == 'Y' as i32 {
+            self.save_to(&action, &path);
+        } else {
+            self.info("Not saved");
+        }
+    }
+
+
     /// Do what the command line was opened for, with the typed text.
     ///
     /// Why: one place runs each [`CommandAction`] once its text is typed.
@@ -2964,7 +3057,8 @@ impl App {
     /// [`handle_command_input`](Self::handle_command_input).
     ///
     /// How: closes the command line, then by action: loads the playlist,
-    /// saves the list or the selection as m3u, inserts tracks at the
+    /// saves the list or the selection as m3u (after asking, when the file
+    /// exists and is not the one the playlist came from), inserts tracks at the
     /// cursor (the playing and selected tracks following, the sort
     /// order broken), searches, or filters by genre or year. An empty
     /// genre or year lifts that filter; other empty prompts cancel.
@@ -2998,25 +3092,20 @@ impl App {
                     self.info(format!("Path not found: {}", input));
                 }
             }
-            CommandAction::SavePlaylist => {
+            CommandAction::SavePlaylist | CommandAction::SaveSelection => {
                 let path = PathBuf::from(&input);
+                // The file the playlist came from is the name proposed:
+                // saving there is no surprise. A selection is not the
+                // playlist, so it always asks.
+                let own = match action {
+                    CommandAction::SavePlaylist => default_save_name(self.shown, &self.list),
+                    _ => None,
+                };
 
-                match playlist::save_m3u(&path, &self.list.tracks) {
-                    Ok(_) => self.info(format!("Saved {}", file_name(&path))),
-                    Err(e) => self.error(format!("Error: {}", e)),
-                }
-            }
-            CommandAction::SaveSelection => {
-                let path = PathBuf::from(&input);
-                let tracks: Vec<&Track> = self.list.tracks.iter()
-                    .enumerate()
-                    .filter(|(i, _)| self.list.selected.contains(i))
-                    .map(|(_, t)| t)
-                    .collect();
-
-                match playlist::save_m3u(&path, tracks.iter().copied()) {
-                    Ok(_) => self.info(format!("Saved {} ({} tracks)", file_name(&path), tracks.len())),
-                    Err(e) => self.error(format!("Error: {}", e)),
+                if needs_overwrite_confirmation(&path, own.as_deref()) {
+                    self.overwrite = Some((path, action));
+                } else {
+                    self.save_to(&action, &path);
                 }
             }
             CommandAction::InsertFile => {
@@ -3134,8 +3223,12 @@ impl App {
         // A message shows over the search reminder, which comes back once
         // the message is gone
         let search_hint;
+        let overwrite_question;
         let cmd_line = if self.sort_menu {
             SORT_MENU
+        } else if let Some((path, _)) = &self.overwrite {
+            overwrite_question = format!("Overwrite {}? (y/n)", file_name(path));
+            overwrite_question.as_str()
         } else if let Some(status) = &self.status {
             status.text.as_str()
         } else if self.list.search_mode && !self.list.search_query.is_empty() {
@@ -3341,6 +3434,11 @@ impl App {
                 continue;
             }
 
+            if self.overwrite.is_some() {
+                self.handle_overwrite_input(ch);
+                continue;
+            }
+
             if self.sort_menu {
                 self.handle_sort_menu_input(ch);
                 continue;
@@ -3395,7 +3493,11 @@ impl App {
                 }
                 // S: save playlist
                 x if x == 'S' as i32 => {
-                    self.enter_command_mode("Save: ", CommandAction::SavePlaylist);
+                    let name = default_save_name(self.shown, &self.list)
+                        .map(|p| p.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+
+                    self.enter_command_mode_with("Save: ", CommandAction::SavePlaylist, &name);
                 }
                 // W: save the selected tracks, in playlist order
                 x if x == 'W' as i32 => {
@@ -4100,6 +4202,57 @@ fn not_for_the_collection(ch: i32) -> bool {
 }
 
 
+/// Give the name to propose when saving the list shown.
+///
+/// Why: a playlist loaded from an m3u file is saved back to it, unless the
+/// listener types another name.
+///
+/// When: by [`App::run`] on `S`, and by [`App::process_command`] to tell
+/// that file from another.
+///
+/// How: the absolute path `list` was loaded from, when the playlist is
+/// shown and that path is an `.m3u` file. A directory, a single track, the
+/// collection and an emptied list have none.
+///
+/// # Arguments
+///
+/// * `shown` - Which list `list` is.
+/// * `list` - The list shown.
+///
+/// # Returns
+///
+/// The path of the m3u file; `None` when there is nothing to propose.
+fn default_save_name(shown: Shown, list: &ListState) -> Option<PathBuf> {
+    if shown != Shown::Playlist {
+        return None;
+    }
+    list.playlist_path.clone()
+        .filter(|p| p.extension().is_some_and(|e| e == "m3u"))
+}
+
+
+/// Tell whether saving to `path` must be confirmed.
+///
+/// Why: saving replaces a file, whose content is lost.
+///
+/// When: by [`App::process_command`], once the name is typed.
+///
+/// How: an existing `path` needs it, except the file the playlist came
+/// from (`own`), compared as absolute paths.
+///
+/// # Arguments
+///
+/// * `path` - The file to write, as typed.
+/// * `own` - The file proposed, when there is one.
+///
+/// # Returns
+///
+/// `true` when the file exists and is not `own`.
+fn needs_overwrite_confirmation(path: &Path, own: Option<&Path>) -> bool {
+    path.exists() && !own.is_some_and(|o| o == absolute(path))
+}
+
+
 /// Find where `playing` is in `tracks`.
 ///
 /// Why: a track tried is a copy of the collection's track; its place gives
@@ -4556,6 +4709,37 @@ mod tests {
         assert!(!follows_collection(Some(Path::new("/m/list.m3u")), music), "a file");
         assert!(!follows_collection(Some(Path::new("/m/Jazz")), music), "another directory");
         assert!(!follows_collection(Some(Path::new("/m")), None), "no collection");
+    }
+
+
+    #[test]
+    fn an_m3u_playlist_proposes_its_own_name() {
+        let mut list = ListState::default();
+
+        assert_eq!(default_save_name(Shown::Playlist, &list), None, "nothing loaded");
+        list.playlist_path = Some(PathBuf::from("/m/mine.m3u"));
+        assert_eq!(default_save_name(Shown::Playlist, &list), Some(PathBuf::from("/m/mine.m3u")));
+        assert_eq!(default_save_name(Shown::Collection, &list), None, "the collection");
+        list.playlist_path = Some(PathBuf::from("/m/albums"));
+        assert_eq!(default_save_name(Shown::Playlist, &list), None, "a directory");
+    }
+
+
+    #[test]
+    fn only_another_existing_file_is_confirmed() {
+        let dir = std::env::temp_dir().join(format!("tmms-overwrite-{}", std::process::id()));
+        let mine = dir.join("mine.m3u");
+        let other = dir.join("other.m3u");
+
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(&mine, "#EXTM3U\n").unwrap();
+        std::fs::write(&other, "#EXTM3U\n").unwrap();
+
+        assert!(!needs_overwrite_confirmation(&mine, Some(&mine)), "its own file");
+        assert!(needs_overwrite_confirmation(&other, Some(&mine)), "another one");
+        assert!(needs_overwrite_confirmation(&mine, None), "no name proposed");
+        assert!(!needs_overwrite_confirmation(&dir.join("new.m3u"), None), "a free name");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
 

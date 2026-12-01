@@ -199,10 +199,17 @@ Load a playlist, a directory or a single file.
 Insert a file, directory or playlist at the cursor.
 .TP
 .B S
-Save the playlist as .m3u.
+Save the playlist as .m3u. A playlist loaded from an .m3u file starts the
+prompt with the path of that file, to save it back. Any other existing file
+is replaced only after
+.BR "Overwrite name? (y/n)" :
+.B y
+saves, any other key cancels.
 .TP
 .B W
-Save the selected tracks as .m3u.
+Save the selected tracks as .m3u; an existing file is replaced only after
+confirmation, as for
+.BR S .
 .TP
 .B Space
 Select / unselect the track at the cursor, and move down. When tracks are
