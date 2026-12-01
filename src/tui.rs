@@ -1496,10 +1496,8 @@ impl Tui {
     /// Why: the help scrolls when the keys do not all fit.
     ///
     /// When: by [`help_max_scroll`](Self::help_max_scroll) and
-    /// [`draw_help`](Self::draw_help); by the app for its page moves
-    /// ([`crate::app::App::handle_help_input`], and the playlist's
-    /// [`crate::app::App::move_cursor_page_up`] and
-    /// [`crate::app::App::move_cursor_page_down`]).
+    /// [`draw_help`](Self::draw_help); by the app for its page moves in
+    /// the help ([`crate::app::App::handle_help_input`]).
     ///
     /// How: the screen rows less 2 rows for the box borders.
     ///

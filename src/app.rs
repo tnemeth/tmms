@@ -2339,8 +2339,8 @@ impl App {
     ///
     /// When: by [`clamp_scroll`](Self::clamp_scroll), the centering of
     /// [`resume_session`](Self::resume_session), [`show`](Self::show) and
-    /// [`jump_to_playing`](Self::jump_to_playing), and the paging of the
-    /// genre list.
+    /// [`jump_to_playing`](Self::jump_to_playing), Page Up and Page Down,
+    /// and the paging of the genre list.
     ///
     /// How: asks the [`Tui`], the analyzer taking room when shown.
     ///
@@ -2748,13 +2748,13 @@ impl App {
     ///
     /// How: steps back a page in
     /// [`filtered_indices`](Self::filtered_indices), stopping at the first
-    /// one, then scrolls. A page is the rows of the key help
-    /// ([`Tui::help_visible_lines`]), at least 1.
+    /// one, then scrolls. A page is the rows of the list view
+    /// ([`playlist_height`](Self::playlist_height)), at least 1.
     fn move_cursor_page_up(&mut self) {
         let indices = self.filtered_indices();
 
         if indices.is_empty() { return; }
-        let page = self.tui.help_visible_lines().max(1);
+        let page = self.playlist_height().max(1);
         let pos = indices.iter().position(|&i| i == self.list.cursor).unwrap_or(0);
         let new_pos = pos.saturating_sub(page);
         self.list.cursor = indices[new_pos];
@@ -2771,13 +2771,13 @@ impl App {
     ///
     /// How: steps forward a page in
     /// [`filtered_indices`](Self::filtered_indices), stopping at the last
-    /// one, then scrolls. A page is the rows of the key help
-    /// ([`Tui::help_visible_lines`]), at least 1.
+    /// one, then scrolls. A page is the rows of the list view
+    /// ([`playlist_height`](Self::playlist_height)), at least 1.
     fn move_cursor_page_down(&mut self) {
         let indices = self.filtered_indices();
 
         if indices.is_empty() { return; }
-        let page = self.tui.help_visible_lines().max(1);
+        let page = self.playlist_height().max(1);
         let pos = indices.iter().position(|&i| i == self.list.cursor).unwrap_or(0);
         let new_pos = (pos + page).min(indices.len() - 1);
         self.list.cursor = indices[new_pos];
