@@ -1,11 +1,35 @@
 //! Records the git branch, commit and working tree state of the sources for
 //! `tmms --version`; "unknown" when git or the repository is not there (a
 //! source archive, say).
+//!
+//! They reach the code as the compile-time environment variables
+//! `TMMS_GIT_BRANCH`, `TMMS_GIT_COMMIT` and `TMMS_GIT_STATE`, read by
+//! `version` in `src/main.rs`.
 
 use std::path::Path;
 use std::process::Command;
 
 
+/// Run git with `args` and return its trimmed standard output.
+///
+/// Why: each piece of the version string is one git query, and any of them
+/// may fail outside a repository.
+///
+/// When: three times from [`main`], for the branch, the commit and the
+/// working tree state.
+///
+/// How: runs `git` in the current directory (the package root under
+/// cargo), and keeps its standard output, lossily decoded as UTF-8 and
+/// trimmed, only when it exits with success.
+///
+/// # Arguments
+///
+/// * `args` - Arguments given to `git`, subcommand first.
+///
+/// # Returns
+///
+/// The trimmed standard output; `None` when git cannot be run or exits
+/// with a failure status (no repository, say).
 fn git(args: &[&str]) -> Option<String> {
     let output = Command::new("git").args(args).output().ok()?;
 
@@ -13,6 +37,19 @@ fn git(args: &[&str]) -> Option<String> {
 }
 
 
+/// Record the git branch, commit and state, and tell cargo when to do it
+/// again.
+///
+/// Why: `tmms --version` tells which sources a binary was built from.
+///
+/// When: by cargo, before compiling the crate, and again whenever one of
+/// the watched paths changes.
+///
+/// How: asks [`git`] for the branch ("detached" on a detached HEAD), the
+/// short commit and whether tracked files have changes ("clean" or
+/// "dirty"), each "unknown" when git fails. Prints them as `cargo:rustc-env`
+/// lines, then a `cargo:rerun-if-changed` line for each existing path among
+/// the git metadata and the sources.
 fn main() {
     let branch = match git(&["rev-parse", "--abbrev-ref", "HEAD"]) {
         Some(b) if b == "HEAD" => "detached".to_string(),
