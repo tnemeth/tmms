@@ -1,3 +1,9 @@
+//! Tracks, and the playlists made of them.
+//!
+//! Reads playlist sources (a directory, an m3u playlist, a single file) and
+//! the tags of their files into [`Track`]s, reads the radio stations, saves
+//! m3u playlists, and sorts, shuffles or restores the order of a playlist.
+
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
 use std::collections::{HashMap, VecDeque};
@@ -5,19 +11,30 @@ use std::path::{Path, PathBuf};
 use walkdir::WalkDir;
 
 
+/// Extensions of the audio files a directory scan keeps, compared in
+/// lowercase.
 const AUDIO_EXTS: &[&str] = &["mp3", "flac", "ogg", "wav", "m4a", "opus", "aac", "wma"];
 
 
+/// One entry of a playlist: an audio file, or a radio stream.
 #[derive(Debug, Clone)]
 pub struct Track {
+    /// Path of the file, or URL of the stream (see [`is_stream`]).
     pub path: PathBuf,
+    /// Title, from the tags, else from `#EXTINF` or the file name; the name
+    /// of the station for a stream.
     pub title: String,
+    /// Artist, empty if unknown.
     pub artist: String,
+    /// Album, empty if unknown.
     pub album: String,
+    /// Genre, empty if unknown.
     pub genre: String,
+    /// Year of release, None if unknown.
     pub year: Option<u32>,
-    /// Position of the track on its album
+    /// Position of the track on its album, from 1; None if unknown.
     pub track_number: Option<u32>,
+    /// Length in seconds; 0 when unknown, and for a stream.
     pub duration_secs: f64,
 }
 
@@ -25,17 +42,37 @@ pub struct Track {
 /// What a file's tags gave us. Empty or None fields mean "not tagged".
 #[derive(Default)]
 struct TrackMeta {
+    /// Title tag.
     title: String,
+    /// Artist tag.
     artist: String,
+    /// Album tag.
     album: String,
+    /// Genre tag.
     genre: String,
+    /// Year tag, or else the year of the recording date.
     year: Option<u32>,
+    /// Track number tag: position on the album, from 1.
     track_number: Option<u32>,
+    /// Length of the audio in seconds, 0 when unreadable.
     duration_secs: f64,
 }
 
 
 impl Track {
+    /// Name the track as the playlist shows it.
+    ///
+    /// Why: the title alone is ambiguous across artists.
+    ///
+    /// When: by the playlist view of [`crate::tui`], by the search of
+    /// [`crate::app::App`], and by [`save_m3u`] for the `#EXTINF` lines.
+    ///
+    /// How: "Artist - Title", or the title alone when the artist is
+    /// unknown.
+    ///
+    /// # Returns
+    ///
+    /// The display name, which [`split_display`] splits back.
     pub fn display_name(&self) -> String {
         if !self.artist.is_empty() {
             format!("{} - {}", self.artist, self.title)
@@ -45,6 +82,18 @@ impl Track {
     }
 
 
+    /// Format the length of the track.
+    ///
+    /// Why: the playlist shows each length in a fixed width.
+    ///
+    /// When: by the playlist view of [`crate::tui`].
+    ///
+    /// How: whole minutes and seconds, the fraction dropped.
+    ///
+    /// # Returns
+    ///
+    /// "MM:SS", "00:00" for a stream or an unknown length; minutes go past
+    /// 99 without wrapping (more digits).
     pub fn duration_str(&self) -> String {
         let secs = self.duration_secs as u64;
 
@@ -53,6 +102,23 @@ impl Track {
 }
 
 
+/// Read the tags and the length of an audio file.
+///
+/// Why: titles, artists and the rest come from the tags.
+///
+/// When: by [`load_entries`], for each entry, on its worker threads.
+///
+/// How: reads the file with `lofty`, taking its primary tag, or else its
+/// first one.
+///
+/// # Arguments
+///
+/// * `path` - Path of the audio file.
+///
+/// # Returns
+///
+/// What the tags gave; all empty when the file cannot be read (a stream,
+/// a missing file, an unknown format).
 fn read_metadata(path: &Path) -> TrackMeta {
     use lofty::{Accessor, AudioFile, ItemKey, TaggedFileExt, read_from_path};
 
@@ -83,6 +149,23 @@ fn read_metadata(path: &Path) -> TrackMeta {
 }
 
 
+/// Guess the title and the artist of an untagged file from its name.
+///
+/// Why: an untagged file must still show something meaningful.
+///
+/// When: by [`build_track`], for a file with no title tag that does not
+/// come from an m3u playlist.
+///
+/// How: splits the file stem at its first " - ", as in "Artist -
+/// Title.mp3"; without one, the whole stem is the title.
+///
+/// # Arguments
+///
+/// * `path` - Path of the file.
+///
+/// # Returns
+///
+/// (title, artist), the artist empty when the name holds none.
 fn fallback_title_artist(path: &Path) -> (String, String) {
     let stem = path.file_stem()
         .and_then(|s| s.to_str())
@@ -101,6 +184,21 @@ fn fallback_title_artist(path: &Path) -> (String, String) {
 
 
 /// Split an `#EXTINF` display string ("artist - title") into (title, artist).
+///
+/// Why: an m3u playlist names its tracks as [`Track::display_name`] does,
+/// which can fill in for missing tags.
+///
+/// When: by [`build_track`], for an entry with `#EXTINF` data.
+///
+/// How: splits at the first " - "; without one, it is all title.
+///
+/// # Arguments
+///
+/// * `display` - Display name of the `#EXTINF` line.
+///
+/// # Returns
+///
+/// (title, artist), the artist empty when `display` holds none.
 fn split_display(display: &str) -> (String, String) {
     match display.find(" - ") {
         Some(idx) => (display[idx + 3..].to_string(), display[..idx].to_string()),
@@ -109,10 +207,27 @@ fn split_display(display: &str) -> (String, String) {
 }
 
 
-/// Build a track from its tags. `ext_info` carries the duration and display
-/// name of the `#EXTINF` line when the track comes from an m3u playlist: tags
-/// win, `#EXTINF` fills the gaps. Without it, an untitled file falls back to
-/// its file name.
+/// Build a track from its tags.
+///
+/// Why: tags may be missing; the playlist line or the file name then
+/// fills in.
+///
+/// When: by [`load_entries`], for each entry, once its tags are read.
+///
+/// How: tags win, `#EXTINF` fills the gaps (title, artist, length).
+/// Without `#EXTINF`, an untitled file falls back to its file name, with
+/// [`fallback_title_artist`].
+///
+/// # Arguments
+///
+/// * `path` - Path of the file.
+/// * `meta` - What the tags of the file gave.
+/// * `ext_info` - Duration (seconds) and display name of the `#EXTINF` line
+///   when the track comes from an m3u playlist, None otherwise.
+///
+/// # Returns
+///
+/// The track.
 fn build_track(path: PathBuf, meta: TrackMeta, ext_info: Option<(f64, String)>) -> Track {
     let TrackMeta { mut title, mut artist, album, genre, year, track_number, mut duration_secs } = meta;
 
@@ -144,12 +259,27 @@ fn build_track(path: PathBuf, meta: TrackMeta, ext_info: Option<(f64, String)>) 
 
 
 /// One playlist entry waiting for its tags: a path plus the `#EXTINF` data
-/// when it came from an m3u file.
+/// (duration in seconds, display name) when it came from an m3u file.
 pub type Entry = (PathBuf, Option<(f64, String)>);
 
 
-/// Threads to use for tag reading. Tag reading is I/O bound and independent
-/// per file, so it scales with the number of cores up to a sane cap.
+/// Count the threads to use for tag reading.
+///
+/// Why: tag reading is I/O bound and independent per file, so it scales
+/// with the number of cores up to a sane cap.
+///
+/// When: by [`load_entries`], before it splits the work.
+///
+/// How: the number of cores, 1 if unknown, capped at 8 and at the number
+/// of entries.
+///
+/// # Arguments
+///
+/// * `entries` - Number of entries to read.
+///
+/// # Returns
+///
+/// The thread count, 1 to 8.
 fn worker_count(entries: usize) -> usize {
     let cpus = std::thread::available_parallelism()
         .map(|n| n.get())
@@ -160,6 +290,30 @@ fn worker_count(entries: usize) -> usize {
 
 
 /// Read the tags of every entry, in parallel, preserving the input order.
+///
+/// Why: reading the tags of a large collection one file at a time is slow.
+///
+/// When: as a playlist or the collection is loaded, as a session is
+/// resumed, and for the files added or modified in a watched source (see
+/// [`crate::app::App`]); through [`load_playlist`] for an inserted file.
+///
+/// How: splits the entries into one chunk per worker (see
+/// [`worker_count`]), each read on a scoped thread with [`read_metadata`]
+/// and [`build_track`], then joins the chunks in order. With one worker,
+/// reads them on the calling thread.
+///
+/// # Arguments
+///
+/// * `entries` - The entries to read, from [`source_entries`] for
+///   instance.
+///
+/// # Returns
+///
+/// One track per entry, in the order of `entries`.
+///
+/// # Panics
+///
+/// If a tag reader thread panics.
 pub fn load_entries(entries: Vec<Entry>) -> Vec<Track> {
     let workers = worker_count(entries.len());
     let read_entry = |(path, ext): &Entry| {
@@ -188,7 +342,23 @@ pub fn load_entries(entries: Vec<Entry>) -> Vec<Track> {
 }
 
 
-/// The audio files under `dir`, sorted by path.
+/// List the audio files under `dir`, sorted by path.
+///
+/// Why: a directory is a playlist of the audio files it holds.
+///
+/// When: by [`source_entries`], for a directory source.
+///
+/// How: walks `dir` recursively, following links, keeps the files whose
+/// extension is in [`AUDIO_EXTS`], whatever its case, skips unreadable
+/// entries, and sorts with [`cmp_paths`].
+///
+/// # Arguments
+///
+/// * `dir` - Directory to scan.
+///
+/// # Returns
+///
+/// The entries, without `#EXTINF` data; empty if `dir` holds no audio file.
 fn scan_directory(dir: &Path) -> Vec<Entry> {
     let mut paths: Vec<PathBuf> = WalkDir::new(dir)
         .follow_links(true)
@@ -210,9 +380,25 @@ fn scan_directory(dir: &Path) -> Vec<Entry> {
 }
 
 
-/// Order of two paths, directory by directory, each name compared as a tag
-/// value (`cmp_text`): the order of `ls`, whatever the case, accents or
-/// punctuation.
+/// Compare two paths, directory by directory.
+///
+/// Why: a directory must list in the order of `ls`, whatever the case,
+/// accents or punctuation.
+///
+/// When: by [`scan_directory`], to sort the files it found.
+///
+/// How: compares the names component by component, each as a tag value
+/// ([`cmp_text`]); a path that is a prefix of the other comes first. Paths
+/// equal so far are ordered by their raw bytes, so that the order is total.
+///
+/// # Arguments
+///
+/// * `a` - First path.
+/// * `b` - Second path.
+///
+/// # Returns
+///
+/// The order of `a` relative to `b`.
 fn cmp_paths(a: &Path, b: &Path) -> Ordering {
     let names = |p: &Path| p.components()
         .map(|c| c.as_os_str().to_string_lossy().into_owned())
@@ -227,7 +413,24 @@ fn cmp_paths(a: &Path, b: &Path) -> Ordering {
 }
 
 
-/// The entries of an m3u playlist, in order.
+/// Read the entries of an m3u playlist, in order.
+///
+/// Why: an m3u file is a playlist source, and its `#EXTINF` lines can fill
+/// in for missing tags.
+///
+/// When: by [`source_entries`], for a source ending in `.m3u`.
+///
+/// How: skips blank lines and `#EXTM3U`, keeps the last
+/// `#EXTINF:duration,display` line for the next path, ignores other `#`
+/// lines. A relative path is taken from the directory of the playlist.
+///
+/// # Arguments
+///
+/// * `path` - Path of the m3u file.
+///
+/// # Returns
+///
+/// The entries; empty when the file cannot be read.
 fn parse_m3u(path: &Path) -> Vec<Entry> {
     let content = match std::fs::read_to_string(path) {
         Ok(c) => c,
@@ -265,6 +468,25 @@ fn parse_m3u(path: &Path) -> Vec<Entry> {
 }
 
 
+/// Save tracks as an extended m3u playlist.
+///
+/// Why: a playlist, or its selection, can be kept and loaded again.
+///
+/// When: as the user saves the playlist or the selection, from the command
+/// line of [`crate::app::App`].
+///
+/// How: writes `#EXTM3U`, then for each track an `#EXTINF` line (length in
+/// whole seconds, [`Track::display_name`]) and its path. An existing file
+/// is replaced.
+///
+/// # Arguments
+///
+/// * `path` - Path of the m3u file to write.
+/// * `tracks` - The tracks, in playlist order.
+///
+/// # Errors
+///
+/// The I/O error when the file cannot be created or written.
 pub fn save_m3u<'a>(path: &Path, tracks: impl IntoIterator<Item = &'a Track>) -> std::io::Result<()> {
     use std::io::Write;
     let mut f = std::fs::File::create(path)?;
@@ -280,8 +502,25 @@ pub fn save_m3u<'a>(path: &Path, tracks: impl IntoIterator<Item = &'a Track>) ->
 }
 
 
-/// The entries of a playlist source: the audio files of a directory, the
-/// entries of an m3u playlist, or a single file. Tags are not read.
+/// List the entries of a playlist source. Tags are not read.
+///
+/// Why: listing is quick, reading tags is not; the caller can compare the
+/// entries with what it has, and read the tags of the new ones only.
+///
+/// When: as a playlist or the collection is loaded, as a watched source
+/// changes, and as the order of the source is restored (see
+/// [`crate::app::App`]); through [`load_playlist`] for an inserted file.
+///
+/// How: a directory gives its audio files ([`scan_directory`]), a `.m3u`
+/// file its entries ([`parse_m3u`]); any other path is a single file.
+///
+/// # Arguments
+///
+/// * `source` - Directory, m3u playlist or single track.
+///
+/// # Returns
+///
+/// The entries, in the order of the source.
 pub fn source_entries(source: &Path) -> Vec<Entry> {
     if source.is_dir() {
         scan_directory(source)
@@ -294,14 +533,43 @@ pub fn source_entries(source: &Path) -> Vec<Entry> {
 }
 
 
+/// Read a playlist source into tracks.
+///
+/// Why: inserting a file or a playlist needs its tracks at once.
+///
+/// When: as the user inserts a file, directory or playlist with `i`.
+///
+/// How: [`source_entries`], then [`load_entries`].
+///
+/// # Arguments
+///
+/// * `source` - Directory, m3u playlist or single track.
+///
+/// # Returns
+///
+/// The tracks, in the order of the source.
 pub fn load_playlist(source: &Path) -> Vec<Track> {
     load_entries(source_entries(source))
 }
 
 
-/// Whether `path` is a stream URL ("https://…") rather than a file: it
-/// starts with a scheme, a letter then letters, digits, `+`, `-` or `.`,
-/// followed by "://".
+/// Tell whether `path` is a stream URL ("https://…") rather than a file.
+///
+/// Why: a stream cannot be read ahead nor checked on disk.
+///
+/// When: by [`crate::app::App`], before analyzing a track, and as a saved
+/// session is restored, to keep its streams although they are no files.
+///
+/// How: it starts with a scheme, a letter then letters, digits, `+`, `-`
+/// or `.`, followed by "://".
+///
+/// # Arguments
+///
+/// * `path` - Path or URL of a track.
+///
+/// # Returns
+///
+/// `true` for a stream URL, `false` for a file or a non-Unicode path.
 pub fn is_stream(path: &Path) -> bool {
     let Some(text) = path.to_str() else { return false };
     let Some((scheme, _)) = text.split_once("://") else { return false };
@@ -311,17 +579,55 @@ pub fn is_stream(path: &Path) -> bool {
 }
 
 
-/// The radio stations of a radios.rc file, in the order of the file. Each
-/// `[section]` with a `stream` key is a station, titled by its `station` key
-/// or else by its URL. Other keys are ignored: the file belongs to other
-/// applications too, and tmms never writes it. Older versions of radio wrote
-/// it with Python's configparser, which writes `%` as `%%`. A `[DEFAULT]`
-/// section, holding values for the other ones, is no station.
+/// Read the radio stations of a radios.rc file, in the order of the file.
+///
+/// Why: the stations are shared with other players through this file.
+///
+/// When: as the stations are shown or played again, by
+/// [`crate::app::App`], and by the configuration check of `main`, which
+/// counts them.
+///
+/// How: reads the file, then [`parse_radios`] does the rest.
+///
+/// # Arguments
+///
+/// * `path` - Path of the radios.rc file.
+///
+/// # Returns
+///
+/// The stations, as tracks whose path is the stream URL; empty if the file
+/// lists none.
+///
+/// # Errors
+///
+/// The I/O error when the file cannot be read, `NotFound` when it is
+/// missing.
 pub fn load_radios(path: &Path) -> std::io::Result<Vec<Track>> {
     Ok(parse_radios(&std::fs::read_to_string(path)?))
 }
 
 
+/// Parse the radio stations of the content of a radios.rc file.
+///
+/// Why: the reading is kept apart from the file so that it can be tested.
+///
+/// When: by [`load_radios`].
+///
+/// How: each `[section]` with a `stream` key is a station, titled by its
+/// `station` key or else by its URL. Other keys are ignored: the file
+/// belongs to other applications too, and tmms never writes it. Older
+/// versions of radio wrote it with Python's configparser, which writes `%`
+/// as `%%`. A `[DEFAULT]` section, holding values for the other ones, is no
+/// station. Blank lines and `#` or `;` comments are skipped.
+///
+/// # Arguments
+///
+/// * `content` - Text of the file.
+///
+/// # Returns
+///
+/// The stations, in the order of the file, with no tag but the title and a
+/// length of 0.
 fn parse_radios(content: &str) -> Vec<Track> {
     // (station, stream) of each section, in order
     let mut sections: Vec<(Option<String>, Option<String>)> = Vec::new();
@@ -379,18 +685,34 @@ fn parse_radios(content: &str) -> Vec<Track> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SortKey {
-    /// Artist, then album, track number, title
+    /// Artist, then album, track number, title.
     Artist,
+    /// Title alone.
     Title,
-    /// Album, then track number, title
+    /// Album, then track number, title.
     Album,
-    /// Genre, then artist, album, track number, title
+    /// Genre, then artist, album, track number, title.
     Genre,
-    /// Year, then artist, album, track number, title
+    /// Year, then artist, album, track number, title.
     Year,
 }
 
 
+/// Fold an accented letter or a ligature to its base letters.
+///
+/// Why: sorting must not tell "é" from "e", nor "œ" from "oe".
+///
+/// When: by [`sort_key`], for each character.
+///
+/// How: looks the letter up in a table of the lowercase Latin letters
+/// with accents, and of the ligatures.
+///
+/// # Arguments
+///
+/// * `c` - A lowercase character.
+///
+/// # Returns
+///
 /// The base letters of a lowercase Latin letter, or None when it has no
 /// accent or ligature to fold.
 fn fold_char(c: char) -> Option<&'static str> {
@@ -425,10 +747,25 @@ fn fold_char(c: char) -> Option<&'static str> {
 }
 
 
-/// The letters and digits of `text`, lowercased, without accents and with
-/// ligatures split, so that "Été" sorts with "ete", "Œuvre" with "oeuvre"
-/// and "t.A.T.u." with "tatu". Spaces, punctuation and combining marks
+/// Reduce `text` to what sorting compares.
+///
+/// Why: "Été" must sort with "ete", "Œuvre" with "oeuvre" and "t.A.T.u."
+/// with "tatu".
+///
+/// When: by [`cmp_text`], for each value compared.
+///
+/// How: lowercases, folds accents and ligatures with [`fold_char`], and
+/// keeps only letters and digits. Spaces, punctuation and combining marks
 /// (accents of decomposed text) are dropped.
+///
+/// # Arguments
+///
+/// * `text` - A tag value or a file name.
+///
+/// # Returns
+///
+/// The letters and digits of `text`, lowercased, without accents and with
+/// ligatures split.
 fn sort_key(text: &str) -> String {
     let mut key = String::with_capacity(text.len());
 
@@ -443,9 +780,26 @@ fn sort_key(text: &str) -> String {
 }
 
 
-/// Case-, accent- and punctuation-insensitive order of two tag values,
-/// untagged (empty) last. Values equal but for case, accents or punctuation
-/// keep a stable order.
+/// Compare two tag values, whatever their case, accents or punctuation.
+///
+/// Why: people expect "Étoile" next to "Eva", not after "Zoé", and an
+/// untagged track out of the way.
+///
+/// When: by [`cmp_tracks`] for the tags, and by [`cmp_paths`] for the
+/// names of a path.
+///
+/// How: compares the [`sort_key`]s, then the lowercased values, so that
+/// values equal but for case, accents or punctuation keep a stable order.
+/// Untagged (empty) values go last.
+///
+/// # Arguments
+///
+/// * `a` - First value.
+/// * `b` - Second value.
+///
+/// # Returns
+///
+/// The order of `a` relative to `b`.
 fn cmp_text(a: &str, b: &str) -> Ordering {
     match (a.is_empty(), b.is_empty()) {
         (false, false) => sort_key(a).cmp(&sort_key(b))
@@ -455,7 +809,23 @@ fn cmp_text(a: &str, b: &str) -> Ordering {
 }
 
 
-/// Order of two numeric tag values, untagged (None) last.
+/// Compare two numeric tag values, untagged (None) last.
+///
+/// Why: an untagged track must not come before the tagged ones.
+///
+/// When: by [`cmp_tracks`], for the year and the track number.
+///
+/// How: compares the numbers when both are tagged; otherwise the
+/// untagged one goes last.
+///
+/// # Arguments
+///
+/// * `a` - First value.
+/// * `b` - Second value.
+///
+/// # Returns
+///
+/// The order of `a` relative to `b`.
 fn cmp_number(a: Option<u32>, b: Option<u32>) -> Ordering {
     match (a, b) {
         (Some(a), Some(b)) => a.cmp(&b),
@@ -464,7 +834,24 @@ fn cmp_number(a: Option<u32>, b: Option<u32>) -> Ordering {
 }
 
 
-/// Order of two tracks by `key`, with its tie-breakers.
+/// Compare two tracks by `key`, with its tie-breakers.
+///
+/// Why: sorting by artist alone would mix up the albums of an artist.
+///
+/// When: by [`sort_by`] and [`append_sorted`].
+///
+/// How: compares the field of `key`, then its tie-breakers, as each
+/// [`SortKey`] variant lists them.
+///
+/// # Arguments
+///
+/// * `a` - First track.
+/// * `b` - Second track.
+/// * `key` - What to sort by.
+///
+/// # Returns
+///
+/// The order of `a` relative to `b`.
 fn cmp_tracks(a: &Track, b: &Track, key: SortKey) -> Ordering {
     let in_album = || cmp_number(a.track_number, b.track_number)
         .then_with(|| cmp_text(&a.title, &b.title));
@@ -482,6 +869,25 @@ fn cmp_tracks(a: &Track, b: &Track, key: SortKey) -> Ordering {
 }
 
 
+/// Sort `tracks` by `key`.
+///
+/// Why: the user sorts the playlist, and the collection is shown sorted.
+///
+/// When: as the user picks a key in the sort menu, as a sorted list takes
+/// new tracks, as a session is resumed, and as the collection is loaded
+/// (see [`crate::app::App`]).
+///
+/// How: sorts the indices with [`cmp_tracks`], stably, then applies that
+/// order with [`apply_order`].
+///
+/// # Arguments
+///
+/// * `tracks` - The tracks, sorted in place.
+/// * `key` - What to sort by.
+///
+/// # Returns
+///
+/// The order applied: the track now at position `i` was at `order[i]`.
 pub fn sort_by(tracks: &mut Vec<Track>, key: SortKey) -> Vec<usize> {
     let mut order: Vec<usize> = (0..tracks.len()).collect();
 
@@ -493,12 +899,45 @@ pub fn sort_by(tracks: &mut Vec<Track>, key: SortKey) -> Vec<usize> {
 
 /// Add `new` tracks at the end of `tracks`, sorted by `key` among
 /// themselves; the tracks already there do not move.
+///
+/// Why: new tracks must be easy to find, without moving the tracks the
+/// user is looking at, nor the playing one.
+///
+/// When: as a list takes the new tracks of its source or of the
+/// collection, and as a saved session gets the tracks it did not list (see
+/// [`crate::app::App`]).
+///
+/// How: sorts `new` with [`cmp_tracks`], then appends it.
+///
+/// # Arguments
+///
+/// * `tracks` - The list, extended in place.
+/// * `new` - The tracks to add.
+/// * `key` - What to sort the new tracks by.
 pub fn append_sorted(tracks: &mut Vec<Track>, mut new: Vec<Track>, key: SortKey) {
     new.sort_by(|a, b| cmp_tracks(a, b, key));
     tracks.extend(new);
 }
 
 
+/// Shuffle `tracks`.
+///
+/// Why: the user may want the playlist in random order.
+///
+/// When: as the user presses `r`.
+///
+/// How: a Fisher-Yates shuffle of the indices, driven by a linear
+/// congruential generator seeded with the nanoseconds of the clock, then
+/// [`apply_order`]. It needs no extra crate and is no cryptographic
+/// randomness.
+///
+/// # Arguments
+///
+/// * `tracks` - The tracks, shuffled in place.
+///
+/// # Returns
+///
+/// The order applied: the track now at position `i` was at `order[i]`.
 pub fn randomize(tracks: &mut Vec<Track>) -> Vec<usize> {
     // Simple Fisher-Yates using std
     use std::time::{SystemTime, UNIX_EPOCH};
@@ -519,10 +958,26 @@ pub fn randomize(tracks: &mut Vec<Track>) -> Vec<usize> {
 }
 
 
-/// Put `tracks` back in the order of `source`, the paths of the playlist
-/// source as loaded. A path listed several times keeps its occurrences in
-/// order; tracks the source does not list (inserted with `i`) go last, in
-/// their current order.
+/// Put `tracks` back in the order of `source`.
+///
+/// Why: the user can undo any sort or shuffle.
+///
+/// When: as the user picks `o` (original) in the sort menu, the source
+/// read again.
+///
+/// How: gives each track the rank of its path in `source`. A path listed
+/// several times keeps its occurrences in order; tracks the source does
+/// not list (inserted with `i`) go last, in their current order. Then a
+/// stable sort by rank, and [`apply_order`].
+///
+/// # Arguments
+///
+/// * `tracks` - The tracks, reordered in place.
+/// * `source` - The paths of the playlist source as loaded, in order.
+///
+/// # Returns
+///
+/// The order applied: the track now at position `i` was at `order[i]`.
 pub fn restore_order(tracks: &mut Vec<Track>, source: &[PathBuf]) -> Vec<usize> {
     let mut ranks: HashMap<&Path, VecDeque<usize>> = HashMap::new();
 
@@ -545,6 +1000,19 @@ pub fn restore_order(tracks: &mut Vec<Track>, source: &[PathBuf]) -> Vec<usize> 
 
 /// Rearrange `tracks` so that the track at position `i` is the one that was
 /// at `order[i]`.
+///
+/// Why: the reordering functions compute an order of indices, which they
+/// also return to the caller.
+///
+/// When: by [`sort_by`], [`randomize`] and [`restore_order`].
+///
+/// How: moves each track out of a slot vector, in the order of `order`,
+/// without cloning. An index out of range or repeated is skipped.
+///
+/// # Arguments
+///
+/// * `tracks` - The tracks, rearranged in place.
+/// * `order` - A permutation of the indices of `tracks`.
 fn apply_order(tracks: &mut Vec<Track>, order: &[usize]) {
     let mut slots: Vec<Option<Track>> = std::mem::take(tracks).into_iter().map(Some).collect();
 
