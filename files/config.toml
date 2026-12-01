@@ -1,15 +1,16 @@
 # tmms configuration file
-# Copy to ~/.config/tmms/config.toml; check it with `tmms --check-config`
+# Copy to tmms/config.toml in the config directory: $XDG_CONFIG_HOME, by
+# default ~/.config. Check it with `tmms --check-config`.
 
 # Themes come in two kinds, applied in this order, then the settings of this
 # file over them:
 #
-# Style theme: ~/.config/tmms/styles/<name>.toml, or the built-in "ascii"
+# Style theme: styles/<name>.toml next to this file, or the built-in "ascii"
 # (plain ASCII characters only, for limited fonts). It holds the shapes:
 # border_style, progress_char, progress_playhead and [glyphs].
 # style_theme = "name"
 #
-# Color theme: ~/.config/tmms/colors/<name>.toml, or the built-in monochrome
+# Color theme: colors/<name>.toml next to this file, or the built-in monochrome
 # "amber", "green", "cyan", "blue", "violet" and "white" (best with 256
 # colors). It holds [colors] only. `tmms --make-theme NAME "#RRGGBB"` writes a
 # monochrome one in shades of any color. With a list, the next one is used at
@@ -33,15 +34,15 @@
 # collection = "~/Music"
 
 # Radio stations listed by the radio mode (default: radio/stations.rc in the
-# config directory, ~/.config/radio/stations.rc, shared with the radio players
-# radio and radioland). tmms reads it and never writes it. Each section with a
-# stream key is a station; [DEFAULT] and the other keys are ignored. % is
-# written as is; %%, which older versions of radio wrote, is read as %:
+# config directory, shared with the radio players radio and radioland). tmms
+# reads it and never writes it. Each section with a stream key is a station;
+# [DEFAULT] and the other keys are ignored. % is written as is; %%, which older
+# versions of radio wrote, is read as %:
 #   [Radio 0]
 #   station = RTL
 #   stream = https://icecast.rtl.fr/rtl-1-44-128
-# The ~/.config/radios.rc of tmms 2.0 is moved there by the migration-config.sh
-# script of radio.
+# The radios.rc of tmms 2.0, in the config directory, is moved there by the
+# migration-config.sh script of radio.
 # radios = "~/.config/radio/stations.rc"
 
 # Follow the changes of the loaded playlist (m3u file or directory): tracks

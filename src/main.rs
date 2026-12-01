@@ -59,12 +59,12 @@ KEYS:
 /// Text of `tmms --help` after the key list: the files tmms reads and
 /// writes.
 const HELP_TAIL: &str = "
-FILES:
-    ~/.config/tmms/config.toml      configuration: themes, collection, spectrum
-    ~/.config/tmms/styles/*.toml    style themes
-    ~/.config/tmms/colors/*.toml    color themes
-    ~/.config/tmms/state.json       last session: playlist, track, position
-    ~/.config/radio/stations.rc     radio stations, shared with other players
+FILES (in $XDG_CONFIG_HOME, by default ~/.config):
+    tmms/config.toml       configuration: themes, collection, spectrum
+    tmms/styles/*.toml     style themes
+    tmms/colors/*.toml     color themes
+    tmms/state.json        last session: playlist, track, position
+    radio/stations.rc      radio stations, shared with other players
 ";
 
 

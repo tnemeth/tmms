@@ -100,7 +100,7 @@ theme is used this way when this option is not given.
 .TP
 .BI \-\-make\-theme " NAME #RRGGBB"
 Write
-.IR ~/.config/tmms/colors/NAME.toml ,
+.IR $XDG_CONFIG_HOME/tmms/colors/NAME.toml ,
 a monochrome color theme in shades of the given color, and exit. An
 existing file is never overwritten.
 .SH KEYS
@@ -312,7 +312,7 @@ file, another directory or a single file keeps to its own source; the
 bottom border shows its name.
 .SH CONFIGURATION
 The configuration is read from
-.IR ~/.config/tmms/config.toml .
+.IR $XDG_CONFIG_HOME/tmms/config.toml .
 An unknown or invalid setting is reported at startup and skipped; the
 others still apply. The file shipped with
 .B tmms
@@ -320,13 +320,13 @@ describes every setting; the main ones are:
 .TP
 .BI style_theme " = name"
 The shapes: border style, progress bar and symbols, from
-.I ~/.config/tmms/styles/name.toml
+.I $XDG_CONFIG_HOME/tmms/styles/name.toml
 or the built-in
 .BR ascii .
 .TP
 .BI color_theme " = name \fRor\fP [name, ...]"
 The colors, from
-.I ~/.config/tmms/colors/name.toml
+.I $XDG_CONFIG_HOME/tmms/colors/name.toml
 or one of the built-in monochrome
 .BR amber ", " green ", " cyan ", " blue ", " violet " and " white .
 With a list, the next theme is used at each launch.
@@ -354,7 +354,7 @@ before tmms 3.0.
 The station list opened by
 .BR R ,
 by default
-.IR ~/.config/radio/stations.rc ,
+.IR $XDG_CONFIG_HOME/radio/stations.rc ,
 a file shared with the radio players
 .B radio
 and
@@ -383,7 +383,7 @@ stream = https://icecast.rtl.fr/rtl-1-44-128
 .RE
 .IP
 The
-.I ~/.config/radios.rc
+.I $XDG_CONFIG_HOME/radios.rc
 of tmms 2.0 is moved there by the
 .B migration\-config.sh
 script of
@@ -445,23 +445,27 @@ on a terminal without colors).
 Colors are names, \fBcolor0\fP to \fBcolor255\fP, or \fB#RRGGBB\fP (the
 nearest of the terminal's 256 colors).
 .SH FILES
+.B $XDG_CONFIG_HOME
+is
+.I ~/.config
+when unset.
 .TP
-.I ~/.config/tmms/config.toml
+.I $XDG_CONFIG_HOME/tmms/config.toml
 The configuration.
 .TP
-.I ~/.config/tmms/styles/*.toml
+.I $XDG_CONFIG_HOME/tmms/styles/*.toml
 Style themes.
 .TP
-.I ~/.config/tmms/colors/*.toml
+.I $XDG_CONFIG_HOME/tmms/colors/*.toml
 Color themes.
 .TP
-.I ~/.config/tmms/state.json
+.I $XDG_CONFIG_HOME/tmms/state.json
 The last session, written on exit: the playlist in its order, the
 playing track and its position, the selection, the station played last,
 and the files of
 the collection, to tell those stored meanwhile.
 .TP
-.I ~/.config/radio/stations.rc
+.I $XDG_CONFIG_HOME/radio/stations.rc
 The radio stations, unless
 .B radios
 says otherwise; read only.
