@@ -657,8 +657,8 @@ empty, reported once as `No spectrum: …`.
 | `h` / `?` | normal | Show the key help overlay; playback goes on |
 | `↑` `↓` `PgUp` `PgDn` | help | Scroll the key list |
 | `h` / `?` / `q` / `ESC` | help | Close the key help |
-| `Enter` | normal | By list shown (`enter`): in the playlist, play/pause if the cursor is on the playing track, else play the cursor track; in the collection, add the selection, or else the cursor track, to the playlist (`tracks_to_add`); in the stations, play the cursor station, or play/pause it if it plays, then close the window (`pick_station`) |
-| `p` | normal | In the stations, as `Enter` (`pick_station`); elsewhere play/pause toggle, or, if nothing plays, play the cursor track of the playlist |
+| `Enter` | normal | By list shown (`enter`): in the playlist, play/pause if the cursor is on the playing track, else play the cursor track; in the collection, play the cursor track outside the playlist, or play/pause it if it plays (`pick_preview`); in the stations, play the cursor station, or play/pause it if it plays, then close the window (`pick_station(true)`) |
+| `p` | normal | In the stations, as `Enter` but the window stays open (`pick_station`); in the collection, as `Enter` (`pick_preview`); elsewhere play/pause toggle, or, if nothing plays, play the cursor track of the playlist |
 | `n` | normal | Next track of the playlist; while a station plays, next station, round the list (`step_station`) |
 | `b` | normal | Previous track of the playlist; while a station plays, previous station, round the list |
 | `↑` / `↓` | normal / search | Move cursor up / down |
@@ -688,7 +688,7 @@ empty, reported once as `No spectrum: …`.
 | `Space` | normal | Toggle the cursor track's selection, then move the cursor down |
 | `C` | normal | In the playlist, empty it, cut from its source (`clear_playlist`); in the collection, clear the selection. A capital, not to be pressed by mistake |
 | `Del` | playlist | Remove the selected tracks, or else the cursor track (`remove_from_playlist`, `ListState::remove`): the playing track and the selection follow the others, the cursor keeps its place, the playing track removed stops. The files stay on disk, and the source still adds its new files; ignored in the collection and the stations |
-| `a` | collection | Add the selected tracks, or else the cursor track, at the end of the playlist, as `Enter` does (`tracks_to_add`, `add_to_playlist`); the collection stays open; ignored elsewhere |
+| `a` | collection | Add the selected tracks, or else the cursor track, at the end of the playlist (`tracks_to_add`, `add_to_playlist`); the collection stays open; ignored elsewhere |
 | `A` | collection | Add all the tracks the search and the filters leave visible (`filtered_indices`), whatever is selected; ignored elsewhere |
 | `R` | normal | Open the window of the radio stations, or close it (`toggle_window`); from the collection, straight to the stations (see *Radio*) |
 | `c` | normal | Open the window of the collection, or close it; from the stations, straight to the collection (see *Collection*) |
@@ -799,8 +799,9 @@ Playback is kept apart from the list shown. `play_track`,
   (`last_station`). A missing or empty file is an error, and nothing
   changes.
 - **Picking one**: `Enter` or `p` (`pick_station`),
-  plays the cursor station, or pauses or plays it if it is playing, then
-  closes the window. `play_station` stops the playlist's track (its
+  plays the cursor station, or pauses or plays it if it is playing.
+  `Enter` then closes the window; `p` leaves it open, to try the next
+  station. `play_station` stops the playlist's track (its
   `current_index` set to None) and keeps the station in `App::radio`.
 - **Back to a track**: playing a track of the playlist (`play_track`) drops
   the station.
@@ -850,14 +851,24 @@ the playlist, and `c` again or `Esc` closes it; from the stations, it goes
 straight to the collection. `show` moves the lists as for the radio (see
 *Radio*): the playlist waits in `parked`, and what plays goes on. The
 collection waits in `App::collection` while not shown, keeping its cursor,
-sort and filters from one visit to the next. Nothing plays from it: no
-playing marker shows there. `s` sorts it, `s o` lists it in the order of its
+sort and filters from one visit to the next. A track can be tried there
+(see *Trying a track*). `s` sorts it, `s o` lists it in the order of its
 directories; `r`, `i` and `L` are refused (`not_for_the_collection`), it
 stays sorted and holds what is stored. The bottom border shows `collection`,
 before the sort order. Without a collection, `c` shows
 `Error: no collection set`.
 
-**Building the playlist from it.** `a` and `Enter` add the selected tracks
+**Trying a track.** `Enter` and `p` play the cursor track of the collection,
+outside the playlist (`App::pick_preview`, `App::play_preview`), or pause or
+play it if it plays. The track is kept in `App::preview`, like a station in
+`App::radio`: the playlist's playing track stops (`current_index` set to
+None), and playing a track of the playlist or a station drops the preview.
+`playing_track` returns it, and the collection marks its row, found by path
+(`index_of`). When it ends, nothing follows (`preview_ended`), whatever the
+repeat mode. It is not saved with the session. `n` and `b` still move
+through the playlist.
+
+**Building the playlist from it.** `a` adds the selected tracks
 of the collection, or else the cursor track (`tracks_to_add`). `A` adds all
 the tracks the search and the filters leave visible (`filtered_indices`),
 whatever is selected. All go through `App::add_to_playlist`: at the end of

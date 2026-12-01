@@ -51,8 +51,8 @@ there do not move.
 .PP
 The playlist is the only list kept on screen. The
 .B c
-key opens the collection, where the music is stored, over it, to add tracks
-to it; see
+key opens the collection, where the music is stored, over it, to try tracks
+and add them to it; see
 .BR COLLECTION .
 The
 .B R
@@ -113,11 +113,12 @@ Show the key list.
 .TP
 .B Enter
 Play the track at the cursor; play/pause it if it is playing. In the
-collection, add it to the playlist; in the stations, play the one at the
-cursor.
+collection, play it outside the playlist; in the stations, play the one at
+the cursor and close them.
 .TP
 .B p
-Play/pause; play the track at the cursor when stopped.
+Play/pause; play the track at the cursor when stopped. In the collection,
+as Enter; in the stations, as Enter, but they stay open.
 .TP
 .BR n ", " b
 Next / previous track; next / previous station while one plays.
@@ -230,8 +231,12 @@ border shows
 .BR radio .
 .PP
 .BR Enter " or " p
-plays a station and closes the list: the station takes the place of the
-playlist's track, which stops. While it plays,
+plays a station: the station takes the place of the playlist's track,
+which stops.
+.B Enter
+then closes the list;
+.B p
+leaves it open, to try the next station. While it plays,
 .BR n " and " b
 go to the next and previous station, round the list.
 .B Enter
@@ -266,8 +271,9 @@ says.
 .PP
 .B c
 opens it over the playlist, which stays as it is; what plays goes on.
-It keeps its cursor, sort and filters from one visit to the next. Nothing
-plays from it: it is there to build the playlist. The bottom border shows
+It keeps its cursor, sort and filters from one visit to the next. It is
+there to build the playlist: a track can be tried there before it is added.
+The bottom border shows
 .BR collection .
 .B s
 sorts it;
@@ -276,7 +282,12 @@ show
 .B Playlist only
 there.
 .PP
-.BR a " or " Enter
+.BR Enter " or " p
+plays the track at the cursor, outside the playlist, or plays/pauses it if
+it is playing. The playlist's playing track stops, and nothing follows the
+track tried when it ends. It is not saved with the session.
+.PP
+.B a
 adds the selected tracks of the collection, or else the one at the cursor,
 at the end of the playlist, sorted among themselves;
 .B A

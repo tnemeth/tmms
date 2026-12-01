@@ -14,7 +14,7 @@
 pub const KEYS: &[(&str, &str)] = &[
     ("q",           "quit, saving the session"),
     ("h, ?",        "show this key list"),
-    ("Enter",       "play at the cursor, or play/pause; collection: add it"),
+    ("Enter",       "play at the cursor, or play/pause; also in the collection"),
     ("p",           "play/pause; play the track at the cursor when stopped"),
     ("n, b",        "next / previous track, or station while one plays"),
     ("Left, Right", "rewind / fast-forward 5 s"),
