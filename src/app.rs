@@ -1,3 +1,15 @@
+//! Application state and main loop.
+//!
+//! [`App`] holds what tmms shows and plays: the playlist, the windows of
+//! the collection and of the radio stations laid over it ([`Shown`]), the
+//! playback state reported by mpv, the status line and the spectrum
+//! analyzer. [`App::run`] is the main loop: it drains the events of the
+//! [`Player`], merges the changes of the watched sources, draws, and
+//! dispatches each key.
+//!
+//! Each list is a [`ListState`]. The free functions at the end are the
+//! parts that need no [`App`], kept apart to be tested.
+
 use ncurses::*;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -16,21 +28,42 @@ use crate::watch::SourceWatcher;
 /// the selection, the order and the filters shown, and its source.
 #[derive(Default)]
 pub struct ListState {
+    /// The tracks, in the order shown. Every index of this struct points
+    /// into it, never into the filtered view.
     pub tracks: Vec<Track>,
+    /// Index in [`tracks`](Self::tracks) of the playing track; `None` when
+    /// nothing plays from this list (always so for the collection and the
+    /// stations).
     pub current_index: Option<usize>,
+    /// Index in [`tracks`](Self::tracks) of the track under the cursor.
     pub cursor: usize,
+    /// Position in the filtered view ([`App::filtered_indices`]) of the
+    /// first row shown.
     pub scroll_offset: usize,
+    /// Indices in [`tracks`](Self::tracks) of the selected tracks.
     pub selected: HashSet<usize>,
+    /// How [`tracks`](Self::tracks) is ordered, named in the bottom border.
     pub sort_order: SortOrder,
+    /// The search applies: from `/` until Escape, or until a track is
+    /// played from the results of the playlist.
     pub search_mode: bool,
+    /// Text the track names must contain while
+    /// [`search_mode`](Self::search_mode) is on, whatever the case; empty:
+    /// no search.
     pub search_query: String,
+    /// Genre the tracks must have, whatever the case (see
+    /// [`genre_exact`](Self::genre_exact)); empty: no genre filter.
     pub genre_filter: String,
     /// The genre filter matches whole genres (picked from the list) rather
     /// than any genre containing it (typed)
     pub genre_exact: bool,
+    /// Years the tracks must be from; `None`: no year filter.
     pub year_filter: Option<YearFilter>,
+    /// Absolute path the list was loaded from, saved with the session;
+    /// `None` for the stations and once the list is emptied.
     pub playlist_path: Option<PathBuf>,
-    /// Files read from the playlist source, followed for changes
+    /// Files read from the playlist source, followed for changes; `None`
+    /// when the list has no source (stations, emptied playlist).
     pub source: Option<SourceState>,
 }
 
@@ -39,6 +72,7 @@ pub struct ListState {
 /// plays alone.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Shown {
+    /// The playlist, the only list tracks play from
     Playlist,
     /// The tracks of the collection, sorted, to add to the playlist
     Collection,
@@ -49,6 +83,14 @@ pub enum Shown {
 
 impl ListState {
     /// Empty the list, cut from its source; the filters stay.
+    ///
+    /// Why: an emptied playlist starts afresh, to be filled from the
+    /// collection, but the filters the user set are still wanted.
+    ///
+    /// When: by [`App::clear_playlist`], on `C` in the playlist.
+    ///
+    /// How: replaces `self` with a default [`ListState`], moving the
+    /// search query, the genre and year filters over.
     fn clear(&mut self) {
         *self = ListState {
             genre_filter: std::mem::take(&mut self.genre_filter),
@@ -60,9 +102,26 @@ impl ListState {
     }
 
 
-    /// After the list was reordered (`order[new] == old`, tracks left out
-    /// of `order` being removed), point the playing track and the selection
-    /// at the same tracks as before; a removed playing track is forgotten.
+    /// Point the playing track and the selection at the same tracks as
+    /// before, after the list was reordered.
+    ///
+    /// Why: [`current_index`](Self::current_index) and
+    /// [`selected`](Self::selected) are indices, which a new order makes
+    /// point at other tracks.
+    ///
+    /// When: after any reordering or removal: by
+    /// [`merge_changes`](Self::merge_changes), [`remove`](Self::remove),
+    /// [`sort_again`](Self::sort_again) and [`App::follow_order`] (sort,
+    /// shuffle, `s o`).
+    ///
+    /// How: builds the map from old to new positions, then translates
+    /// each index through it. Tracks left out of `order` are removed: a
+    /// removed playing track is forgotten, removed selected ones dropped.
+    ///
+    /// # Arguments
+    ///
+    /// * `order` - The new order, `order[new] == old`, as indices in
+    ///   [`tracks`](Self::tracks) before the change.
     fn follow_order(&mut self, order: &[usize]) {
         let old_len = order.iter().map(|&old| old + 1).max().unwrap_or(0)
             .max(self.current_index.map_or(0, |i| i + 1))
@@ -78,8 +137,27 @@ impl ListState {
 
 
     /// Take the tracks of modified files read again, and drop those of the
-    /// removed files, the playing track, the selection and the cursor
-    /// following the others. Whether the playing track was dropped.
+    /// removed files.
+    ///
+    /// Why: the list follows its source on disk: retagged files show their
+    /// new tags, deleted files leave the list.
+    ///
+    /// When: by [`App::sync_with_source`] and [`App::sync_collection`],
+    /// once a watched source has changed and settled. New files are added
+    /// apart, by [`append_new`](Self::append_new).
+    ///
+    /// How: replaces each modified track in place, then keeps the others
+    /// than the removed ones. The playing track, the selection and the
+    /// cursor follow the others ([`follow_order`](Self::follow_order));
+    /// the cursor stays on its track, or at its place if that one goes.
+    ///
+    /// # Arguments
+    ///
+    /// * `changes` - What changed in the source, from [`source_changes`].
+    ///
+    /// # Returns
+    ///
+    /// Whether the playing track was dropped, for the caller to stop it.
     fn merge_changes(&mut self, changes: &SourceChanges) -> bool {
         for track in self.tracks.iter_mut() {
             if let Some(fresh) = changes.modified.get(&track.path) {
@@ -104,10 +182,26 @@ impl ListState {
     }
 
 
-    /// Drop the tracks at `indices`, the playing track and the selection
-    /// following the others. The cursor keeps its place, on the track that
-    /// followed the one it was on if that one goes. Whether the playing
-    /// track was dropped.
+    /// Drop the tracks at `indices`.
+    ///
+    /// Why: removing tracks must leave the playing track and the selection
+    /// on the same tracks, and the cursor near where it was.
+    ///
+    /// When: by [`App::remove_from_playlist`], on Del in the playlist.
+    ///
+    /// How: keeps the other tracks, the playing track and the selection
+    /// following them ([`follow_order`](Self::follow_order)). The cursor
+    /// keeps its place, on the track that followed the one it was on if
+    /// that one goes, moved back by the tracks removed before it.
+    ///
+    /// # Arguments
+    ///
+    /// * `indices` - Indices in [`tracks`](Self::tracks) of the tracks to
+    ///   drop.
+    ///
+    /// # Returns
+    ///
+    /// Whether the playing track was dropped, for the caller to stop it.
     fn remove(&mut self, indices: &HashSet<usize>) -> bool {
         let order: Vec<usize> = (0..self.tracks.len())
             .filter(|i| !indices.contains(i))
@@ -126,9 +220,27 @@ impl ListState {
     }
 
 
-    /// Add the `new` tracks not listed yet at the end, sorted among
-    /// themselves as the list is sorted (`SortOrder::for_new_tracks`); the
-    /// tracks already there do not move. How many were added.
+    /// Add the `new` tracks not listed yet at the end.
+    ///
+    /// Why: tracks joining a list must neither be listed twice nor move
+    /// the tracks already there, which the user may be listening through.
+    ///
+    /// When: by [`App::add_to_playlist`] (`a`, `A`, Enter in the
+    /// collection), [`App::sync_with_source`], [`App::sync_collection`]
+    /// and [`App::add_new_from_collection`].
+    ///
+    /// How: keeps the tracks whose paths are neither listed nor met
+    /// earlier in `new`, then appends them sorted among themselves as the
+    /// list is sorted ([`SortOrder::for_new_tracks`]), with
+    /// [`playlist::append_sorted`].
+    ///
+    /// # Arguments
+    ///
+    /// * `new` - Tracks to add, some possibly listed already.
+    ///
+    /// # Returns
+    ///
+    /// How many tracks were added.
     fn append_new(&mut self, new: &[Track]) -> usize {
         let mut listed: HashSet<&Path> = self.tracks.iter().map(|t| t.path.as_path()).collect();
         let fresh: Vec<Track> = new.iter()
@@ -142,8 +254,19 @@ impl ListState {
     }
 
 
-    /// Sort the list again by its sort key, if it has one, the playing
-    /// track, the selection and the cursor following.
+    /// Sort the list again by its sort key, if it has one.
+    ///
+    /// Why: the collection stays sorted, also after its new and retagged
+    /// files joined it.
+    ///
+    /// When: by [`App::sync_collection`], after merging the changes of the
+    /// collection.
+    ///
+    /// How: does nothing unless [`sort_order`](Self::sort_order) is
+    /// [`SortOrder::By`]. Sorts with [`playlist::sort_by`], the playing
+    /// track and the selection following
+    /// ([`follow_order`](Self::follow_order)), the cursor staying on its
+    /// track.
     fn sort_again(&mut self) {
         let SortOrder::By(key) = self.sort_order else { return };
         let cursor_path = self.tracks.get(self.cursor).map(|t| t.path.clone());
@@ -157,9 +280,12 @@ impl ListState {
 }
 
 
+/// The application: the lists, what plays, the state of the screen, and
+/// the mpv [`Player`] and [`Tui`] it drives.
 pub struct App {
     /// The list shown
     pub list: ListState,
+    /// Which list [`list`](Self::list) is: the playlist or a window.
     pub shown: Shown,
     /// The playlist, set aside while a window shows another list
     pub parked: ListState,
@@ -175,29 +301,48 @@ pub struct App {
     pub reconnect: Option<Reconnect>,
     /// What the playing station says it plays, and when it was last asked
     pub stream_title: Option<String>,
+    /// When the stream title was last asked, every [`TITLE_POLL`] (2 s).
     pub title_polled_at: Instant,
+    /// Playback position last given by mpv, in seconds; see
+    /// [`playback_time`](Self::playback_time) for the position now.
     pub time_pos: f64,
     /// When `time_pos` was last known, to extrapolate it while playing
     pub time_pos_at: Instant,
+    /// Length of the playing track, in seconds; 0 when unknown, and for a
+    /// station.
     pub duration: f64,
+    /// Playback is paused, as mpv last said.
     pub paused: bool,
+    /// The remaining time is shown rather than the elapsed one (`m`).
     pub show_remaining: bool,
+    /// Genre column in the playlist (the G key toggles it)
     pub show_genre: bool,
     /// Year column in the playlist
     pub show_year: bool,
+    /// Volume as mpv last gave it, in percent (100: unchanged sound);
+    /// `None` until known.
     pub volume: Option<f64>,
+    /// Repeat mode, cycled by `l` and saved with the session.
     pub repeat: RepeatMode,
     /// Waiting for the key that picks the sort order, after `s`
     pub sort_menu: bool,
+    /// The configuration, as read at startup.
     pub config: Config,
     /// Highlighted entry of the genre list shown while typing a genre
     pub genre_pick: usize,
+    /// The command line takes the keys: a prompt is being answered.
     pub command_mode: bool,
+    /// Prompt shown before the typed text ("Search: ", "Load: "…).
     pub command_prompt: String,
+    /// Text typed at the prompt so far.
     pub command_buffer: String,
+    /// What Enter does with the typed text.
     pub command_action: CommandAction,
+    /// Message of the status line; `None`: nothing to show.
     pub status: Option<StatusMessage>,
+    /// The key help is shown over the list (`h` or `?`).
     pub help_open: bool,
+    /// First line of the key help shown, from 0.
     pub help_scroll: usize,
     /// Frequency analysis of the playing track, for the spectrum analyzer
     pub analysis: Option<Analysis>,
@@ -210,6 +355,8 @@ pub struct App {
     pub auto_jump: bool,
     /// What the analyzer shows, and when it was last moved
     pub spectrum_bars: SpectrumBars,
+    /// When [`spectrum_bars`](Self::spectrum_bars) was last moved, to move
+    /// them by the time elapsed since.
     pub spectrum_at: Instant,
     /// Whether its bars or peaks are still falling
     pub spectrum_moving: bool,
@@ -217,7 +364,9 @@ pub struct App {
     pub spectrum_failure: Option<PathBuf>,
     /// When the playback position was last asked to mpv
     pub polled_at: Instant,
+    /// The mpv process and its IPC channel.
     pub player: Player,
+    /// The screen, drawn with ncurses.
     pub tui: Tui,
 }
 
@@ -226,7 +375,8 @@ pub struct App {
 const VOLUME_STEP: f64 = 2.0;
 
 
-/// Wait before each attempt to play a dropped stream again
+/// Wait before each attempt to play a dropped stream again: 2, 5, then
+/// 10 s; three attempts in all.
 const RECONNECT_DELAYS: [Duration; 3] =
     [Duration::from_secs(2), Duration::from_secs(5), Duration::from_secs(10)];
 
@@ -236,7 +386,7 @@ const RECONNECT_DELAYS: [Duration; 3] =
 const RECONNECTED_AFTER: f64 = 5.0;
 
 
-/// How often the playing station is asked what it plays
+/// How often the playing station is asked what it plays: every 2 s.
 const TITLE_POLL: Duration = Duration::from_secs(2);
 
 
@@ -249,8 +399,24 @@ pub struct Reconnect {
 }
 
 
-/// The wait before attempt `attempt` (from 0) at playing a dropped stream
-/// again; None after the last one.
+/// Give the wait before an attempt at playing a dropped stream again.
+///
+/// Why: a stream that dropped often comes back after a while; trying
+/// again at once, and forever, would hammer the server.
+///
+/// When: by [`App::stream_ended`], each time the playing station's stream
+/// ends or fails.
+///
+/// How: looks `attempt` up in [`RECONNECT_DELAYS`].
+///
+/// # Arguments
+///
+/// * `attempt` - Number of the attempt, from 0.
+///
+/// # Returns
+///
+/// The wait before that attempt: 2, 5 or 10 s; `None` after the last one,
+/// when it is time to give up.
 fn reconnect_delay(attempt: usize) -> Option<Duration> {
     RECONNECT_DELAYS.get(attempt).copied()
 }
@@ -259,19 +425,59 @@ fn reconnect_delay(attempt: usize) -> Option<Duration> {
 /// What the playlist was loaded from, to merge its later changes: the
 /// modification time of each file it listed, and the watcher.
 pub struct SourceState {
+    /// Absolute path of the source: a directory, an m3u playlist or a
+    /// single track.
     pub path: PathBuf,
+    /// Each file the source listed, and its modification time when it
+    /// was listed (`None`: unreadable, or a stream).
     pub files: HashMap<PathBuf, Option<SystemTime>>,
+    /// Watcher of the source; `None` when not watched (`watch_playlist`
+    /// off, or the watch could not be set up).
     pub watcher: Option<SourceWatcher>,
 }
 
 
-/// Modification time of a file, if it can be read
+/// Give the modification time of a file.
+///
+/// Why: a file whose modification time changed may have new tags, to be
+/// read again.
+///
+/// When: by [`source_files`], each time a source is listed.
+///
+/// How: reads the metadata of `path`, any error giving `None`.
+///
+/// # Arguments
+///
+/// * `path` - File to look at.
+///
+/// # Returns
+///
+/// Its modification time; `None` if it cannot be read (gone, a stream…).
 fn mtime(path: &Path) -> Option<SystemTime> {
     std::fs::metadata(path).and_then(|m| m.modified()).ok()
 }
 
 
-/// The files of a source and their modification times, from its entries.
+/// Give the files of a source and their modification times, from its
+/// entries.
+///
+/// Why: what a source lists, and when each file last changed, is what
+/// later listings are compared with ([`source_changes`]).
+///
+/// When: as a source is loaded ([`App::load_playlist_from`],
+/// [`App::load_collection`]), and by [`source_changes`] to list it again.
+///
+/// How: maps the path of each entry to its [`mtime`]; a path listed twice
+/// appears once.
+///
+/// # Arguments
+///
+/// * `entries` - Entries of the source, from
+///   [`playlist::source_entries`].
+///
+/// # Returns
+///
+/// Each path, with its modification time if it can be read.
 fn source_files(entries: &[playlist::Entry]) -> HashMap<PathBuf, Option<SystemTime>> {
     entries.iter().map(|(p, _)| (p.clone(), mtime(p))).collect()
 }
@@ -281,6 +487,7 @@ fn source_files(entries: &[playlist::Entry]) -> HashMap<PathBuf, Option<SystemTi
 pub struct SourceChanges {
     /// Its files now, and their modification times
     pub files: HashMap<PathBuf, Option<SystemTime>>,
+    /// The files it no longer lists
     pub removed: HashSet<PathBuf>,
     /// The tracks of the modified files, read again
     pub modified: HashMap<PathBuf, Track>,
@@ -290,13 +497,40 @@ pub struct SourceChanges {
 
 
 impl SourceChanges {
+    /// Tell whether nothing changed.
+    ///
+    /// Why: an unchanged source needs neither a merge nor a message.
+    ///
+    /// When: by [`App::sync_with_source`] and [`App::sync_collection`],
+    /// before merging.
+    ///
+    /// How: checks that no file was removed, modified or added.
+    ///
+    /// # Returns
+    ///
+    /// `true` when no file was removed, modified or added.
     fn is_empty(&self) -> bool {
         self.removed.is_empty() && self.modified.is_empty() && self.added.is_empty()
     }
 
 
-    /// "+2 −1 ~3": tracks added (`added` of them, some new files being
-    /// listed already), removed and modified.
+    /// Summarize the changes for the status line.
+    ///
+    /// Why: after a merge, the user sees at a glance what changed.
+    ///
+    /// When: by [`App::sync_with_source`] and [`App::sync_collection`],
+    /// once the changes are merged.
+    ///
+    /// How: "+2 −1 ~3": tracks added (`added` of them, some new files being
+    /// listed already), removed and modified; a count of 0 is left out.
+    ///
+    /// # Arguments
+    ///
+    /// * `added` - Tracks actually added, from [`ListState::append_new`].
+    ///
+    /// # Returns
+    ///
+    /// The summary, such as "+2 −1 ~3"; empty when nothing counts.
     fn summary(&self, added: usize) -> String {
         let mut parts = Vec::new();
 
@@ -308,9 +542,26 @@ impl SourceChanges {
 }
 
 
-/// List `source` again and compare with what it listed: files gone,
-/// modified and new, the tags of the last two read. None if the source
-/// itself is gone.
+/// List `source` again and compare with what it listed.
+///
+/// Why: the lists follow their sources; only the files that changed are
+/// read, reading every tag again being slow.
+///
+/// When: by [`App::sync_with_source`] and [`App::sync_collection`], once
+/// the watcher reports a settled change.
+///
+/// How: lists the source again ([`playlist::source_entries`]) and compares
+/// with [`SourceState::files`]: files gone, modified (another modification
+/// time) and new, the tags of the last two read with
+/// [`playlist::load_entries`]. A file listed twice counts once.
+///
+/// # Arguments
+///
+/// * `source` - The source, with the files it listed last.
+///
+/// # Returns
+///
+/// The changes, maybe none; `None` if the source itself is gone.
 fn source_changes(source: &SourceState) -> Option<SourceChanges> {
     if !source.path.exists() {
         return None;
@@ -339,7 +590,25 @@ fn source_changes(source: &SourceState) -> Option<SourceChanges> {
 }
 
 
-/// Whether the source of `list` changed, and has settled since.
+/// Tell whether the source of `list` changed, and has settled since.
+///
+/// Why: the main loop merges the changes of a source once per burst of
+/// changes.
+///
+/// When: at each turn of [`App::run`], for the playlist and for the
+/// collection, whatever the list shown.
+///
+/// How: asks the watcher of the source, if any
+/// ([`SourceWatcher::changed`]).
+///
+/// # Arguments
+///
+/// * `list` - The playlist or the collection.
+///
+/// # Returns
+///
+/// `true` once per settled burst of changes; `false` otherwise, and for a
+/// list without source or watcher.
 fn source_changed(list: &mut ListState) -> bool {
     list.source.as_mut()
         .and_then(|s| s.watcher.as_mut())
@@ -347,7 +616,23 @@ fn source_changed(list: &mut ListState) -> bool {
 }
 
 
-/// The `tracks` whose paths are not among the `known` ones.
+/// Give the `tracks` whose paths are not among the `known` ones.
+///
+/// Why: files stored in the collection while tmms was not running join
+/// the playlist at startup.
+///
+/// When: by [`App::add_new_from_collection`], at startup.
+///
+/// How: filters `tracks` against the set of `known` paths.
+///
+/// # Arguments
+///
+/// * `tracks` - Tracks of the collection.
+/// * `known` - Paths of the collection at the end of the last session.
+///
+/// # Returns
+///
+/// The unknown tracks, in the order of `tracks`.
 fn unknown_tracks(tracks: &[Track], known: &[String]) -> Vec<Track> {
     let known: HashSet<&Path> = known.iter().map(Path::new).collect();
 
@@ -358,8 +643,11 @@ fn unknown_tracks(tracks: &[Track], known: &[String]) -> Vec<Track> {
 /// A message in the status line. Errors stay until the next key press;
 /// other messages fade after `message_timeout` seconds.
 pub struct StatusMessage {
+    /// The message.
     pub text: String,
+    /// An error: shown in the error color, and kept until a key press.
     pub error: bool,
+    /// When it was shown, to fade it.
     pub shown_at: Instant,
 }
 
@@ -368,7 +656,22 @@ pub struct StatusMessage {
 const SORT_MENU: &str = "Sort: a)rtist t)itle A)lbum g)enre y)ear o)riginal";
 
 
-/// Name of a sort order in messages and in the bottom border
+/// Name a sort order, in messages and in the bottom border.
+///
+/// Why: one name per order, the same everywhere it shows.
+///
+/// When: by [`SortOrder::label`] and
+/// [`App::handle_sort_menu_input`] ("Sorted by artist").
+///
+/// How: matches `key`.
+///
+/// # Arguments
+///
+/// * `key` - The sort key.
+///
+/// # Returns
+///
+/// Its name in lower case: "artist", "title", "album", "genre", "year".
 fn sort_key_name(key: SortKey) -> &'static str {
     match key {
         SortKey::Artist => "artist",
@@ -386,13 +689,25 @@ pub enum SortOrder {
     /// As loaded, or no longer sorted after an insertion
     #[default]
     None,
+    /// Sorted by this key (`s` then the key)
     By(SortKey),
+    /// Shuffled (`r`)
     Shuffled,
 }
 
 
 impl SortOrder {
-    /// Shown next to the genre filter; nothing for the loaded order
+    /// Name the order, as shown next to the genre filter.
+    ///
+    /// Why: the bottom border tells how the list is ordered.
+    ///
+    /// When: by [`App::draw`], at each frame.
+    ///
+    /// How: the name of the sort key ([`sort_key_name`]), or "shuffled".
+    ///
+    /// # Returns
+    ///
+    /// The name; `None` for the loaded order, which shows nothing.
     pub fn label(self) -> Option<&'static str> {
         match self {
             SortOrder::None => None,
@@ -402,8 +717,21 @@ impl SortOrder {
     }
 
 
-    /// How new tracks are sorted among themselves, at the end of a playlist
-    /// in this order: by its key, else by artist.
+    /// Tell how new tracks are sorted among themselves, at the end of a
+    /// playlist in this order.
+    ///
+    /// Why: new tracks go last without moving the others; some order among
+    /// them still helps, the list's own when it has one.
+    ///
+    /// When: by [`ListState::append_new`], and by
+    /// [`App::resume_session`] for the tracks new in the source.
+    ///
+    /// How: the list's key when it is sorted; artist otherwise.
+    ///
+    /// # Returns
+    ///
+    /// The key to sort the new tracks by: its key, else
+    /// [`SortKey::Artist`].
     pub fn for_new_tracks(self) -> SortKey {
         match self {
             SortOrder::By(key) => key,
@@ -416,7 +744,9 @@ impl SortOrder {
 /// Years the playlist is narrowed to, both ends included.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct YearFilter {
+    /// First year, included.
     pub from: u32,
+    /// Last year, included; at least [`from`](Self::from).
     pub to: u32,
     /// Shown in the bottom border: "1975", "1970-1979", "1970s"
     pub label: String,
@@ -424,16 +754,48 @@ pub struct YearFilter {
 
 
 impl YearFilter {
+    /// Tell whether a track of `year` passes the filter.
+    ///
+    /// Why: the year filter narrows the list to the tracks of some years.
+    ///
+    /// When: by [`App::filtered_indices`], for each track.
+    ///
+    /// How: checks that `year` is between [`from`](Self::from) and
+    /// [`to`](Self::to), both included.
+    ///
+    /// # Arguments
+    ///
+    /// * `year` - Year of the track; `None` when its tags give none.
+    ///
+    /// # Returns
+    ///
+    /// `true` when `year` is in the range; `false` otherwise, and for a
+    /// track without a year.
     fn matches(&self, year: Option<u32>) -> bool {
         year.is_some_and(|y| (self.from..=self.to).contains(&y))
     }
 }
 
 
-/// A year filter from what was typed: a year ("1975"), a range
-/// ("1970-1979", either way round), or a decade ("197x", "1970s", "70s").
-/// A two-digit decade from "00s" to "20s" is in the 2000s, the others in
-/// the 1900s.
+/// Read a year filter from what was typed.
+///
+/// Why: the year prompt takes a year, a range or a decade, typed in the
+/// forms people use.
+///
+/// When: by [`App::process_command`], on Enter at the year prompt (`y`).
+///
+/// How: a year ("1975"), a range ("1970-1979", either way round), or a
+/// decade ("197x", "1970s", "70s"). A two-digit decade from "00s" to
+/// "20s" is in the 2000s, the others in the 1900s. Spaces around and the
+/// case do not matter.
+///
+/// # Arguments
+///
+/// * `text` - What was typed.
+///
+/// # Returns
+///
+/// The filter, with its label; `None` when `text` is none of these forms.
 fn parse_year_filter(text: &str) -> Option<YearFilter> {
     let text = text.trim().to_lowercase();
     let digits = |s: &str, len: usize| s.len() == len && s.bytes().all(|b| b.is_ascii_digit());
@@ -480,21 +842,57 @@ fn parse_year_filter(text: &str) -> Option<YearFilter> {
 }
 
 
+/// What the command line does with the text typed at its prompt, on
+/// Enter ([`App::process_command`]).
 #[derive(Debug, Clone, PartialEq)]
 pub enum CommandAction {
+    /// No prompt is open
     None,
+    /// Load the playlist of the path typed (`L`)
     LoadPlaylist,
+    /// Save the list shown as an m3u playlist (`S`)
     SavePlaylist,
+    /// Save the selected tracks as an m3u playlist (`W`)
     SaveSelection,
+    /// Insert the tracks of the path typed at the cursor (`i`)
     InsertFile,
+    /// Search the track names (`/`)
     Search,
+    /// Filter by genre, typed or picked from the list (`g`)
     GenreFilter,
+    /// Filter by year, range or decade (`y`)
     YearFilter,
 }
 
 
 impl App {
-    /// `config_errors`: problems found in the config file, shown at startup.
+    /// Create the application, its playlist loaded and mpv ready.
+    ///
+    /// Why: tmms starts where the user left it, or on what they asked
+    /// for, with the sound already loaded.
+    ///
+    /// When: once, by `main`, before [`run`](Self::run).
+    ///
+    /// How: starts mpv first, so that it boots while the playlist is
+    /// scanned. Restores the repeat mode and the last station, then loads
+    /// the path given, or else the last session, or else the collection
+    /// ([`startup_playlist`], [`resumes_without_source`]). Loads the
+    /// collection, and adds the files stored meanwhile when the playlist
+    /// follows it. Then waits for mpv, restores the volume and loads the
+    /// playing track paused where it was
+    /// ([`resume_paused`](Self::resume_paused)).
+    ///
+    /// # Arguments
+    ///
+    /// * `config` - The configuration.
+    /// * `initial_path` - Directory, playlist or track given on the command
+    ///   line, relative or absolute; `None` when none is given.
+    /// * `config_errors` - Problems found in the config file, shown at
+    ///   startup.
+    ///
+    /// # Returns
+    ///
+    /// The application, ready for [`run`](Self::run).
     pub fn new(config: Config, initial_path: Option<PathBuf>, config_errors: Vec<String>) -> Self {
         let spectrum_shown = config.spectrum;
         let auto_jump = config.auto_jump;
@@ -598,10 +996,24 @@ impl App {
     }
 
 
-    /// Put the playlist of the last session back in the order it showed, the
-    /// tracks of its source, if any, being loaded already: older state files
-    /// only give the sort. Then find its playing and selected tracks, which
-    /// go by path, the cursor on the playing one.
+    /// Put the playlist of the last session back in the order it showed.
+    ///
+    /// Why: the user finds the playlist as they left it: its order, its
+    /// playing and selected tracks, the cursor on the playing one.
+    ///
+    /// When: by [`new`](Self::new), at startup, when the playlist loaded is
+    /// the session's, or when the session's playlist had no source.
+    ///
+    /// How: the tracks of its source, if any, are loaded already; they are
+    /// put back in the saved order ([`in_saved_order`]). Older state files
+    /// only give the sort, applied again. Then finds its playing and
+    /// selected tracks, which go by path
+    /// ([`restore_tracks`](Self::restore_tracks)), and centers the cursor
+    /// on the playing one.
+    ///
+    /// # Arguments
+    ///
+    /// * `saved` - The state of the last session.
     fn resume_session(&mut self, saved: &state::State) {
         if let Some(paths) = &saved.tracks {
             let loaded = std::mem::take(&mut self.list.tracks);
@@ -628,7 +1040,15 @@ impl App {
     }
 
 
-    /// C in the playlist: empty it. Its link with its source goes too: `s o`
+    /// Empty the playlist.
+    ///
+    /// Why: to start a new playlist from the collection, rather than
+    /// remove the tracks one by one.
+    ///
+    /// When: on `C` in the playlist, from [`run`](Self::run).
+    ///
+    /// How: stops the playing track, if any, then clears the list
+    /// ([`ListState::clear`]). Its link with its source goes too: `s o`
     /// does not fill it again, nor do the new files of that source. The
     /// filters stay.
     fn clear_playlist(&mut self) {
@@ -643,9 +1063,17 @@ impl App {
     }
 
 
-    /// Del in the playlist: remove the selected tracks, or else the cursor
-    /// track. The playing track removed stops. The files stay on disk, and
-    /// the new files of the source are still added.
+    /// Remove the selected tracks from the playlist, or else the cursor
+    /// track.
+    ///
+    /// Why: to drop unwanted tracks from the playlist without touching the
+    /// files.
+    ///
+    /// When: on Del in the playlist, from [`run`](Self::run).
+    ///
+    /// How: removes them with [`ListState::remove`], the selection being
+    /// consumed. The playing track removed stops. The files stay on disk,
+    /// and the new files of the source are still added.
     fn remove_from_playlist(&mut self) {
         let indices = if self.list.selected.is_empty() {
             if self.list.tracks.is_empty() {
@@ -666,9 +1094,21 @@ impl App {
     }
 
 
-    /// a, A or Enter in the collection: add `tracks` at the end of the
-    /// playlist set aside, sorted among themselves, unless listed already.
-    /// The selection is cleared.
+    /// Add `tracks` at the end of the playlist set aside.
+    ///
+    /// Why: the collection is where tracks are picked to fill the
+    /// playlist.
+    ///
+    /// When: on `a`, `A` or Enter in the collection, from
+    /// [`run`](Self::run) and [`enter`](Self::enter).
+    ///
+    /// How: appends them sorted among themselves, unless listed already
+    /// ([`ListState::append_new`]). The selection is cleared, and the
+    /// count added shown.
+    ///
+    /// # Arguments
+    ///
+    /// * `tracks` - Tracks of the collection to add.
     fn add_to_playlist(&mut self, tracks: &[Track]) {
         let added = self.parked.append_new(tracks);
         let plural = if added == 1 { "" } else { "s" };
@@ -682,9 +1122,19 @@ impl App {
     }
 
 
-    /// Load the playing track in mpv, paused at `start` seconds, or the
-    /// status would claim it plays and p would pause an idle mpv. A track no
-    /// longer in the list is forgotten.
+    /// Load the playing track in mpv, paused at `start` seconds.
+    ///
+    /// Why: a track restored from the last session must be in mpv too, or
+    /// the status would claim it plays and p would pause an idle mpv.
+    ///
+    /// When: by [`new`](Self::new), at startup, once mpv is ready.
+    ///
+    /// How: loads the file paused at `start`, starts its analysis, and
+    /// marks it paused. A track no longer in the list is forgotten.
+    ///
+    /// # Arguments
+    ///
+    /// * `start` - Position to start from, in seconds.
     fn resume_paused(&mut self, start: f64) {
         let Some(idx) = self.playlist().current_index else { return };
         let Some(path) = self.playlist().tracks.get(idx).map(|t| t.path.clone()) else {
@@ -699,7 +1149,19 @@ impl App {
     }
 
 
-    /// The playlist, whether shown or set aside for a window.
+    /// Give the playlist, whether shown or set aside for a window.
+    ///
+    /// Why: what plays comes from the playlist, whatever the list shown.
+    ///
+    /// When: wherever the playing track matters: playing, moving on,
+    /// drawing, saving the session.
+    ///
+    /// How: [`list`](Self::list) while the playlist is shown,
+    /// [`parked`](Self::parked) otherwise.
+    ///
+    /// # Returns
+    ///
+    /// The playlist.
     fn playlist(&self) -> &ListState {
         match self.shown {
             Shown::Playlist => &self.list,
@@ -708,20 +1170,47 @@ impl App {
     }
 
 
-    /// R or c: open the window of the stations or of the collection, or
-    /// close it when it is already open.
+    /// Open the window of the stations or of the collection, or close it
+    /// when it is already open.
+    ///
+    /// Why: one key opens and closes each window.
+    ///
+    /// When: on `R` (stations) or `c` (collection), from
+    /// [`run`](Self::run).
+    ///
+    /// How: shows `window`, or the playlist when `window` is shown
+    /// already ([`show`](Self::show)).
+    ///
+    /// # Arguments
+    ///
+    /// * `window` - [`Shown::Radio`] or [`Shown::Collection`].
     fn toggle_window(&mut self, window: Shown) {
         self.show(if self.shown == window { Shown::Playlist } else { window });
     }
 
 
     /// Show the list of `target` in place of the one shown: a window over
-    /// the playlist, or the playlist back. What plays goes on.
+    /// the playlist, or the playlist back.
+    ///
+    /// Why: the stations and the collection are browsed without losing
+    /// the playlist. What plays goes on.
+    ///
+    /// When: by [`toggle_window`](Self::toggle_window) (`R`, `c`), on
+    /// Escape from [`run`](Self::run), and by
+    /// [`pick_station`](Self::pick_station) to close the stations.
+    ///
+    /// How: swaps the lists: the one shown goes back to its place (the
+    /// field [`parked`](Self::parked) or the field `collection`; the
+    /// stations are dropped), the target comes to [`list`](Self::list).
     /// - The radio stations are read again from the radios file, the cursor
     ///   on the playing station, or else on the one played last; a missing
     ///   or empty file is an error, and nothing changes.
     /// - The collection keeps its cursor and filters from one visit to the
     ///   next; it is an error when none is set.
+    ///
+    /// # Arguments
+    ///
+    /// * `target` - The list to show.
     fn show(&mut self, target: Shown) {
         if target == self.shown {
             return;
@@ -764,10 +1253,22 @@ impl App {
     }
 
 
-    /// The radio stations, read again from the radios file and kept for
-    /// `n` and `b`, the cursor on the playing station, or else on the one
-    /// played last; None, with an error shown, when the file is missing or
-    /// lists none.
+    /// Read the radio stations again from the radios file.
+    ///
+    /// Why: the file may have been edited since the window was last open;
+    /// the stations are also kept for `n` and `b`.
+    ///
+    /// When: by [`show`](Self::show), as the stations' window opens.
+    ///
+    /// How: loads the file ([`playlist::load_radios`]), with a hint when
+    /// it is missing ([`config::radios_migration_hint`]). Keeps them in
+    /// [`stations`](Self::stations), the cursor on the playing station, or
+    /// else on the one played last, or else on the first.
+    ///
+    /// # Returns
+    ///
+    /// The list of the stations; `None`, with an error shown, when the
+    /// file is missing or lists none.
     fn read_stations(&mut self) -> Option<ListState> {
         let path = self.config.radios.clone();
         let stations = match playlist::load_radios(&path) {
@@ -794,7 +1295,21 @@ impl App {
     }
 
 
-    /// Position of the playing station among the stations, if one plays.
+    /// Give the position of the playing station among the stations.
+    ///
+    /// Why: the stations' window marks the playing one, and the status
+    /// shows its rank.
+    ///
+    /// When: by [`shown_playing_index`](Self::shown_playing_index) and
+    /// [`draw`](Self::draw).
+    ///
+    /// How: looks the path of [`radio`](Self::radio) up in
+    /// [`stations`](Self::stations).
+    ///
+    /// # Returns
+    ///
+    /// Its index in [`stations`](Self::stations); `None` when no station
+    /// plays, or when it is no longer listed.
     fn station_index(&self) -> Option<usize> {
         let playing = self.radio.as_ref()?;
 
@@ -802,9 +1317,20 @@ impl App {
     }
 
 
-    /// Position of what plays in the list shown, if it is there: the track
-    /// in the playlist, the station in the stations; never in the
-    /// collection.
+    /// Give the position of what plays in the list shown.
+    ///
+    /// Why: the list shown marks what plays, and `j` jumps to it.
+    ///
+    /// When: by [`jump_to_playing`](Self::jump_to_playing) and
+    /// [`draw`](Self::draw).
+    ///
+    /// How: the track in the playlist, the station in the stations; never
+    /// in the collection.
+    ///
+    /// # Returns
+    ///
+    /// Its index in the `tracks` of [`list`](Self::list); `None` when it
+    /// is not there.
     fn shown_playing_index(&self) -> Option<usize> {
         match self.shown {
             Shown::Playlist => self.list.current_index,
@@ -815,6 +1341,22 @@ impl App {
 
 
     /// Play `station` in place of the track of the playlist, which stops.
+    ///
+    /// Why: a station and a track never play together; the station
+    /// remembers its place, for the next visit and the next session.
+    ///
+    /// When: by [`pick_station`](Self::pick_station) (Enter, `p`),
+    /// [`step_station`](Self::step_station) (`n`, `b`) and
+    /// [`reconnect_when_due`](Self::reconnect_when_due).
+    ///
+    /// How: lifts mpv's pause and loads the stream. Forgets the attempts
+    /// at reconnecting, the stream title, the playing track and the
+    /// times. Sets [`last_station`](Self::last_station) and
+    /// [`radio`](Self::radio).
+    ///
+    /// # Arguments
+    ///
+    /// * `station` - The station, its path being the stream's URL.
     fn play_station(&mut self, station: Track) {
         let path = station.path.clone();
 
@@ -834,8 +1376,17 @@ impl App {
     }
 
 
-    /// Enter or p in the stations: play the one at the cursor, or pause or
-    /// play it if it is playing, and close the window.
+    /// Play the station at the cursor, or pause or play it if it is
+    /// playing, and close the window.
+    ///
+    /// Why: the stations' window is only there to pick one.
+    ///
+    /// When: on Enter or `p` in the stations, from [`run`](Self::run) and
+    /// [`enter`](Self::enter).
+    ///
+    /// How: toggles the pause ([`toggle_pause`](Self::toggle_pause)) when
+    /// the station plays already, else plays it
+    /// ([`play_station`](Self::play_station)); then shows the playlist.
     fn pick_station(&mut self) {
         let Some(station) = self.list.tracks.get(self.list.cursor).cloned() else { return };
 
@@ -848,8 +1399,22 @@ impl App {
     }
 
 
-    /// n or b while a station plays: play the next or previous one, round
-    /// the list.
+    /// Play the next or previous station, round the list.
+    ///
+    /// Why: `n` and `b` zap through the stations as they go through the
+    /// tracks.
+    ///
+    /// When: on `n` or `b` while a station plays, from
+    /// [`run`](Self::run).
+    ///
+    /// How: finds the station `step` places away ([`next_station`]) among
+    /// [`stations`](Self::stations), as last read, and plays it. Does
+    /// nothing when no station plays.
+    ///
+    /// # Arguments
+    ///
+    /// * `step` - Places to move: 1 for the next one, -1 for the previous
+    ///   one.
     fn step_station(&mut self, step: isize) {
         let Some(playing) = &self.radio else { return };
         let Some(next) = next_station(&self.stations, &playing.path, step) else { return };
@@ -859,9 +1424,18 @@ impl App {
     }
 
 
-    /// The tracks of the collection, sorted by artist, and its watcher,
-    /// whatever `watch_playlist` says. When the playlist was loaded from the
-    /// collection itself, its tracks are taken rather than read again.
+    /// Load the tracks of the collection, sorted by artist, and its
+    /// watcher, whatever `watch_playlist` says.
+    ///
+    /// Why: the collection's window lists what is stored, and its new
+    /// files join the playlist that follows it.
+    ///
+    /// When: once, by [`new`](Self::new), after the playlist is loaded.
+    ///
+    /// How: when the playlist was loaded from the collection itself, its
+    /// tracks are taken rather than read again; otherwise the collection
+    /// is read. A track listed twice is kept once. Does nothing when no
+    /// collection is set; a watch that cannot be set up is an error.
     fn load_collection(&mut self) {
         let Some(path) = self.config.collection.as_deref().map(absolute) else { return };
         let (mut tracks, files) = match &self.list.source {
@@ -902,7 +1476,18 @@ impl App {
     }
 
 
-    /// Name of the playing track or station, for messages
+    /// Name the playing track or station, for messages.
+    ///
+    /// Why: messages about reconnecting say which station they are about.
+    ///
+    /// When: by [`stream_ended`](Self::stream_ended) and
+    /// [`check_reconnected`](Self::check_reconnected).
+    ///
+    /// How: the title of [`playing_track`](Self::playing_track).
+    ///
+    /// # Returns
+    ///
+    /// Its title; empty when nothing plays.
     fn playing_name(&self) -> String {
         self.playing_track()
             .map(|t| t.title.clone())
@@ -910,7 +1495,21 @@ impl App {
     }
 
 
-    /// The playing station, or else the playing track of the playlist.
+    /// Give the playing station, or else the playing track of the
+    /// playlist.
+    ///
+    /// Why: many decisions only ask whether something plays, and what.
+    ///
+    /// When: by [`run`](Self::run) (polling, `p`),
+    /// [`playing_name`](Self::playing_name) and
+    /// [`is_playing`](Self::is_playing).
+    ///
+    /// How: [`radio`](Self::radio) if set, else the track at the
+    /// `current_index` of the [`playlist`](Self::playlist).
+    ///
+    /// # Returns
+    ///
+    /// The station or track, paused or not; `None` when nothing plays.
     fn playing_track(&self) -> Option<&Track> {
         let list = self.playlist();
 
@@ -919,8 +1518,20 @@ impl App {
     }
 
 
-    /// A station's stream ended or failed: play it again after a while,
-    /// a few times, then stop, rather than move on to another station.
+    /// Handle the end of a station's stream: play it again after a while,
+    /// a few times, then stop.
+    ///
+    /// Why: a stream ends or fails when the network or the server
+    /// hiccups; the listener wants that station back, rather than another
+    /// one.
+    ///
+    /// When: by [`run`](Self::run), when mpv reports the end of the file,
+    /// or an error, while a station plays.
+    ///
+    /// How: schedules the next attempt after its
+    /// [`reconnect_delay`] in [`reconnect`](Self::reconnect), which
+    /// [`reconnect_when_due`](Self::reconnect_when_due) starts. After the
+    /// last attempt, stops and shows an error.
     fn stream_ended(&mut self) {
         let name = self.playing_name();
         let attempt = self.reconnect.as_ref().map_or(0, |r| r.attempts);
@@ -946,6 +1557,14 @@ impl App {
 
     /// Start the pending attempt at playing the dropped stream again, once
     /// it is due.
+    ///
+    /// Why: the attempts wait their delay without blocking the main loop.
+    ///
+    /// When: at each turn of [`run`](Self::run).
+    ///
+    /// How: once the `due` time of [`reconnect`](Self::reconnect) has
+    /// come, plays the station again and marks the attempt started (`due`
+    /// set to `None`), keeping the count of attempts.
     fn reconnect_when_due(&mut self) {
         let Some(Reconnect { attempts, due: Some(due) }) = self.reconnect else { return };
         let Some(station) = self.radio.clone() else { return };
@@ -959,7 +1578,17 @@ impl App {
     }
 
 
-    /// The stream played again lasted: it is back.
+    /// Declare the stream back once the stream played again lasted.
+    ///
+    /// Why: the attempts count from zero again only for a stream that
+    /// holds, not for one dropping as soon as it starts.
+    ///
+    /// When: by [`handle_player_event`](Self::handle_player_event), at each
+    /// playback position mpv gives.
+    ///
+    /// How: once an attempt has started and the position reaches
+    /// [`RECONNECTED_AFTER`] (5 s), forgets [`reconnect`](Self::reconnect)
+    /// and says so.
     fn check_reconnected(&mut self) {
         if self.reconnect.as_ref().is_some_and(|r| r.due.is_none())
             && self.time_pos >= RECONNECTED_AFTER
@@ -970,8 +1599,22 @@ impl App {
     }
 
 
-    /// Stop mpv, the playing track staying known to `list`. Any pending
-    /// attempt at playing a dropped stream again is dropped.
+    /// Stop mpv, the playing track staying known to `list`.
+    ///
+    /// Why: playback must stop when what plays is gone (emptied, removed,
+    /// stream lost, reconnection cancelled).
+    ///
+    /// When: by [`clear_playlist`](Self::clear_playlist),
+    /// [`remove_from_playlist`](Self::remove_from_playlist),
+    /// [`sync_with_source`](Self::sync_with_source),
+    /// [`sync_collection`](Self::sync_collection),
+    /// [`stream_ended`](Self::stream_ended) and
+    /// [`toggle_pause`](Self::toggle_pause).
+    ///
+    /// How: stops mpv and resets the stream title, the times and the
+    /// pause. Any pending attempt at playing a dropped stream again is
+    /// dropped. [`radio`](Self::radio) and `current_index` are left to the
+    /// caller.
     fn stop(&mut self) {
         self.reconnect = None;
         self.stream_title = None;
@@ -982,8 +1625,24 @@ impl App {
     }
 
 
-    /// Load the playlist of `path`, kept as an absolute path: the session
-    /// saves it, and the next launch may start from another directory.
+    /// Load the playlist of `path` into the list shown.
+    ///
+    /// Why: a playlist comes from a directory, an m3u file or a track, and
+    /// follows it while it changes.
+    ///
+    /// When: by [`new`](Self::new) at startup, and by
+    /// [`process_command`](Self::process_command) on Enter at the `L`
+    /// prompt.
+    ///
+    /// How: `path` is kept as an absolute path: the session saves it, and
+    /// the next launch may start from another directory. Reads its
+    /// tracks, and watches it when `watch_playlist` is on, unless it is
+    /// the collection, whose watcher serves both. Resets the cursor, the
+    /// scroll, the selection, the playing track and the order.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - Directory, m3u playlist or track, relative or absolute.
     pub fn load_playlist_from(&mut self, path: &Path) {
         let path = &absolute(path);
         let entries = playlist::source_entries(path);
@@ -1016,14 +1675,42 @@ impl App {
 
     /// Point the playing track and the selection at the tracks of the last
     /// session in the reloaded playlist.
+    ///
+    /// Why: the playlist may have changed on disk since; indices alone
+    /// would point at other tracks.
+    ///
+    /// When: by [`resume_session`](Self::resume_session), at startup, once
+    /// the tracks are in their saved order.
+    ///
+    /// How: sets `current_index` and `selected` of [`list`](Self::list)
+    /// from [`saved_tracks`].
+    ///
+    /// # Arguments
+    ///
+    /// * `saved` - The state of the last session.
     fn restore_tracks(&mut self, saved: &state::State) {
         (self.list.current_index, self.list.selected) = saved_tracks(&self.list.tracks, saved);
     }
 
 
-    /// Start analyzing the track at `path`, unless it is already, taking over
-    /// the analysis made ahead for it if any; the analysis of another track
-    /// stops. A stream cannot be read ahead: it gets no analysis.
+    /// Start analyzing the track at `path`, for the spectrum analyzer.
+    ///
+    /// Why: the analyzer shows the spectrum of what plays, computed from
+    /// the file ahead of the sound.
+    ///
+    /// When: each time a track or station is loaded:
+    /// [`resume_paused`](Self::resume_paused),
+    /// [`play_station`](Self::play_station) and
+    /// [`play_track`](Self::play_track).
+    ///
+    /// How: does nothing if it is analyzed already. Takes over the
+    /// analysis made ahead for it ([`analyze_ahead`](Self::analyze_ahead))
+    /// if any, else starts one; the analysis of another track stops. A
+    /// stream cannot be read ahead: it gets no analysis.
+    ///
+    /// # Arguments
+    ///
+    /// * `path` - File or stream URL loaded in mpv.
     fn analyze(&mut self, path: &Path) {
         if self.analysis.as_ref().map(|a| a.path.as_path()) == Some(path) {
             return;
@@ -1039,9 +1726,19 @@ impl App {
     }
 
 
-    /// Once the playing track is analyzed, analyze the one that will follow
-    /// it (the one `n` would play), so that its spectrum is ready from its
-    /// first seconds. A change of what follows replaces it.
+    /// Analyze the track that will follow the playing one, once that one
+    /// is analyzed.
+    ///
+    /// Why: the spectrum of the next track is then ready from its first
+    /// seconds.
+    ///
+    /// When: at each turn of [`run`](Self::run).
+    ///
+    /// How: waits for the analysis of the playing track to end. Not in
+    /// track repeat mode, where the same track follows. Analyzes the one
+    /// that will follow it (the one `n` would play,
+    /// [`next_track_index`](Self::next_track_index)), unless it is a
+    /// stream. A change of what follows replaces it.
     fn analyze_ahead(&mut self) {
         let Some(current) = &self.analysis else { return };
 
@@ -1062,6 +1759,24 @@ impl App {
 
 
     /// Play track `index` of the playlist, in place of any station.
+    ///
+    /// Why: the single way a track starts playing, whatever asked for it.
+    ///
+    /// When: on Enter or `p` in the playlist, on `n` and `b`, and at the
+    /// end of a track ([`advance_track`](Self::advance_track)); also from
+    /// the search results
+    /// ([`handle_normal_key_in_search`](Self::handle_normal_key_in_search)).
+    ///
+    /// How: lifts mpv's pause and loads the file. Forgets any station and
+    /// attempts at reconnecting, sets the playing track, and starts its
+    /// analysis. The cursor moves with it when it followed the previous
+    /// one ([`cursor_follows_playing`](Self::cursor_follows_playing)),
+    /// the playlist being shown and the track visible.
+    ///
+    /// # Arguments
+    ///
+    /// * `index` - Index in the playlist's `tracks`; out of range, nothing
+    ///   happens.
     fn play_track(&mut self, index: usize) {
         let Some(path) = self.playlist().tracks.get(index).map(|t| t.path.clone()) else {
             return;
@@ -1087,8 +1802,26 @@ impl App {
     }
 
 
-    /// Whether `n`, `b` and the end of a track may land on track `i` of the
-    /// playlist: when some tracks are selected, only those are played.
+    /// Tell whether `n`, `b` and the end of a track may land on track `i`
+    /// of the playlist.
+    ///
+    /// Why: selecting tracks narrows playback to them, without building
+    /// another playlist.
+    ///
+    /// When: by [`next_track_index`](Self::next_track_index),
+    /// [`prev_track_index`](Self::prev_track_index), and on `n` when
+    /// nothing plays, from [`run`](Self::run).
+    ///
+    /// How: when some tracks are selected, only those are played; else
+    /// all are.
+    ///
+    /// # Arguments
+    ///
+    /// * `i` - Index in the playlist's `tracks`.
+    ///
+    /// # Returns
+    ///
+    /// `true` when nothing is selected or track `i` is.
     fn is_playable(&self, i: usize) -> bool {
         let list = self.playlist();
 
@@ -1096,14 +1829,41 @@ impl App {
     }
 
 
-    /// Whether `n` and `b` go round the playlist: in list repeat mode.
+    /// Tell whether `n` and `b` go round the playlist.
+    ///
+    /// Why: going round the playlist is what list repeat means.
+    ///
+    /// When: by [`next_track_index`](Self::next_track_index) and
+    /// [`prev_track_index`](Self::prev_track_index).
+    ///
+    /// How: checks the repeat mode.
+    ///
+    /// # Returns
+    ///
+    /// `true` in list repeat mode ([`RepeatMode::List`]).
     fn wraps_around(&self) -> bool {
         self.repeat == RepeatMode::List
     }
 
 
-    /// Next playable track after the current one; going round the list,
-    /// wraps around to the first one.
+    /// Find the next playable track after the current one.
+    ///
+    /// Why: `n` and the end of a track move on to it, and it is analyzed
+    /// ahead.
+    ///
+    /// When: on `n`, from [`run`](Self::run), by
+    /// [`advance_track`](Self::advance_track) and
+    /// [`analyze_ahead`](Self::analyze_ahead).
+    ///
+    /// How: the first [playable](Self::is_playable) track after the
+    /// current one; going round the list
+    /// ([`wraps_around`](Self::wraps_around)), wraps around to the first
+    /// one.
+    ///
+    /// # Returns
+    ///
+    /// Its index in the playlist's `tracks`; `None` when no track plays,
+    /// or none follows.
     fn next_track_index(&self) -> Option<usize> {
         let current = self.playlist().current_index?;
 
@@ -1117,8 +1877,21 @@ impl App {
     }
 
 
-    /// Previous playable track before the current one; going round the
-    /// list, wraps around to the last one.
+    /// Find the previous playable track before the current one.
+    ///
+    /// Why: `b` goes back to it.
+    ///
+    /// When: on `b`, from [`run`](Self::run).
+    ///
+    /// How: the last [playable](Self::is_playable) track before the
+    /// current one; going round the list
+    /// ([`wraps_around`](Self::wraps_around)), wraps around to the last
+    /// one.
+    ///
+    /// # Returns
+    ///
+    /// Its index in the playlist's `tracks`; `None` when no track plays,
+    /// or none precedes.
     fn prev_track_index(&self) -> Option<usize> {
         let current = self.playlist().current_index?;
         let len = self.playlist().tracks.len();
@@ -1134,8 +1907,19 @@ impl App {
     }
 
 
-    /// Show a confirmation or a warning, fading after `message_timeout`. A
+    /// Show a confirmation or a warning, fading after `message_timeout`.
+    ///
+    /// Why: the user sees what a key did, without a message to dismiss.
+    ///
+    /// When: after most actions, all over [`App`].
+    ///
+    /// How: sets [`status`](Self::status) to a non-error message. A
     /// pending error is not replaced: it waits for a key press.
+    /// [`expire_status`](Self::expire_status) fades it.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The message.
     fn info(&mut self, text: impl Into<String>) {
         if self.status.as_ref().is_some_and(|s| s.error) {
             return;
@@ -1145,12 +1929,32 @@ impl App {
 
 
     /// Show an error, kept until the next key press.
+    ///
+    /// Why: an error must not fade before the user has seen it.
+    ///
+    /// When: on failures all over [`App`]: config errors, unreadable
+    /// files, mpv errors.
+    ///
+    /// How: sets [`status`](Self::status) to an error message, replacing
+    /// any other; [`run`](Self::run) clears it at the next key press.
+    ///
+    /// # Arguments
+    ///
+    /// * `text` - The message.
     fn error(&mut self, text: impl Into<String>) {
         self.status = Some(StatusMessage { text: text.into(), error: true, shown_at: Instant::now() });
     }
 
 
     /// Drop a non-error message older than `message_timeout` (0: never).
+    ///
+    /// Why: confirmations fade by themselves, leaving the status line to
+    /// the search reminder.
+    ///
+    /// When: at each turn of [`run`](Self::run).
+    ///
+    /// How: clears [`status`](Self::status) when it is not an error and
+    /// was shown at least [`Config::message_timeout`] seconds ago.
     fn expire_status(&mut self) {
         let timeout = self.config.message_timeout;
 
@@ -1165,13 +1969,41 @@ impl App {
     }
 
 
-    /// After the list shown was reordered: see `ListState::follow_order`.
+    /// Point the playing track and the selection at the same tracks, after
+    /// the list shown was reordered: see [`ListState::follow_order`].
+    ///
+    /// Why: sorting and shuffling must not change what plays or what is
+    /// selected.
+    ///
+    /// When: on `r` (shuffle) from [`run`](Self::run), by
+    /// [`handle_sort_menu_input`](Self::handle_sort_menu_input) and
+    /// [`restore_loaded_order`](Self::restore_loaded_order).
+    ///
+    /// How: hands over to [`ListState::follow_order`] on
+    /// [`list`](Self::list).
+    ///
+    /// # Arguments
+    ///
+    /// * `order` - The new order, `order[new] == old`.
     fn follow_order(&mut self, order: &[usize]) {
         self.list.follow_order(order);
     }
 
 
-    /// The playlist, whether shown or set aside.
+    /// Give the playlist, whether shown or set aside, to change it.
+    ///
+    /// Why: what plays and what is merged from its source is in the
+    /// playlist, whatever the list shown.
+    ///
+    /// When: to set the playing track, merge source changes and add
+    /// tracks; also by [`run`](Self::run) to check its source.
+    ///
+    /// How: [`list`](Self::list) while the playlist is shown,
+    /// [`parked`](Self::parked) otherwise.
+    ///
+    /// # Returns
+    ///
+    /// The playlist.
     fn playlist_mut(&mut self) -> &mut ListState {
         match self.shown {
             Shown::Playlist => &mut self.list,
@@ -1180,7 +2012,20 @@ impl App {
     }
 
 
-    /// The collection, whether shown or set aside.
+    /// Give the collection, whether shown or set aside.
+    ///
+    /// Why: its tracks and its source matter whatever the list shown.
+    ///
+    /// When: by [`add_new_from_collection`](Self::add_new_from_collection),
+    /// [`playlist_follows_collection`](Self::playlist_follows_collection)
+    /// and [`save_state`](Self::save_state).
+    ///
+    /// How: [`list`](Self::list) while the collection is shown, the field
+    /// `collection` otherwise.
+    ///
+    /// # Returns
+    ///
+    /// The collection.
     fn collection(&self) -> &ListState {
         match self.shown {
             Shown::Collection => &self.list,
@@ -1189,7 +2034,19 @@ impl App {
     }
 
 
-    /// The collection, whether shown or set aside.
+    /// Give the collection, whether shown or set aside, to change it.
+    ///
+    /// Why: its changes on disk are merged whatever the list shown.
+    ///
+    /// When: by [`sync_collection`](Self::sync_collection), and by
+    /// [`run`](Self::run) to check its source.
+    ///
+    /// How: [`list`](Self::list) while the collection is shown, the field
+    /// `collection` otherwise.
+    ///
+    /// # Returns
+    ///
+    /// The collection.
     fn collection_mut(&mut self) -> &mut ListState {
         match self.shown {
             Shown::Collection => &mut self.list,
@@ -1198,10 +2055,20 @@ impl App {
     }
 
 
-    /// Merge the changes of the playlist source, shown or set aside: drop
-    /// the tracks of files it no longer lists, re-read the tags of modified
-    /// files, add the new files at the end, sorted among themselves. Tracks
-    /// inserted with `i` from elsewhere stay.
+    /// Merge the changes of the playlist source, shown or set aside.
+    ///
+    /// Why: the playlist follows its file or directory, without reloading
+    /// it, which would lose its order and its playing track.
+    ///
+    /// When: by [`run`](Self::run), once the watcher of the playlist
+    /// source reports a settled change.
+    ///
+    /// How: drops the tracks of files it no longer lists, re-reads the
+    /// tags of modified files, adds the new files at the end, sorted among
+    /// themselves ([`source_changes`], [`ListState::merge_changes`],
+    /// [`ListState::append_new`]). Tracks inserted with `i` from elsewhere
+    /// stay. A dropped playing track stops. Then remembers the files now
+    /// listed. A source gone is only reported.
     fn sync_with_source(&mut self) {
         let Some(source) = &self.playlist_mut().source else { return };
         let Some(changes) = source_changes(source) else {
@@ -1230,11 +2097,21 @@ impl App {
     }
 
 
-    /// Merge the changes of the collection, shown or set aside: into the
-    /// collection, kept in its order, and into the playlist, as its source
+    /// Merge the changes of the collection, shown or set aside.
+    ///
+    /// Why: the collection holds what is stored; the playlist must neither
+    /// keep files gone nor miss retagged ones, and the playlist that
+    /// follows the collection takes its new files.
+    ///
+    /// When: by [`run`](Self::run), once the watcher of the collection
+    /// reports a settled change.
+    ///
+    /// How: merges them into the collection, kept in its order
+    /// ([`ListState::sort_again`]), and into the playlist, as its source
     /// would: files gone are dropped, modified ones read again, new ones
     /// added at the end, sorted among themselves, only when the playlist
-    /// follows the collection (see `follows_collection`).
+    /// follows the collection (see [`follows_collection`]). A dropped
+    /// playing track stops. A collection gone is only reported.
     fn sync_collection(&mut self) {
         let follows = self.playlist_follows_collection();
         let Some(source) = &self.collection_mut().source else { return };
@@ -1271,9 +2148,23 @@ impl App {
     }
 
 
-    /// Tracks of the collection that were not in it at the end of the last
-    /// session (`known` paths): added to the playlist, at the end, when it
-    /// follows the collection.
+    /// Add to the playlist the tracks of the collection that were not in it
+    /// at the end of the last session.
+    ///
+    /// Why: files stored while tmms was not running are new as well; the
+    /// watcher could not see them.
+    ///
+    /// When: once, by [`new`](Self::new), when the state file knows the
+    /// files of the collection (not the first time).
+    ///
+    /// How: only when the playlist follows the collection
+    /// ([`playlist_follows_collection`](Self::playlist_follows_collection)):
+    /// appends the [`unknown_tracks`] at the end, and says how many.
+    ///
+    /// # Arguments
+    ///
+    /// * `known` - Paths of the collection's files at the end of the last
+    ///   session.
     fn add_new_from_collection(&mut self, known: &[String]) {
         if !self.playlist_follows_collection() {
             return;
@@ -1289,8 +2180,23 @@ impl App {
     }
 
 
-    /// Whether the playlist takes the new tracks of the collection: see
-    /// `follows_collection`.
+    /// Tell whether the playlist takes the new tracks of the collection:
+    /// see [`follows_collection`].
+    ///
+    /// Why: only the playlist made from the collection follows it; one of
+    /// its own file or directory keeps to it.
+    ///
+    /// When: by [`sync_collection`](Self::sync_collection),
+    /// [`add_new_from_collection`](Self::add_new_from_collection) and
+    /// [`draw`](Self::draw), which names only the other playlists.
+    ///
+    /// How: compares the sources of the playlist and of the collection
+    /// with [`follows_collection`].
+    ///
+    /// # Returns
+    ///
+    /// `true` when the playlist was loaded from the collection, or has no
+    /// source.
     fn playlist_follows_collection(&self) -> bool {
         follows_collection(
             self.playlist().source.as_ref().map(|s| s.path.as_path()),
@@ -1299,22 +2205,60 @@ impl App {
     }
 
 
+    /// Set the playback position, known now.
+    ///
+    /// Why: the position is extrapolated from when it was last known
+    /// ([`playback_time`](Self::playback_time)); both go together.
+    ///
+    /// When: at each position mpv gives
+    /// ([`handle_player_event`](Self::handle_player_event)), and when
+    /// playback starts, resumes or stops.
+    ///
+    /// How: sets [`time_pos`](Self::time_pos) and
+    /// [`time_pos_at`](Self::time_pos_at) to now.
+    ///
+    /// # Arguments
+    ///
+    /// * `time` - Playback position, in seconds.
     fn set_time_pos(&mut self, time: f64) {
         self.time_pos = time;
         self.time_pos_at = Instant::now();
     }
 
 
-    /// The playback position now: the last one mpv gave, plus the time
-    /// elapsed since while playing, so that it moves smoothly between two
-    /// answers of mpv.
+    /// Give the playback position now.
+    ///
+    /// Why: mpv is asked at most 5 times a second; the time shown and the
+    /// analyzer must move smoothly between two answers.
+    ///
+    /// When: by [`update_spectrum`](Self::update_spectrum) and
+    /// [`draw`](Self::draw), at each frame.
+    ///
+    /// How: the last one mpv gave, plus the time elapsed since while
+    /// playing, capped by the track's duration ([`extrapolate`]).
+    ///
+    /// # Returns
+    ///
+    /// The position, in seconds.
     fn playback_time(&self) -> f64 {
         extrapolate(self.time_pos, self.time_pos_at.elapsed(), self.is_playing(), self.duration)
     }
 
 
-    /// Whether mpv is playing: a track or a station is on and not paused,
-    /// and not a dropped stream waiting to be played again.
+    /// Tell whether mpv is playing.
+    ///
+    /// Why: the position moves, and the analyzer animates, only while
+    /// playing.
+    ///
+    /// When: by [`playback_time`](Self::playback_time) and
+    /// [`key_timeout_ms`](Self::key_timeout_ms).
+    ///
+    /// How: a track or a station is on and not paused, and not a dropped
+    /// stream waiting to be played again.
+    ///
+    /// # Returns
+    ///
+    /// `true` while sound plays.
     fn is_playing(&self) -> bool {
         self.playing_track().is_some()
             && !self.paused
@@ -1322,14 +2266,37 @@ impl App {
     }
 
 
-    /// Whether a dropped stream waits for its next attempt
+    /// Tell whether a dropped stream waits for its next attempt.
+    ///
+    /// Why: meanwhile mpv plays nothing: there is nothing to pause, and
+    /// time does not move.
+    ///
+    /// When: by [`is_playing`](Self::is_playing) and
+    /// [`toggle_pause`](Self::toggle_pause).
+    ///
+    /// How: an attempt is pending in [`reconnect`](Self::reconnect), not
+    /// started yet.
+    ///
+    /// # Returns
+    ///
+    /// `true` while an attempt waits for its time.
     fn waiting_to_reconnect(&self) -> bool {
         self.reconnect.as_ref().is_some_and(|r| r.due.is_some())
     }
 
 
-    /// Pause or play; while waiting to play a dropped stream again, give up
-    /// instead, mpv having nothing to pause.
+    /// Pause or play.
+    ///
+    /// Why: `p` pauses what plays; while a dropped stream waits, it is the
+    /// way to give up.
+    ///
+    /// When: on `p` while something plays, on Enter on the playing track
+    /// ([`enter`](Self::enter)), and by
+    /// [`pick_station`](Self::pick_station) on the playing station.
+    ///
+    /// How: tells mpv to toggle its pause, and flips
+    /// [`paused`](Self::paused). While waiting to play a dropped stream
+    /// again, gives up instead, mpv having nothing to pause.
     fn toggle_pause(&mut self) {
         if self.waiting_to_reconnect() {
             self.radio = None;
@@ -1342,6 +2309,17 @@ impl App {
     }
 
 
+    /// Move on after the playing track ended.
+    ///
+    /// Why: playback goes on through the playlist, as the repeat mode
+    /// says.
+    ///
+    /// When: by [`run`](Self::run), when mpv reports the end of a file
+    /// while no station plays.
+    ///
+    /// How: in track repeat mode, plays the same track again; else plays
+    /// the [next one](Self::next_track_index). With none, nothing plays
+    /// any more and the times are reset.
     fn advance_track(&mut self) {
         if let (RepeatMode::Track, Some(current)) = (self.repeat, self.playlist().current_index) {
             self.play_track(current);
@@ -1355,20 +2333,56 @@ impl App {
     }
 
 
+    /// Give the height of the list view.
+    ///
+    /// Why: scrolling, centering and paging depend on how many tracks fit.
+    ///
+    /// When: by [`clamp_scroll`](Self::clamp_scroll), the centering of
+    /// [`resume_session`](Self::resume_session), [`show`](Self::show) and
+    /// [`jump_to_playing`](Self::jump_to_playing), and the paging of the
+    /// genre list.
+    ///
+    /// How: asks the [`Tui`], the analyzer taking room when shown.
+    ///
+    /// # Returns
+    ///
+    /// The rows of the list view: tracks shown at once.
     fn playlist_height(&self) -> usize {
         self.tui.playlist_rows(self.show_spectrum)
     }
 
 
-    /// Whether the analyzer is on screen (shown, and room enough for it).
+    /// Tell whether the analyzer is on screen (shown, and room enough for
+    /// it).
+    ///
+    /// Why: there is no need to compute or animate bars nobody sees.
+    ///
+    /// When: by [`update_spectrum`](Self::update_spectrum),
+    /// [`key_timeout_ms`](Self::key_timeout_ms) and [`draw`](Self::draw).
+    ///
+    /// How: asks the [`Tui`] how many rows it gets.
+    ///
+    /// # Returns
+    ///
+    /// `true` when it is shown and gets at least one row.
     fn spectrum_on_screen(&self) -> bool {
         self.tui.spectrum_rows(self.show_spectrum) > 0
     }
 
 
     /// Move the analyzer's bars towards the spectrum at the playback
-    /// position (shifted by `spectrum_offset`); nothing playing or nothing
-    /// analyzed there, they fall. A track without spectrum is reported once.
+    /// position.
+    ///
+    /// Why: the bars dance with the sound, rising and falling smoothly.
+    ///
+    /// When: at each turn of [`run`](Self::run), before drawing.
+    ///
+    /// How: notes the time elapsed since the last move, then, if the
+    /// analyzer is on screen, takes the spectrum at the playback position
+    /// (shifted by `spectrum_offset`, in ms) from the analysis of the
+    /// track playing in [`list`](Self::list), the list shown: none while a
+    /// window is open. Nothing playing or nothing analyzed there, they
+    /// fall. A track without spectrum is reported once.
     fn update_spectrum(&mut self) {
         let now = Instant::now();
         let elapsed = now.duration_since(self.spectrum_at).as_secs_f32();
@@ -1396,8 +2410,20 @@ impl App {
     }
 
 
-    /// Wait for a key this long: a frame of the analyzer while it moves,
-    /// else 500 ms.
+    /// Tell how long to wait for a key.
+    ///
+    /// Why: the loop must turn often enough to animate the analyzer, and
+    /// no more, to spare the CPU.
+    ///
+    /// When: by [`run`](Self::run), before each key wait outside command
+    /// mode.
+    ///
+    /// How: a frame of the analyzer (1000 / `spectrum_fps`) while it is on
+    /// screen and moves, else 500 ms.
+    ///
+    /// # Returns
+    ///
+    /// The wait for a key, in milliseconds, for ncurses' `timeout`.
     fn key_timeout_ms(&self) -> i32 {
         if self.spectrum_on_screen() && (self.is_playing() || self.spectrum_moving) {
             (1000 / self.config.spectrum_fps.max(1)) as i32
@@ -1407,11 +2433,38 @@ impl App {
     }
 
 
+    /// Count the tracks left visible by the search and the filters.
+    ///
+    /// Why: scrolling stops at the last visible track, and an empty result
+    /// is reported.
+    ///
+    /// When: by [`clamp_scroll`](Self::clamp_scroll), and by
+    /// [`process_command`](Self::process_command) after a genre or year
+    /// filter.
+    ///
+    /// How: the length of [`filtered_indices`](Self::filtered_indices).
+    ///
+    /// # Returns
+    ///
+    /// The number of tracks of the list shown that are visible.
     fn visible_track_count(&self) -> usize {
         self.filtered_indices().len()
     }
 
 
+    /// Scroll the list view so that the cursor is on screen, and no row
+    /// is left empty below the last track.
+    ///
+    /// Why: any move of the cursor, change of the list or of the screen
+    /// size may leave the cursor outside the view.
+    ///
+    /// When: after nearly every change of the cursor, the list shown, the
+    /// tracks or the terminal size.
+    ///
+    /// How: works on positions in the filtered view: brings
+    /// [`scroll_offset`](ListState::scroll_offset) up to the cursor, or
+    /// down so that the cursor is on the last row, then back so that the
+    /// view is full when it can be. An empty view scrolls to 0.
     fn clamp_scroll(&mut self) {
         let h = self.playlist_height();
         let visible = self.visible_track_count();
@@ -1432,16 +2485,44 @@ impl App {
     }
 
 
-    /// With auto-jump on, whether the cursor is on the playing track, so
-    /// that it moves along with it.
+    /// Tell whether the cursor follows the playing track.
+    ///
+    /// Why: with auto-jump, the cursor on the playing track moves along
+    /// with it; moved away by hand, it stays.
+    ///
+    /// When: by [`play_track`](Self::play_track), on `r` from
+    /// [`run`](Self::run), by
+    /// [`handle_sort_menu_input`](Self::handle_sort_menu_input) and
+    /// [`restore_loaded_order`](Self::restore_loaded_order).
+    ///
+    /// How: auto-jump is on, and the cursor is on the playing track of
+    /// the list shown.
+    ///
+    /// # Returns
+    ///
+    /// `true` when the cursor must move along with the playing track.
     fn cursor_follows_playing(&self) -> bool {
         self.auto_jump && self.list.current_index == Some(self.list.cursor)
     }
 
 
-    /// After the playlist was reordered: the cursor back on the playing
-    /// track if it follows it (see `cursor_follows_playing`), else on the
-    /// first track.
+    /// Place the cursor after the playlist was reordered.
+    ///
+    /// Why: after a sort or a shuffle, the cursor's old position means
+    /// nothing: it goes to the top, or stays with the playing track.
+    ///
+    /// When: on `r` from [`run`](Self::run), by
+    /// [`handle_sort_menu_input`](Self::handle_sort_menu_input) and
+    /// [`restore_loaded_order`](Self::restore_loaded_order).
+    ///
+    /// How: the cursor back on the playing track if it follows it (see
+    /// [`cursor_follows_playing`](Self::cursor_follows_playing)), else on
+    /// the first track.
+    ///
+    /// # Arguments
+    ///
+    /// * `follow` - Whether the cursor followed the playing track before
+    ///   the reordering.
     fn place_cursor_after_reorder(&mut self, follow: bool) {
         self.list.cursor = 0;
         self.list.scroll_offset = 0;
@@ -1453,6 +2534,17 @@ impl App {
 
     /// Put the cursor on the playing track or station, centered in the list
     /// view.
+    ///
+    /// Why: to find what plays in a long list.
+    ///
+    /// When: on `j`, from [`run`](Self::run) and from the search results;
+    /// on `J` turning auto-jump on; by
+    /// [`place_cursor_after_reorder`](Self::place_cursor_after_reorder).
+    ///
+    /// How: finds it in the list shown
+    /// ([`shown_playing_index`](Self::shown_playing_index)) and in the
+    /// filtered view, then scrolls to center it. Says so when nothing
+    /// plays there, or when the filters hide it.
     fn jump_to_playing(&mut self) {
         let Some(idx) = self.shown_playing_index() else {
             self.info("Nothing playing");
@@ -1469,6 +2561,20 @@ impl App {
     }
 
 
+    /// Give the position of the cursor in the filtered view.
+    ///
+    /// Why: the cursor is an index in the tracks, while scrolling counts
+    /// visible rows.
+    ///
+    /// When: by [`clamp_scroll`](Self::clamp_scroll).
+    ///
+    /// How: looks the cursor up in
+    /// [`filtered_indices`](Self::filtered_indices).
+    ///
+    /// # Returns
+    ///
+    /// Its position among the visible tracks; 0 when the cursor's track is
+    /// hidden.
     fn cursor_filtered_pos(&self) -> usize {
         self.filtered_indices()
             .iter()
@@ -1477,9 +2583,23 @@ impl App {
     }
 
 
-    /// The genre list shown while typing a genre: the genres of the playlist
-    /// containing the typed text, with their number of tracks, sorted; first,
-    /// when nothing is typed yet, `None` for all genres.
+    /// Give the genre list shown while typing a genre.
+    ///
+    /// Why: picking a genre from the list beats typing it exactly.
+    ///
+    /// When: by [`draw`](Self::draw) at the genre prompt (`g`), and by
+    /// [`handle_command_input`](Self::handle_command_input) to move in it
+    /// and pick from it.
+    ///
+    /// How: the genres of the playlist containing the typed text, with
+    /// their number of tracks, sorted; first, when nothing is typed yet,
+    /// `None` for all genres. Genres differing only by case count as one,
+    /// named as first met.
+    ///
+    /// # Returns
+    ///
+    /// Each genre (`None`: all genres) with its number of tracks in the
+    /// list shown.
     fn genre_choices(&self) -> Vec<(Option<String>, usize)> {
         let mut genres: HashMap<String, (String, usize)> = HashMap::new();
 
@@ -1502,10 +2622,22 @@ impl App {
     }
 
 
-    /// Indices of the tracks currently shown: the search query, the genre
-    /// filter and the year filter combine, and this is the only place any
-    /// of them is applied. Tracks without a year are hidden by the year
-    /// filter.
+    /// Give the indices of the tracks currently shown: the filtered view.
+    ///
+    /// Why: the search, the genre filter and the year filter hide tracks
+    /// without removing them.
+    ///
+    /// When: wherever the visible tracks matter: drawing, moving the
+    /// cursor, scrolling, `A` in the collection.
+    ///
+    /// How: the search query, the genre filter and the year filter
+    /// combine, and this is the only place any of them is applied. Texts
+    /// are compared whatever the case. Tracks without a year are hidden by
+    /// the year filter.
+    ///
+    /// # Returns
+    ///
+    /// Indices in the `tracks` of [`list`](Self::list), in order.
     fn filtered_indices(&self) -> Vec<usize> {
         let query = if self.list.search_mode && !self.list.search_query.is_empty() {
             Some(self.list.search_query.to_lowercase())
@@ -1540,6 +2672,15 @@ impl App {
 
 
     /// Put the cursor back on a visible track after a filter change.
+    ///
+    /// Why: a new search or filter may hide the cursor's track.
+    ///
+    /// When: by [`process_command`](Self::process_command) after a search
+    /// or filter, by [`handle_command_input`](Self::handle_command_input)
+    /// after a genre picked, and on Escape out of the search.
+    ///
+    /// How: moves the cursor to the first visible track, if any, and
+    /// scrolls to the top.
     fn reset_to_first_visible(&mut self) {
         if let Some(&first) = self.filtered_indices().first() {
             self.list.cursor = first;
@@ -1549,6 +2690,17 @@ impl App {
     }
 
 
+    /// Move the cursor to the previous visible track.
+    ///
+    /// Why: the cursor moves through what is shown, skipping the tracks
+    /// the search and the filters hide.
+    ///
+    /// When: on the up arrow, from [`run`](Self::run) and from the search
+    /// results.
+    ///
+    /// How: steps back one place in
+    /// [`filtered_indices`](Self::filtered_indices), staying on the first
+    /// one, then scrolls.
     fn move_cursor_up(&mut self) {
         let indices = self.filtered_indices();
 
@@ -1562,6 +2714,17 @@ impl App {
     }
 
 
+    /// Move the cursor to the next visible track.
+    ///
+    /// Why: the cursor moves through what is shown, skipping the tracks
+    /// the search and the filters hide.
+    ///
+    /// When: on the down arrow, from [`run`](Self::run) and from the
+    /// search results; after Space toggled a track's selection.
+    ///
+    /// How: steps forward one place in
+    /// [`filtered_indices`](Self::filtered_indices), staying on the last
+    /// one, then scrolls.
     fn move_cursor_down(&mut self) {
         let indices = self.filtered_indices();
 
@@ -1575,6 +2738,17 @@ impl App {
     }
 
 
+    /// Move the cursor a page up among the visible tracks.
+    ///
+    /// Why: to go through a long list quickly.
+    ///
+    /// When: on Page Up, from [`run`](Self::run) and from the search
+    /// results.
+    ///
+    /// How: steps back a page in
+    /// [`filtered_indices`](Self::filtered_indices), stopping at the first
+    /// one, then scrolls. A page is the rows of the key help
+    /// ([`Tui::help_visible_lines`]), at least 1.
     fn move_cursor_page_up(&mut self) {
         let indices = self.filtered_indices();
 
@@ -1587,6 +2761,17 @@ impl App {
     }
 
 
+    /// Move the cursor a page down among the visible tracks.
+    ///
+    /// Why: to go through a long list quickly.
+    ///
+    /// When: on Page Down, from [`run`](Self::run) and from the search
+    /// results.
+    ///
+    /// How: steps forward a page in
+    /// [`filtered_indices`](Self::filtered_indices), stopping at the last
+    /// one, then scrolls. A page is the rows of the key help
+    /// ([`Tui::help_visible_lines`]), at least 1.
     fn move_cursor_page_down(&mut self) {
         let indices = self.filtered_indices();
 
@@ -1599,6 +2784,14 @@ impl App {
     }
 
 
+    /// Move the cursor to the first visible track.
+    ///
+    /// Why: to go to the top of the list at once.
+    ///
+    /// When: on Home, from [`run`](Self::run) and from the search results.
+    ///
+    /// How: the first of [`filtered_indices`](Self::filtered_indices),
+    /// then scrolls; nothing when none is visible.
     fn move_cursor_home(&mut self) {
         let indices = self.filtered_indices();
 
@@ -1608,6 +2801,14 @@ impl App {
     }
 
 
+    /// Move the cursor to the last visible track.
+    ///
+    /// Why: to go to the bottom of the list at once.
+    ///
+    /// When: on End, from [`run`](Self::run) and from the search results.
+    ///
+    /// How: the last of [`filtered_indices`](Self::filtered_indices),
+    /// then scrolls; nothing when none is visible.
     fn move_cursor_end(&mut self) {
         let indices = self.filtered_indices();
 
@@ -1617,6 +2818,22 @@ impl App {
     }
 
 
+    /// Open the command line with `prompt`, for `action`.
+    ///
+    /// Why: searching, filtering, loading, saving and inserting take a
+    /// typed text.
+    ///
+    /// When: from [`run`](Self::run), on `/`, `S`, `W`, `L`, `g`, `y` and
+    /// `i`.
+    ///
+    /// How: sets the prompt, an empty buffer and the action, shows the
+    /// terminal cursor, and makes key waits block (ncurses' `timeout(-1)`)
+    /// while typing.
+    ///
+    /// # Arguments
+    ///
+    /// * `prompt` - Shown before the typed text, such as "Search: ".
+    /// * `action` - What Enter does with the text.
     fn enter_command_mode(&mut self, prompt: &str, action: CommandAction) {
         self.command_mode = true;
         self.command_prompt = prompt.to_string();
@@ -1627,6 +2844,16 @@ impl App {
     }
 
 
+    /// Close the command line.
+    ///
+    /// Why: once the text is taken or cancelled, keys go back to the list.
+    ///
+    /// When: on Escape and on a genre picked, from
+    /// [`handle_command_input`](Self::handle_command_input), and first
+    /// thing in [`process_command`](Self::process_command).
+    ///
+    /// How: clears the prompt, the buffer and the action, hides the
+    /// terminal cursor, and sets the key wait back to 500 ms.
     fn exit_command_mode(&mut self) {
         self.command_mode = false;
         self.command_prompt = String::new();
@@ -1637,6 +2864,19 @@ impl App {
     }
 
 
+    /// Do what the command line was opened for, with the typed text.
+    ///
+    /// Why: one place runs each [`CommandAction`] once its text is typed.
+    ///
+    /// When: on Enter at the prompt, from
+    /// [`handle_command_input`](Self::handle_command_input).
+    ///
+    /// How: closes the command line, then by action: loads the playlist,
+    /// saves the list or the selection as m3u, inserts tracks at the
+    /// cursor (the playing and selected tracks following, the sort
+    /// order broken), searches, or filters by genre or year. An empty
+    /// genre or year lifts that filter; other empty prompts cancel.
+    /// Missing paths and bad years are reported.
     fn process_command(&mut self) {
         let input = self.command_buffer.trim().to_string();
         let action = self.command_action.clone();
@@ -1744,6 +2984,17 @@ impl App {
 
     /// Save the playlist's session, even while a window is open or a
     /// station plays.
+    ///
+    /// Why: the next launch resumes where this one left off.
+    ///
+    /// When: by [`run`](Self::run), on `q` and on SIGINT or SIGTERM,
+    /// before quitting.
+    ///
+    /// How: writes a [`state::State`] with [`state::save_state`]: the
+    /// playlist's source, its tracks in order, the playing and selected
+    /// ones by index and by path, the position (0 when no track plays),
+    /// the sort, the repeat mode, the colors, the volume, the last station
+    /// and the files of the collection.
     fn save_state(&self) {
         let list = self.playlist();
         let time_position = if list.current_index.is_some() { self.time_pos } else { 0.0 };
@@ -1775,6 +3026,18 @@ impl App {
     }
 
 
+    /// Draw the screen.
+    ///
+    /// Why: the screen shows the state of [`App`]; this gathers it for the
+    /// [`Tui`], which only draws.
+    ///
+    /// When: by [`run`](Self::run), once at start, then at each turn of
+    /// the loop.
+    ///
+    /// How: picks the status line: the sort menu, else the message, else
+    /// the search reminder. Builds the genre list at the genre prompt, the
+    /// name of the list, and what plays. Hands it all to [`Tui::draw`] as
+    /// a [`View`], draws the key help over it when open, and refreshes.
     pub fn draw(&self) {
         // A message shows over the search reminder, which comes back once
         // the message is gone
@@ -1863,6 +3126,22 @@ impl App {
     }
 
 
+    /// Run the main loop, until `q` or a signal.
+    ///
+    /// Why: tmms reacts both to keys and to what happens meanwhile: mpv's
+    /// events, source changes, the analyzer moving.
+    ///
+    /// When: once, by `main`, after [`new`](Self::new).
+    ///
+    /// How: at each turn, saves and quits on SIGINT or SIGTERM
+    /// ([`crate::INTERRUPTED`]). Drains mpv's events, moving on at the end
+    /// of a track or reconnecting a stream. Fades messages, reconnects,
+    /// analyzes ahead, merges the source changes, polls the position
+    /// (every 200 ms) and the stream title (every [`TITLE_POLL`]). Then
+    /// draws and waits for a key ([`key_timeout_ms`](Self::key_timeout_ms)
+    /// outside command mode). The key goes, in this order, to a resize,
+    /// the command line, the key help, the sort menu, the search, or the
+    /// main dispatch below, keys not for the window shown being refused.
     pub fn run(&mut self) {
         self.draw();
 
@@ -2195,7 +3474,15 @@ impl App {
     }
 
 
-    /// Enter, depending on the list shown:
+    /// Act on the cursor track, as Enter does in the list shown.
+    ///
+    /// Why: Enter does the obvious thing in each list.
+    ///
+    /// When: on Enter, from [`run`](Self::run), and from the search
+    /// results outside the playlist
+    /// ([`handle_normal_key_in_search`](Self::handle_normal_key_in_search)).
+    ///
+    /// How: depending on the list shown:
     /// - in the playlist, play the track at the cursor, or pause or play it
     ///   if it is playing;
     /// - in the collection, add the selection, or else the track at the
@@ -2220,8 +3507,17 @@ impl App {
     }
 
 
-    /// Take the new size of the terminal. ncurses is set up again, which
-    /// resets the cursor and the key timeout: command input wants them back.
+    /// Take the new size of the terminal.
+    ///
+    /// Why: the layout, the scroll and the key help depend on the size.
+    ///
+    /// When: by [`run`](Self::run), on the resize key (`KEY_RESIZE`),
+    /// whatever the mode.
+    ///
+    /// How: ncurses is set up again ([`crate::tui::reinit_ncurses`]),
+    /// which resets the cursor and the key timeout: command input wants
+    /// them back. Then the [`Tui`] takes the new size, and the list and
+    /// the help are scrolled back into range.
     fn handle_resize(&mut self) {
         crate::tui::reinit_ncurses(&self.config);
         if self.command_mode {
@@ -2234,6 +3530,24 @@ impl App {
     }
 
 
+    /// Take an event of mpv into the state.
+    ///
+    /// Why: mpv tells the position, the duration, the pause, the volume,
+    /// the stream title and the end of files; the state follows it.
+    ///
+    /// When: by [`run`](Self::run), for each pending event, at each turn.
+    ///
+    /// How: copies each value into its field. A position may also end a
+    /// reconnection ([`check_reconnected`](Self::check_reconnected)). The
+    /// duration of a station is ignored. The end of a file is only flagged
+    /// in `end_file`, for [`run`](Self::run) to move on once all events
+    /// are drained. Connection changes and errors are shown.
+    ///
+    /// # Arguments
+    ///
+    /// * `evt` - The event.
+    /// * `end_file` - Set to `true` when a track reached its end, or a
+    ///   station's stream ended or failed; left alone otherwise.
     fn handle_player_event(&mut self, evt: PlayerEvent, end_file: &mut bool) {
         match evt {
             PlayerEvent::TimePos(t) => {
@@ -2277,7 +3591,21 @@ impl App {
     }
 
 
-    /// The key after `s`: sort by the order it names; any other key cancels.
+    /// Take the key after `s`: sort by the order it names; any other key
+    /// cancels.
+    ///
+    /// Why: `s` opens a menu ([`SORT_MENU`]), one more key picks the order.
+    ///
+    /// When: by [`run`](Self::run), for the key following `s`.
+    ///
+    /// How: closes the menu. `o` goes back to the loaded order
+    /// ([`restore_loaded_order`](Self::restore_loaded_order)); `a`, `t`,
+    /// `A`, `g`, `y` sort the list shown with [`playlist::sort_by`], the
+    /// playing track, the selection and the cursor following.
+    ///
+    /// # Arguments
+    ///
+    /// * `ch` - The key, as an ncurses key code.
     fn handle_sort_menu_input(&mut self, ch: i32) {
         self.sort_menu = false;
         let key = match char::from_u32(ch as u32) {
@@ -2299,9 +3627,20 @@ impl App {
     }
 
 
-    /// `s o`: undo any sort or shuffle, the playlist back in the order of
-    /// its source (file or directory), read again. Tracks the source does
-    /// not list go last. Not for the stations: `s` is refused there.
+    /// Undo any sort or shuffle: the playlist back in the order of its
+    /// source.
+    ///
+    /// Why: the order of an m3u file or of a directory often means
+    /// something, an album's for one.
+    ///
+    /// When: on `s o`, by
+    /// [`handle_sort_menu_input`](Self::handle_sort_menu_input). Not for
+    /// the stations: `s` is refused there.
+    ///
+    /// How: reads the source (file or directory) again and reorders with
+    /// [`playlist::restore_order`]. Tracks the source does not list go
+    /// last. The playing track, the selection and the cursor follow,
+    /// unless the order did not change.
     fn restore_loaded_order(&mut self) {
         let source: Vec<PathBuf> = match &self.list.source {
             Some(source) => playlist::source_entries(&source.path)
@@ -2322,8 +3661,21 @@ impl App {
     }
 
 
-    /// Keys while the help overlay is shown: scroll it or close it.
-    /// Playback goes on meanwhile.
+    /// Take a key while the help overlay is shown: scroll it or close it.
+    ///
+    /// Why: the help is read without leaving tmms. Playback goes on
+    /// meanwhile.
+    ///
+    /// When: by [`run`](Self::run), for each key while
+    /// [`help_open`](Self::help_open) is set.
+    ///
+    /// How: `h`, `?`, `q` or Escape close it; the arrows scroll it by a
+    /// line, Page Up and Page Down by a page, within
+    /// [`Tui::help_max_scroll`]. Other keys do nothing.
+    ///
+    /// # Arguments
+    ///
+    /// * `ch` - The key, as an ncurses key code.
     fn handle_help_input(&mut self, ch: i32) {
         let page = self.tui.help_visible_lines().max(1);
         let max = self.tui.help_max_scroll();
@@ -2341,6 +3693,25 @@ impl App {
     }
 
 
+    /// Take a key typed at the command line.
+    ///
+    /// Why: the command line is a small line editor, with a genre list to
+    /// pick from at the genre prompt.
+    ///
+    /// When: by [`run`](Self::run), for each key while
+    /// [`command_mode`](Self::command_mode) is set.
+    ///
+    /// How: Escape cancels (and ends a search). At the genre prompt, Enter
+    /// picks the highlighted genre, matched whole, and the arrows and
+    /// pages move in the list ([`genre_choices`](Self::genre_choices)).
+    /// Otherwise Enter runs the command
+    /// ([`process_command`](Self::process_command)), Backspace deletes the
+    /// last character, and printable characters are added.
+    ///
+    /// # Arguments
+    ///
+    /// * `key` - The key, as decoded by `get_wch`: a whole character or an
+    ///   ncurses key code.
     fn handle_command_input(&mut self, key: WchResult) {
         match key {
             // Escape: cancel
@@ -2403,6 +3774,20 @@ impl App {
     }
 
 
+    /// Take a key while the search results are shown.
+    ///
+    /// Why: the results are browsed until Escape ends the search.
+    ///
+    /// When: by [`run`](Self::run), for each key but `q` while
+    /// `search_mode` is on and the command line is closed.
+    ///
+    /// How: Escape ends the search and puts the cursor on a visible track;
+    /// other keys go to
+    /// [`handle_normal_key_in_search`](Self::handle_normal_key_in_search).
+    ///
+    /// # Arguments
+    ///
+    /// * `ch` - The key, as an ncurses key code.
     fn handle_search_input(&mut self, ch: i32) {
         match ch {
             27 => {
@@ -2420,6 +3805,21 @@ impl App {
     }
 
 
+    /// Take a key other than Escape in the search results.
+    ///
+    /// Why: the results are moved through and played as the list is; other
+    /// keys are ignored there.
+    ///
+    /// When: by [`handle_search_input`](Self::handle_search_input).
+    ///
+    /// How: the arrows, the pages, Home, End and `j` move the cursor.
+    /// Enter in the playlist plays the cursor track and ends the search;
+    /// elsewhere it does what [`enter`](Self::enter) does, the search
+    /// going on.
+    ///
+    /// # Arguments
+    ///
+    /// * `ch` - The key, as an ncurses key code.
     fn handle_normal_key_in_search(&mut self, ch: i32) {
         match ch {
             KEY_UP => self.move_cursor_up(),
@@ -2451,10 +3851,27 @@ impl App {
 }
 
 
-/// The playing track and the selected ones of the `saved` session, among
-/// `tracks`: found by path, since tracks may have left the playlist, or
-/// joined it, meanwhile. State files written before paths were saved give
-/// positions, kept if still in the list.
+/// Find the playing track and the selected ones of the `saved` session,
+/// among `tracks`.
+///
+/// Why: tracks may have left the playlist, or joined it, meanwhile; the
+/// saved positions alone would point at other tracks.
+///
+/// When: by [`App::restore_tracks`], at startup.
+///
+/// How: found by path; a path listed twice gives its first track. State
+/// files written before paths were saved give positions, kept if still
+/// in the list.
+///
+/// # Arguments
+///
+/// * `tracks` - The reloaded playlist.
+/// * `saved` - The state of the last session.
+///
+/// # Returns
+///
+/// The index in `tracks` of the playing track (`None`: none, or gone),
+/// and the indices of the selected ones still there.
 fn saved_tracks(tracks: &[Track], saved: &state::State) -> (Option<usize>, HashSet<usize>) {
     // The first track of each path, a playlist listing one twice
     let positions: HashMap<&Path, usize> = tracks.iter().enumerate().rev()
@@ -2475,13 +3892,35 @@ fn saved_tracks(tracks: &[Track], saved: &state::State) -> (Option<usize>, HashS
 }
 
 
-/// The playlist of the last session, in the order it showed (`saved`
-/// paths), from the `loaded` tracks of its source read again:
+/// Rebuild the playlist of the last session, in the order it showed.
+///
+/// Why: a sorted, shuffled or hand-made playlist comes back as it was,
+/// while its source may have changed meanwhile.
+///
+/// When: by [`App::resume_session`], at startup, when the state file
+/// saved the tracks.
+///
+/// How: from the `loaded` tracks of its source read again:
 /// - saved tracks are taken from `loaded` by path; those it does not list
 ///   (inserted from elsewhere) are read with `read`, if their file is
-///   still there;
+///   still there or they are streams, each once;
 /// - tracks of `loaded` not saved, new in the source, go last, sorted by
 ///   `new_key` among themselves.
+///
+/// Saved tracks whose file is gone are dropped; a path saved twice comes
+/// back twice.
+///
+/// # Arguments
+///
+/// * `loaded` - Tracks of the source, read again.
+/// * `saved` - Paths of the tracks of the last session, in their order.
+/// * `new_key` - Order of the new tracks among themselves.
+/// * `read` - Reads the tags of entries; [`playlist::load_entries`],
+///   replaced in tests.
+///
+/// # Returns
+///
+/// The playlist: saved tracks in their order, then the new ones.
 fn in_saved_order(
     loaded: Vec<Track>,
     saved: &[String],
@@ -2513,23 +3952,70 @@ fn in_saved_order(
 }
 
 
-/// Keys refused in the stations, which are only there to pick one: order,
-/// selection, loading, saving, inserting, year filter.
+/// Tell whether a key is refused in the stations.
+///
+/// Why: the stations are only there to pick one: order, selection,
+/// loading, saving, inserting, year filter make no sense there.
+///
+/// When: by [`App::run`], for each key while the stations are shown.
+///
+/// How: checks `ch` against `r`, `s`, `i`, `S`, `W`, `L`, `C`, `y` and
+/// Space.
+///
+/// # Arguments
+///
+/// * `ch` - The key, as an ncurses key code.
+///
+/// # Returns
+///
+/// `true` when the key is refused ("Playlist only").
 fn not_for_stations(ch: i32) -> bool {
     char::from_u32(ch as u32).is_some_and(|c| "rsiSWLCy ".contains(c))
 }
 
 
-/// Keys refused in the collection, which stays sorted and holds what is
-/// stored: shuffling, inserting, loading.
+/// Tell whether a key is refused in the collection.
+///
+/// Why: the collection stays sorted and holds what is stored: shuffling,
+/// inserting, loading make no sense there.
+///
+/// When: by [`App::run`], for each key while the collection is shown.
+///
+/// How: checks `ch` against `r`, `i` and `L`.
+///
+/// # Arguments
+///
+/// * `ch` - The key, as an ncurses key code.
+///
+/// # Returns
+///
+/// `true` when the key is refused ("Playlist only").
 fn not_for_the_collection(ch: i32) -> bool {
     char::from_u32(ch as u32).is_some_and(|c| "riL".contains(c))
 }
 
 
-/// `path` from the root: relative to the current directory if it is
-/// relative, without its `.` components. Symbolic links are not resolved, so
-/// the tracks keep the paths of the playlist source.
+/// Make `path` absolute.
+///
+/// Why: the session saves the playlist's path, and the next launch may
+/// start from another directory; the collection and the playlist are
+/// also compared by path.
+///
+/// When: by [`App::new`], [`App::load_playlist_from`],
+/// [`App::load_collection`] and [`App::process_command`] (`i`).
+///
+/// How: `path` from the root: relative to the current directory if it is
+/// relative, without its `.` components. Symbolic links are not resolved,
+/// so the tracks keep the paths of the playlist source.
+///
+/// # Arguments
+///
+/// * `path` - Relative or absolute path.
+///
+/// # Returns
+///
+/// The absolute path; `path` as given, without its `.` components, when
+/// the current directory cannot be read.
 fn absolute(path: &Path) -> PathBuf {
     let full = if path.is_absolute() {
         path.to_path_buf()
@@ -2541,8 +4027,24 @@ fn absolute(path: &Path) -> PathBuf {
 }
 
 
-/// The tracks `a` or Enter adds from `list`: the selected ones, in its
-/// order, or the one at the cursor when none is selected.
+/// Give the tracks `a` or Enter adds from `list`.
+///
+/// Why: in the collection, a selection is added whole, else the track at
+/// hand.
+///
+/// When: by [`App::run`] on `a`, and by [`App::enter`], in the
+/// collection.
+///
+/// How: the selected ones, in its order, or the one at the cursor when
+/// none is selected.
+///
+/// # Arguments
+///
+/// * `list` - The collection, as shown.
+///
+/// # Returns
+///
+/// The tracks to add; empty when the list is.
 fn tracks_to_add(list: &ListState) -> Vec<Track> {
     if list.selected.is_empty() {
         return list.tracks.get(list.cursor).cloned().into_iter().collect();
@@ -2556,18 +4058,50 @@ fn tracks_to_add(list: &ListState) -> Vec<Track> {
 }
 
 
-/// Whether a playlist loaded from `source` follows the collection loaded
-/// from `collection`, taking its new tracks: when loaded from it, or from
-/// nothing (emptied, then filled from the collection). A playlist loaded
-/// from a file or another directory keeps to its own source.
+/// Tell whether a playlist loaded from `source` follows the collection
+/// loaded from `collection`, taking its new tracks.
+///
+/// Why: new files stored in the collection belong in the playlist made
+/// from it, not in a playlist of its own.
+///
+/// When: by [`App::playlist_follows_collection`].
+///
+/// How: when loaded from it, or from nothing (emptied, then filled from
+/// the collection). A playlist loaded from a file or another directory
+/// keeps to its own source.
+///
+/// # Arguments
+///
+/// * `source` - Source of the playlist; `None` when it has none.
+/// * `collection` - Source of the collection; `None` when none is set.
+///
+/// # Returns
+///
+/// `true` when the playlist has no source, or the collection's.
 fn follows_collection(source: Option<&Path>, collection: Option<&Path>) -> bool {
     source.is_none() || source == collection
 }
 
 
-/// Position among `stations` of the one `step` places from the `playing`
-/// one, round the list; the first one when the playing one is no longer
-/// listed. None when there is no station.
+/// Find the station `step` places from the `playing` one.
+///
+/// Why: `n` and `b` zap through the stations, round the list.
+///
+/// When: by [`App::step_station`].
+///
+/// How: position among `stations` of the one `step` places from the
+/// `playing` one, round the list; the first one when the playing one is
+/// no longer listed.
+///
+/// # Arguments
+///
+/// * `stations` - The stations, as last read.
+/// * `playing` - URL of the playing station.
+/// * `step` - Places to move: 1 for the next one, -1 for the previous one.
+///
+/// # Returns
+///
+/// Its index in `stations`; `None` when there is no station.
 fn next_station(stations: &[Track], playing: &Path, step: isize) -> Option<usize> {
     if stations.is_empty() {
         return None;
@@ -2581,18 +4115,52 @@ fn next_station(stations: &[Track], playing: &Path, step: isize) -> Option<usize
 }
 
 
-/// Whether the playlist of the last session is resumed from its saved
-/// tracks alone: no path given, and the playlist had no source (emptied with
-/// C, then filled from the collection). State files written before 3.0 have
-/// no tracks: the collection is loaded then.
+/// Tell whether the playlist of the last session is resumed from its saved
+/// tracks alone.
+///
+/// Why: a playlist emptied with C, then filled from the collection, has
+/// no source to read again; only its saved tracks hold it.
+///
+/// When: by [`App::new`], at startup.
+///
+/// How: no path given, and the playlist had no source, its tracks being
+/// saved. State files written before 3.0 have no tracks: the collection
+/// is loaded then.
+///
+/// # Arguments
+///
+/// * `path_given` - Whether a path was given on the command line.
+/// * `saved` - The state of the last session.
+///
+/// # Returns
+///
+/// `true` when the saved tracks alone make the playlist.
 fn resumes_without_source(path_given: bool, saved: &state::State) -> bool {
     !path_given && saved.playlist_path.is_none() && saved.tracks.is_some()
 }
 
 
-/// The playlist to load at startup, and whether to resume the last session
-/// in it: the path `given` on the command line, resumed if it is the
-/// session's; else the `session` one, resumed. Both are absolute.
+/// Choose the playlist to load at startup, and whether to resume the last
+/// session in it.
+///
+/// Why: a path given on the command line wins, but the session is still
+/// resumed when it is the session's own playlist.
+///
+/// When: by [`App::new`], at startup.
+///
+/// How: the path `given` on the command line, resumed if it is the
+/// session's; else the `session` one, resumed.
+///
+/// # Arguments
+///
+/// * `given` - Absolute path given on the command line, if any.
+/// * `session` - Absolute path of the last session's playlist, if it
+///   still exists.
+///
+/// # Returns
+///
+/// The path to load, and whether to resume the session in it; `None`
+/// when there is neither, the collection being loaded then.
 fn startup_playlist(given: Option<PathBuf>, session: Option<PathBuf>) -> Option<(PathBuf, bool)> {
     match given {
         Some(path) => {
@@ -2605,8 +4173,23 @@ fn startup_playlist(given: Option<PathBuf>, session: Option<PathBuf>) -> Option<
 }
 
 
-/// Last component of `path` for messages, or the whole path if it has none
-/// (such as "/").
+/// Give the last component of `path`, for messages.
+///
+/// Why: messages and the bottom border name a file, not its whole path.
+///
+/// When: by [`App::process_command`] ("Loaded …", "Saved …") and
+/// [`App::draw`] (name of the playlist's source).
+///
+/// How: the file name of `path`, or the whole path if it has none (such
+/// as "/").
+///
+/// # Arguments
+///
+/// * `path` - The path to name.
+///
+/// # Returns
+///
+/// The name, non-UTF-8 bytes replaced.
 fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())
@@ -2614,8 +4197,27 @@ fn file_name(path: &Path) -> String {
 }
 
 
-/// `time` seconds known `since` ago, moved on by the elapsed time while
-/// `playing`, without going past the track's `duration` (when known).
+/// Move a playback position known some time ago on to now.
+///
+/// Why: mpv gives the position at most 5 times a second; in between, it
+/// is guessed, so that the time and the analyzer move smoothly.
+///
+/// When: by [`App::playback_time`].
+///
+/// How: `time` seconds known `since` ago, moved on by the elapsed time
+/// while `playing`, without going past the track's `duration` (when
+/// known). A position that is not a finite number is kept as is.
+///
+/// # Arguments
+///
+/// * `time` - Position last known, in seconds.
+/// * `since` - Time elapsed since it was known.
+/// * `playing` - Whether sound plays; paused, the position stays.
+/// * `duration` - Length of the track, in seconds; 0 or less: unknown.
+///
+/// # Returns
+///
+/// The position now, in seconds.
 fn extrapolate(time: f64, since: Duration, playing: bool, duration: f64) -> f64 {
     if !playing || !time.is_finite() {
         return time;
@@ -2642,6 +4244,7 @@ mod tests {
     }
 
 
+    /// Build a track of `path` with empty tags.
     fn track(path: &str) -> Track {
         Track {
             path: PathBuf::from(path),
@@ -2866,16 +4469,19 @@ mod tests {
     }
 
 
+    /// Build a list of untagged tracks of `paths`.
     fn list_of(paths: &[&str]) -> ListState {
         ListState { tracks: paths.iter().map(|p| track(p)).collect(), ..ListState::default() }
     }
 
 
+    /// Give the paths of the tracks of `list`, in order.
     fn paths_of(list: &ListState) -> Vec<String> {
         list.tracks.iter().map(|t| t.path.to_string_lossy().into_owned()).collect()
     }
 
 
+    /// Build the changes of a source, its files left empty.
     fn changes(removed: &[&str], modified: &[Track], added: &[Track]) -> SourceChanges {
         SourceChanges {
             files: HashMap::new(),
