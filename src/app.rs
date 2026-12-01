@@ -2380,9 +2380,9 @@ impl App {
     /// How: notes the time elapsed since the last move, then, if the
     /// analyzer is on screen, takes the spectrum at the playback position
     /// (shifted by `spectrum_offset`, in ms) from the analysis of the
-    /// track playing in [`list`](Self::list), the list shown: none while a
-    /// window is open. Nothing playing or nothing analyzed there, they
-    /// fall. A track without spectrum is reported once.
+    /// track playing in the [`playlist`](Self::playlist), whatever the list
+    /// shown. A station, nothing playing or nothing analyzed, they fall. A
+    /// track without spectrum is reported once.
     fn update_spectrum(&mut self) {
         let now = Instant::now();
         let elapsed = now.duration_since(self.spectrum_at).as_secs_f32();
@@ -2392,8 +2392,9 @@ impl App {
             return;
         }
         let count = self.tui.spectrum_bar_count();
-        let playing_path = self.list.current_index
-            .and_then(|i| self.list.tracks.get(i))
+        let playlist = self.playlist();
+        let playing_path = playlist.current_index
+            .and_then(|i| playlist.tracks.get(i))
             .map(|t| t.path.clone());
         let analysis = self.analysis.as_ref().filter(|a| Some(&a.path) == playing_path.as_ref());
         let time = self.playback_time() + self.config.spectrum_offset as f64 / 1000.0;
