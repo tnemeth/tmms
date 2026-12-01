@@ -68,8 +68,9 @@ fn main() {
     println!("cargo:rustc-env=TMMS_GIT_COMMIT={commit}");
     println!("cargo:rustc-env=TMMS_GIT_STATE={state}");
 
-    // Run again when the commit, the index or a source changes
-    for path in [".git/HEAD", ".git/index", ".git/refs", "src", "files", "docs",
+    // Run again when the commit, the index or a tracked file changes (under
+    // doc/, only architecture.md is tracked)
+    for path in [".git/HEAD", ".git/index", ".git/refs", "src", "files", "doc/architecture.md",
                  "Cargo.toml", "Cargo.lock", "Makefile", "deploy.sh", "build.rs"] {
         if Path::new(path).exists() {
             println!("cargo:rerun-if-changed={path}");
