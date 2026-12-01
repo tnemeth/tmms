@@ -282,7 +282,8 @@ impl Player {
         // Wait for mpv to create the socket, bailing out early if it dies.
         // Check before sleeping and poll in short steps: mpv is usually ready
         // within a few tens of milliseconds, and a blind 100 ms sleep would
-        // dominate the whole startup. Same 2 s budget as before.
+        // dominate the whole startup. 200 polls 10 ms apart: about 2 s at
+        // most.
         for _ in 0..200 {
             if self.socket.exists() {
                 break;

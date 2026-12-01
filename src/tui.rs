@@ -405,7 +405,8 @@ pub fn init_ncurses() {
     start_color();
     use_default_colors();
     curs_set(CURSOR_VISIBILITY::CURSOR_INVISIBLE);
-    // timeout(500) = 500ms get_wch wait; more portable than halfdelay on Termux
+    // First get_wch wait, 500 ms (the main loop then sets it at each turn);
+    // more portable than halfdelay on Termux
     timeout(500);
 }
 

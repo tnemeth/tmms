@@ -3198,7 +3198,8 @@ impl App {
                 timeout(self.key_timeout_ms());
             }
 
-            // Get key (timeout(500) in normal mode, timeout(-1) in command mode).
+            // Get key: wait key_timeout_ms() outside command mode, forever
+            // (timeout(-1)) in command mode.
             // get_wch decodes UTF-8, so a non-ASCII character typed in the
             // command line arrives whole rather than as separate bytes.
             let Some(key) = get_wch() else {
