@@ -618,12 +618,26 @@ impl Config {
                     Some(s) if (0.05..=10.0).contains(&s) => self.audio_buffer = Some(s),
                     _ => errors.push(format!("{key}: expected seconds from 0.05 to 10")),
                 },
+                // Still applied from config.toml, and reported so that it
+                // moves to a theme
                 "colors" => match value.as_table() {
-                    Some(colors) => self.colors.apply(colors, errors),
+                    Some(colors) => {
+                        if source == Source::Config {
+                            errors.push(
+                                "[colors] belongs in a color theme: run tmms --upgrade-config".to_string());
+                        }
+                        self.colors.apply(colors, errors);
+                    }
                     None => errors.push(format!("{key}: expected a [colors] table")),
                 },
                 "glyphs" => match value.as_table() {
-                    Some(glyphs) => self.glyphs.apply(glyphs, errors),
+                    Some(glyphs) => {
+                        if source == Source::Config {
+                            errors.push(
+                                "[glyphs] belongs in a style theme: run tmms --upgrade-config".to_string());
+                        }
+                        self.glyphs.apply(glyphs, errors);
+                    }
                     None => errors.push(format!("{key}: expected a [glyphs] table")),
                 },
                 _ => errors.push(format!("unknown setting '{key}'")),
@@ -1687,6 +1701,24 @@ mod tests {
 
 
     #[test]
+    fn colors_and_glyphs_are_reported_in_config_toml_only() {
+        let problems = |source: Source| {
+            let mut config = Config::default();
+            let mut errors = Vec::new();
+            let table: Table = "[colors]\nborder = \"red\"\n[glyphs]\nplay = \">\"\n".parse().unwrap();
+
+            config.apply(&table, source, &mut errors);
+            (config.colors.border.fg, config.glyphs.play, errors)
+        };
+        let (border, play, errors) = problems(Source::Config);
+
+        assert_eq!((border.as_deref(), play.as_str()), (Some("red"), ">"), "still applied");
+        assert_eq!(errors.len(), 2);
+        assert!(errors.iter().all(|e| e.contains("--upgrade-config")));
+    }
+
+
+    #[test]
     fn library_is_still_read_as_the_collection() {
         let collection = |setting: &str| {
             let mut config = Config::default();
@@ -1741,8 +1773,16 @@ mod tests {
             border = "red"
         "#).unwrap();
 
+        // The [colors] table still applies, and is the only thing reported
+        let only_the_colors_note = |report: &ConfigReport| {
+            let all: Vec<&String> = report.problems.iter().flat_map(|(_, p)| p).collect();
+
+            assert_eq!(all.len(), 1, "{:?}", report.problems);
+            assert!(all[0].contains("[colors]") && all[0].contains("--upgrade-config"));
+        };
+
         let (config, report) = load_config_in(&dir, Some(0), &ForcedThemes::default());
-        assert!(report.problems.is_empty(), "{:?}", report.problems);
+        only_the_colors_note(&report);
         assert_eq!(config.colors_index, Some(1));
         assert_eq!(config.colors.border.fg.as_deref(), Some("red"));
         assert_eq!(config.border_style, "single");
@@ -1750,7 +1790,7 @@ mod tests {
 
         let forced = ForcedThemes { style: Some("ascii".into()), colors: Some("white".into()) };
         let (config, report) = load_config_in(&dir, Some(0), &forced);
-        assert!(report.problems.is_empty(), "{:?}", report.problems);
+        only_the_colors_note(&report);
         // The cycle does not move, the forced themes win over config.toml
         assert_eq!(config.colors_index, Some(0));
         assert_eq!(config.colors.border.fg.as_deref(), Some("#6C6C6C"));
@@ -1759,7 +1799,8 @@ mod tests {
 
         let forced = ForcedThemes { style: None, colors: Some("nope".into()) };
         let (_, report) = load_config_in(&dir, None, &forced);
-        assert_eq!(report.problems, vec![("color theme nope".to_string(), vec!["not found".to_string()])]);
+        assert!(report.problems.contains(
+            &("color theme nope".to_string(), vec!["not found".to_string()])));
 
         fs::remove_dir_all(&dir).unwrap();
     }

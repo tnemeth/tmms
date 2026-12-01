@@ -22,6 +22,9 @@ tmms \- terminal music player driving mpv
 .I #RRGGBB
 .br
 .B tmms
+.B \-\-upgrade\-config
+.br
+.B tmms
 .BR \-h " | " \-\-help " | " \-v " | " \-\-version
 .SH DESCRIPTION
 .B tmms
@@ -103,6 +106,46 @@ Write
 .IR $XDG_CONFIG_HOME/tmms/colors/NAME.toml ,
 a monochrome color theme in shades of the given color, and exit. An
 existing file is never overwritten.
+.TP
+.B \-\-upgrade\-config
+Bring
+.I config.toml
+up to date with this version of
+.BR tmms ,
+and exit. The values already set are kept, and the file takes the layout and
+the documentation of the file shipped with
+.BR tmms :
+every other setting is commented out. A
+.B [colors]
+or
+.B [glyphs]
+table moves to a new color or style theme,
+.I perso.toml
+(or
+.IR perso-2.toml ,
+and so on, when that name is taken), which
+.B color_theme
+or
+.B style_theme
+then selects if it was not set. A setting that no longer exists, such as
+.BR theme ,
+is commented out at the end of the file, with an alert, and so is any
+unknown one;
+.B library
+becomes
+.BR collection .
+.B border_style ,
+.B progress_char
+and
+.B progress_playhead
+stay when they were set. The old file is first copied to
+.IR config.toml.bak
+(or
+.IR config.toml.bak.1 ,
+and so on), which keeps its own comments: the new file has only those of the
+shipped one. The new configuration is then checked as by
+.BR \-\-check\-config .
+A file already up to date is left alone.
 .SH KEYS
 .TP 14
 .B q
@@ -332,7 +375,13 @@ bottom border shows its name.
 The configuration is read from
 .IR $XDG_CONFIG_HOME/tmms/config.toml .
 An unknown or invalid setting is reported at startup and skipped; the
-others still apply. The file shipped with
+others still apply. A
+.B [colors]
+or
+.B [glyphs]
+table still applies there, but is reported: it belongs in a theme, and
+.B \-\-upgrade\-config
+moves it. The file shipped with
 .B tmms
 describes every setting; the main ones are:
 .TP
@@ -501,7 +550,9 @@ Directory of the mpv IPC socket, the first one set (else
 .B \-\-check\-config
 found a problem or
 .B \-\-make\-theme
-could not write the theme; 2 for an invalid command line.
+could not write the theme; 1 also when
+.B \-\-upgrade\-config
+failed or the new file still has a problem; 2 for an invalid command line.
 .SH NOTES
 The spectrum analyzer decodes the playing track itself: MP3, FLAC, Ogg
 Vorbis, WAV, AAC and ALAC directly, other formats (Opus, WMA) through

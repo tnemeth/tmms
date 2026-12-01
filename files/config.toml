@@ -1,20 +1,22 @@
 # tmms configuration file
 # Copy to tmms/config.toml in the config directory: $XDG_CONFIG_HOME, by
-# default ~/.config. Check it with `tmms --check-config`.
+# default ~/.config. Check it with `tmms --check-config`. A file written for
+# an older tmms is brought up to date, its values kept, by
+# `tmms --upgrade-config`.
 
 # Themes come in two kinds, applied in this order, then the settings of this
 # file over them:
 #
 # Style theme: styles/<name>.toml next to this file, or the built-in "ascii"
 # (plain ASCII characters only, for limited fonts). It holds the shapes:
-# border_style, progress_char, progress_playhead and [glyphs].
+# border_style, progress_char, progress_playhead and the [glyphs] table.
 # style_theme = "name"
 #
 # Color theme: colors/<name>.toml next to this file, or the built-in monochrome
 # "amber", "green", "cyan", "blue", "violet" and "white" (best with 256
-# colors). It holds [colors] only. `tmms --make-theme NAME "#RRGGBB"` writes a
-# monochrome one in shades of any color. With a list, the next one is used at
-# each launch.
+# colors). It holds the [colors] table only. `tmms --make-theme NAME "#RRGGBB"`
+# writes a monochrome one in shades of any color. With a list, the next one is
+# used at each launch.
 # color_theme = "name"
 # color_theme = ["amber", "green", "cyan"]
 #
@@ -24,6 +26,10 @@
 # The --style and --colors options apply a theme over this whole file. On a
 # terminal without colors, the "white" theme is applied that way unless
 # --colors is given.
+#
+# The [colors] and [glyphs] tables belong in a theme, not in this file. Where
+# one is found here it still applies, and is reported; `tmms --upgrade-config`
+# moves it to a theme.
 
 # The collection: where the music is stored. Loaded at startup when no path is
 # given and there is no last session to resume: a directory, an .m3u playlist
@@ -77,69 +83,6 @@
 # spectrum_offset = 0       # shift against the sound, in ms, from -5000 to
 #                           # 5000; positive: bars ahead of the sound
 
-# Border style: "double" (╔═╗), "single" (┌─┐), "rounded" (╭─╮) or "ascii" (+-+)
-border_style = "rounded"
-
-# Progress bar cell: one character, one column wide (default "▬").
-# Only color and intensity show the progress: played part in `progress`,
-# remainder dimmed in `progress_bg`; the bar advances by whole cells.
-# Examples: "━", "─", "■", or "🬋" for a playhead (see below).
-# progress_char = "━"
-
-# With progress_char = "🬋" only: mark the playback position with a
-# full-height playhead (▌), at a half-cell resolution (default true).
-progress_playhead = false
-
 # Seconds before a confirmation or warning leaves the status line; errors stay
 # until the next key press (default 4, 0 to keep messages until replaced).
 # message_timeout = 4
-
-[colors]
-# Dark (standard) colors:
-#   black, red, green, yellow, blue, magenta, cyan, white
-#
-# Light (bright) colors:
-#   light_black (gray/grey), light_red, light_green, light_yellow,
-#   light_blue, light_magenta, light_cyan, light_white
-#
-# Aliases: gray/grey = light_black, bright_* = light_*
-# Also: color0 … color255 (256-color terminals), "#RRGGBB" (the nearest of the
-# 256 colors), default (the terminal's own). On a terminal with fewer colors,
-# the others fall back on the nearest basic one.
-#
-# Each role takes either a color name, which only sets the text color, or a
-# table that redefines the whole style (unset fields: no color, attribute off):
-#   { fg = "black", bg = "green", bold = true, dim = false,
-#     reverse = false, underline = false }
-
-border      = "cyan"         # box borders
-status      = "light_yellow" # ▶ / Ⅱ / ■ status symbol
-now_playing = "light_green"  # currently playing track title
-times       = "light_white"  # elapsed / total time display
-filenames   = "white"        # playlist track names
-selected    = "light_blue"   # text color of selected (+) tracks
-error       = "red"          # error messages in the bottom border (bold)
-# progress    = "light_white"  # played part of the progress bar, bold (default color: times)
-# progress_bg = "cyan"         # remaining part, dimmed (default color: border)
-# cursor      = { reverse = true }       # playlist row under the cursor
-# status_line = { }                     # messages and input in the bottom border
-# spectrum_low  = "green"                # spectrum bars: bottom third,
-# spectrum_mid  = "yellow"               #   middle third,
-# spectrum_high = "red"                  #   top third,
-# spectrum_peak = "white"                #   and the peak marks above them
-
-[glyphs]
-# Symbols drawn on screen (defaults shown):
-# play         = "▶"
-# pause        = "Ⅱ"
-# stop         = "■"
-# repeat_track = "⟳1"
-# repeat_list  = "⟳"
-# volume       = "♪"
-# separator    = " · "    # between pieces of information
-# playing      = "> "     # playlist row of the playing track
-# selected     = "+"      # playlist row of a selected track
-# scroll_thumb = "┃"      # one character, one column wide
-# arrows       = "↑↓"     # up / down keys, in the help footer
-# spectrum     = "▁▂▃▄▅▆▇█"  # spectrum bar cells, lowest level first
-# spectrum_peak = "▔"     # peak mark above a spectrum bar

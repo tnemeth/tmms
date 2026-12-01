@@ -21,7 +21,7 @@ tmms/
 ├── build.rs            Records the git branch, commit and state for --version
 ├── Makefile            Build / install / uninstall / clean (builds, then keeps only the release binary) / mrproper (removes everything generated) targets
 ├── files/              Laid out like ~/.config/tmms/, ready to copy there
-│   ├── config.toml     Default configuration file (shipped with the binary)
+│   ├── config.toml     Template of the configuration file, embedded in the binary for --upgrade-config
 │   ├── tmms.1          Manual page, installed by `make install` and deploy.sh
 │   ├── styles/         Built-in style themes, embedded in the binary
 │   │   └── ascii.toml  Plain ASCII only
@@ -35,6 +35,7 @@ tmms/
     ├── player.rs       mpv process lifecycle and IPC communication
     ├── playlist.rs     Track model, directory scan, m3u load/save, sort/shuffle
     ├── config.rs       TOML configuration loading and color mapping
+    ├── upgrade.rs      --upgrade-config: bring config.toml up to date, keeping its values
     ├── spectrum.rs     Frequency analysis of a track (decoding, FFT, band levels)
     ├── state.rs        Persist and restore session state (JSON)
     └── watch.rs        Watch the playlist source and the collection for changes
@@ -46,11 +47,12 @@ tmms/
 
 | Module | Responsibility |
 |---|---|
-| `main` | Parse the command line (`-h`/`--help`, `--check-config`, `--make-theme`, `--style`, `--colors`, optional path), install panic hook and signal handlers, init ncurses, pick the forced themes (the `white` colors on a terminal without colors), load the config, run the app, cleanup |
+| `main` | Parse the command line (`-h`/`--help`, `--check-config`, `--make-theme`, `--upgrade-config`, `--style`, `--colors`, optional path), install panic hook and signal handlers, init ncurses, pick the forced themes (the `white` colors on a terminal without colors), load the config, run the app, cleanup |
 | `app` | Own all runtime state (`App`), run the event loop, dispatch keystrokes, drive player and TUI. The list shown is a `ListState` (`shown`: a `Shown`); the playlist is the only permanent view, the radio stations and the collection are windows shown in its place, the playlist waiting in `parked`, the collection in `collection` while not shown (see *Radio* and *Collection*). What plays (`radio`, or the playing track of the playlist) does not depend on the list shown |
 | `tui` | Stateless rendering: takes a `View` of the app state and paints the ncurses screen each frame. Each piece of the screen (status, time, volume, position, title, progress bar, list info, track rows, status line) is a widget function returning text or `Span`s (text + attributes) for a given width; `draw` lays them out |
 | `player` | Resolve the socket path, spawn mpv, maintain the Unix socket connection, send IPC commands, relay events and failures via channel |
 | `playlist` | `Track` struct, load m3u / scan directory / load single file, parallel tag reading (title, artist, album, genre, year, track number), save m3u, sort (`sort_by` a `SortKey`, untagged values last), shuffle; radio stations read from a radios.rc file (`load_radios`), stream URLs told from files (`is_stream`) |
+| `upgrade` | `tmms --upgrade-config`. `upgrade` is pure: the old text of `config.toml` and the template (`files/config.toml`, embedded as `TEMPLATE`) in, the new text, the themes to write and the alerts out. Each setting line of the template (`key = …` or `# key = …`, the first one of each key, the trailing comment kept) takes the old value; `library` becomes `collection`; a non-empty `[colors]` / `[glyphs]` table moves to a theme (`colors/perso.toml`, `styles/perso.toml`, or the next free `perso-N`) which `color_theme` / `style_theme` selects when unset; `border_style`, `progress_char` and `progress_playhead`, no longer in the template, stay when set (under `KEPT_HEADER`); any other key is commented out under `REMOVED_HEADER`, with an alert, and what that block held already is kept, so a second run changes nothing. Values are copied, not checked. `upgrade_files` reads the file, writes nothing when the result is the same, else writes the themes, a copy `config.toml.bak` (or `.bak.N`), then the new file |
 | `config` | `Config` + `ColorsConfig` (one `Style` per color role: colors, background, attributes) + `GlyphsConfig` structs; two kinds of themes (`ThemeKind`), both applied before `config.toml` unless forced (`ForcedThemes`: command line, or `white` without colors, applied after it): a style theme (`style_theme`: border style, progress bar, glyphs) and a color theme (`color_theme`: colors only, one or a list cycled per launch, the position kept in `state.json`), each loaded by `load_theme` from the user's `styles/<name>.toml` or `colors/<name>.toml`, else a built-in one; TOML parsing key by key (`Config::apply`: an invalid or unknown setting is reported and skipped, the others still apply), color name / `colorN` / `#RRGGBB` (nearest of the 256-color palette) → ncurses color, falling back on the nearest basic color when the terminal has fewer (`COLORS`) |
 | `keys` | `KEYS` table of `(key, description)` pairs, printed by `--help` and drawn by the help overlay |
 | `spectrum` | Frequency analysis of a track for the spectrum analyzer: decodes it with `symphonia` (MP3, FLAC, Ogg Vorbis, WAV, AAC, ALAC) or, for files symphonia cannot open (Opus, WMA…), with the `ffmpeg` command when installed (mono float samples on its output, the process killed when the analysis is dropped), mixes it to mono and cuts it into frames of 2048 samples, ~30 per second; each frame's FFT (`rustfft`, Hann window) is grouped into `BANDS` (64) logarithmic bands from 40 Hz to 16 kHz, each a level 0–255: the band's energy (sum of its bins' power, so that pink noise shows flat), tilted by +1.5 dB per octave above 1 kHz (and lowered below) to make up for the music's weaker highs, mapped from −48 to −12 dB relative to a full-scale sine (both fitted on a sample of music). `Spectrum::at` gives the frame for a playback time. `Analysis` runs it in a thread of its own, sharing the frames as they come |
@@ -710,6 +712,7 @@ tmms [OPTIONS] [PATH]
 | `-v`, `--version` | Print `tmms 1.0 (branch, commit, clean\|dirty)`: the version on two digits (`Cargo.toml` keeps a three-part one), then the git branch, short commit and state of the tracked files when built, recorded by `build.rs` (`unknown` without git), exit 0 |
 | `--make-theme NAME #RRGGBB` | Write `colors/NAME.toml` in the config directory, a monochrome color theme laid out like the built-in ones, in shades of the given color: half mixed with white, the color, 80 % and 45 % of it (`config::make_theme`). Never overwrites a file; warns when two shades fall on the same of the 256 colors. Exit 0 if written, 1 otherwise |
 | `--style NAME`, `--colors NAME` | Apply that theme after `config.toml`, in place of its `style_theme` / `color_theme` (`config::ForcedThemes`); a forced color theme keeps the cycle position of `state.json`. Without `--colors`, a terminal without colors (`has_colors()`) gets the built-in `white` theme this way. Also taken into account by `--check-config` |
+| `--upgrade-config` | Bring `config.toml` up to date with the template of this version, keeping its values (`upgrade::upgrade_files`; see the module `upgrade`). Prints the backup, the themes written and each alert, then checks the result as `--check-config` does. A file already up to date is left alone. Exit 0 if no problem, 1 otherwise |
 | `--check-config` | Load `config.toml` and its themes as tmms would, print the config path, the style and color themes in use (for a cycle, the one of the next launch, without moving it) and where they come from, then each problem found; exit 0 if none, 1 otherwise. Neither ncurses nor mpv is started |
 
 Parsing happens in `main` **before** ncurses is initialized, so help text
@@ -919,7 +922,7 @@ and themes are read from there, laid out like `files/` in the sources:
 
 | File | Format | Content |
 |---|---|---|
-| `config.toml` | TOML | Style and color themes, UI colors, border style, glyphs, progress bar, message timeout, collection |
+| `config.toml` | TOML | Style and color themes, collection, radios, spectrum, message timeout; read, written only by `--upgrade-config` (the old file kept as `config.toml.bak`). `[colors]` and `[glyphs]` still apply there but are reported |
 | `styles/<name>.toml` | TOML | Style theme: border style, progress bar, `[glyphs]`; read, never written |
 | `colors/<name>.toml` | TOML | Color theme: `[colors]` only; read, written only by `--make-theme` |
 | `state.json` | JSON | Last playlist path, its tracks in the order shown, its sort key or whether it was shuffled, playing and selected tracks, playback position, repeat mode, position in the color theme cycle, volume (set again in mpv at startup), station played last, files of the collection |

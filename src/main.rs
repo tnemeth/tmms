@@ -1,7 +1,8 @@
 //! tmms, a terminal music player: entry point.
 //!
 //! Reads the command line, answers the options that print and exit
-//! (`--help`, `--version`, `--check-config`, `--make-theme`), or else sets
+//! (`--help`, `--version`, `--check-config`, `--make-theme`,
+//! `--upgrade-config`), or else sets
 //! up the terminal and runs [`app::App`] until the user quits.
 
 mod app;
@@ -13,6 +14,7 @@ mod spectrum;
 mod state;
 mod watch;
 mod tui;
+mod upgrade;
 
 
 use std::path::PathBuf;
@@ -47,6 +49,9 @@ OPTIONS:
                      write colors/NAME.toml in the config directory, a
                      monochrome color theme in shades of the given color,
                      and exit
+    --upgrade-config bring config.toml up to date with this version, keeping
+                     its values; [colors] and [glyphs] move to themes, the
+                     old file is saved as config.toml.bak, and exit
     --style NAME     use style theme NAME, over the style settings of
                      config.toml
     --colors NAME    use color theme NAME, over the colors of config.toml
@@ -100,6 +105,8 @@ enum Invocation {
     CheckConfig(config::ForcedThemes),
     /// `--make-theme NAME #RRGGBB`: the theme name, then the color.
     MakeTheme(String, String),
+    /// `--upgrade-config`: bring `config.toml` up to date and exit.
+    UpgradeConfig,
     /// A wrong command line, with the message to print.
     Error(String),
 }
@@ -113,7 +120,8 @@ enum Invocation {
 /// When: first thing in [`main`], before the terminal is taken over.
 ///
 /// How: walks the arguments once. `-h` and `-v` win as soon as they are
-/// met; `--make-theme` takes its two values and ends the reading;
+/// met; `--upgrade-config` ends the reading; `--make-theme` takes its two
+/// values and ends the reading;
 /// `--style` and `--colors` take a theme name. Any other option, or a
 /// second path, is an error. `--check-config` is decided at the end, so
 /// that the forced themes after it apply.
@@ -144,6 +152,7 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Invocation {
 
                 *slot = Some(name);
             }
+            "--upgrade-config" => return Invocation::UpgradeConfig,
             "--make-theme" => {
                 return match (args.next(), args.next()) {
                     (Some(name), Some(color)) => Invocation::MakeTheme(name, color),
@@ -313,6 +322,55 @@ fn make_theme(name: &str, color: &str) -> i32 {
 }
 
 
+/// Bring `config.toml` up to date with this version and tell what changed.
+///
+/// Why: a new version adds settings and drops others; the listener keeps
+/// the values already set without merging the file by hand.
+///
+/// When: from [`main`], for `--upgrade-config`; its result is the exit
+/// status.
+///
+/// How: [`upgrade::upgrade_files`] does the work. Prints the backup, the
+/// themes written and each alert, then checks the new configuration as
+/// `--check-config` does. Prints the error on standard error.
+///
+/// # Returns
+///
+/// The exit status: 0 if the file is up to date and no problem is found, 1
+/// otherwise.
+fn upgrade_config() -> i32 {
+    let path = config::config_path();
+    let result = upgrade::upgrade_files(
+        &path,
+        &config::themes_dir(config::ThemeKind::Color),
+        &config::themes_dir(config::ThemeKind::Style));
+
+    match result {
+        Ok(outcome) if outcome.unchanged => {
+            println!("{} is up to date", path.display());
+            0
+        }
+        Ok(outcome) => {
+            println!("wrote {}", path.display());
+            if let Some(backup) = &outcome.backup {
+                println!("old file saved as {}", backup.display());
+            }
+            for theme in &outcome.themes {
+                println!("wrote {}", theme.display());
+            }
+            for warning in &outcome.warnings {
+                println!("warning: {warning}");
+            }
+            check_config(&config::ForcedThemes::default())
+        }
+        Err(e) => {
+            eprintln!("tmms: {e}");
+            1
+        }
+    }
+}
+
+
 /// Note that SIGINT or SIGTERM was received.
 ///
 /// Why: quitting from the signal handler would leave the terminal in raw
@@ -360,6 +418,7 @@ fn main() {
         }
         Invocation::CheckConfig(forced) => std::process::exit(check_config(&forced)),
         Invocation::MakeTheme(name, color) => std::process::exit(make_theme(&name, &color)),
+        Invocation::UpgradeConfig => std::process::exit(upgrade_config()),
         Invocation::Error(message) => {
             eprintln!("tmms: {message}");
             eprintln!("Try 'tmms --help' for more information.");
