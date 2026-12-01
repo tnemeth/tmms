@@ -73,7 +73,8 @@
 # spectrum_height = 4       # rows, from 1 to 16
 # spectrum_bar_width = 1    # 1: bars side by side; 2: two columns and a gap
 # spectrum_fps = 25         # frames per second while it moves, from 1 to 60
-# spectrum_offset = 0       # shift against the sound, in ms (positive: later)
+# spectrum_offset = 0       # shift against the sound, in ms, from -5000 to
+#                           # 5000; positive: bars ahead of the sound
 
 # Border style: "double" (╔═╗), "single" (┌─┐), "rounded" (╭─╮) or "ascii" (+-+)
 border_style = "rounded"

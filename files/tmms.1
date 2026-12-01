@@ -400,6 +400,11 @@ Show the spectrum analyzer at startup; also
 and
 .BR spectrum_offset .
 .TP
+.BI spectrum_offset " = ms"
+Shift of the analyzer against the sound, in milliseconds, from \-5000 to
+5000 (default 0): a positive value shows the bars that much before their
+sound, a negative one after it.
+.TP
 .BI watch_playlist " = true\fR|\fPfalse"
 Follow the changes of the loaded directory or playlist. The collection is
 watched either way.
