@@ -1,3 +1,9 @@
+//! tmms, a terminal music player: entry point.
+//!
+//! Reads the command line, answers the options that print and exit
+//! (`--help`, `--version`, `--check-config`, `--make-theme`), or else sets
+//! up the terminal and runs [`app::App`] until the user quits.
+
 mod app;
 mod config;
 mod keys;
@@ -13,9 +19,14 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 
+/// Set when SIGINT (Ctrl-C) or SIGTERM was received, by [`handle_signal`].
+///
+/// [`app::App::run`] checks it at each turn, then saves the session and
+/// quits, restoring the terminal.
 pub static INTERRUPTED: AtomicBool = AtomicBool::new(false);
 
 
+/// Text of `tmms --help` before the key list: usage, arguments, options.
 const HELP_HEAD: &str = "\
 tmms — terminal music player
 
@@ -45,6 +56,8 @@ KEYS:
 ";
 
 
+/// Text of `tmms --help` after the key list: the files tmms reads and
+/// writes.
 const HELP_TAIL: &str = "
 FILES:
     ~/.config/tmms/config.toml      configuration: themes, collection, spectrum
@@ -55,6 +68,15 @@ FILES:
 ";
 
 
+/// Print the help of `tmms --help` to standard output.
+///
+/// Why: the command line help must list the same keys as the in-app help
+/// overlay.
+///
+/// When: from [`main`], for `-h` or `--help`, before ncurses starts.
+///
+/// How: prints [`HELP_HEAD`], then each line of [`keys::KEYS`] with the
+/// keys padded to 16 columns, then [`HELP_TAIL`].
 fn print_help() {
     print!("{HELP_HEAD}");
     for (key, desc) in keys::KEYS {
@@ -66,15 +88,44 @@ fn print_help() {
 
 /// What the command line asked for.
 enum Invocation {
+    /// Run the player on the given path, if any, with the themes forced by
+    /// `--style` / `--colors`.
     Run(Option<PathBuf>, config::ForcedThemes),
+    /// `-h`, `--help`: print the help and exit.
     Help,
+    /// `-v`, `--version`: print the version and exit.
     Version,
+    /// `--check-config`: check the configuration, with the forced themes,
+    /// and exit.
     CheckConfig(config::ForcedThemes),
+    /// `--make-theme NAME #RRGGBB`: the theme name, then the color.
     MakeTheme(String, String),
+    /// A wrong command line, with the message to print.
     Error(String),
 }
 
 
+/// Read the command line arguments into an [`Invocation`].
+///
+/// Why: the command line decides between running the player and one of
+/// the options that print and exit.
+///
+/// When: first thing in [`main`], before the terminal is taken over.
+///
+/// How: walks the arguments once. `-h` and `-v` win as soon as they are
+/// met; `--make-theme` takes its two values and ends the reading;
+/// `--style` and `--colors` take a theme name. Any other option, or a
+/// second path, is an error. `--check-config` is decided at the end, so
+/// that the forced themes after it apply.
+///
+/// # Arguments
+///
+/// * `args` - Command line arguments, the program name left out.
+///
+/// # Returns
+///
+/// What the command line asks for; [`Invocation::Error`] with a message
+/// for an unknown option, a missing value or an extra argument.
 fn parse_args(mut args: impl Iterator<Item = String>) -> Invocation {
     let mut path: Option<PathBuf> = None;
     let mut forced = config::ForcedThemes::default();
@@ -118,16 +169,39 @@ fn parse_args(mut args: impl Iterator<Item = String>) -> Invocation {
 }
 
 
-/// "tmms X.Y": the name and the version on two digits, as the help overlay
-/// shows them.
+/// Return "tmms X.Y": the name and the version on two digits, as the help
+/// overlay shows them.
+///
+/// Why: the help overlay title has no room for the full version.
+///
+/// When: in the title of the help overlay
+/// ([`crate::tui::Tui::draw_help`]), and at the start of [`version`].
+///
+/// How: from the major and minor version of `Cargo.toml`, read at compile
+/// time.
+///
+/// # Returns
+///
+/// The short version, such as "tmms 3.0".
 fn short_version() -> String {
     format!("tmms {}.{}", env!("CARGO_PKG_VERSION_MAJOR"), env!("CARGO_PKG_VERSION_MINOR"))
 }
 
 
-/// "tmms X.Y (master, 12ab3c4, clean)": the short version, then the git
-/// branch, commit and working tree state of the sources it was built from
-/// (recorded by build.rs).
+/// Return "tmms X.Y (master, 12ab3c4, clean)": the short version, then the
+/// git branch, commit and working tree state of the sources it was built
+/// from (recorded by build.rs).
+///
+/// Why: a binary must tell which sources it was built from.
+///
+/// When: from [`main`], for `-v` or `--version`.
+///
+/// How: [`short_version`], then the `TMMS_GIT_BRANCH`, `TMMS_GIT_COMMIT`
+/// and `TMMS_GIT_STATE` variables that build.rs set at compile time.
+///
+/// # Returns
+///
+/// The full version line.
 fn version() -> String {
     format!("{} ({}, {}, {})", short_version(),
             env!("TMMS_GIT_BRANCH"), env!("TMMS_GIT_COMMIT"), env!("TMMS_GIT_STATE"))
@@ -135,7 +209,28 @@ fn version() -> String {
 
 
 /// Load the configuration as tmms would, print what was found and the
-/// problems, one per line. Exit status: 0 if none, 1 otherwise.
+/// problems, one per line.
+///
+/// Why: a mistake in `config.toml` or a theme is easier to find from the
+/// shell than through the in-app error line.
+///
+/// When: from [`main`], for `--check-config`; its result is the exit
+/// status.
+///
+/// How: loads the configuration with [`config::load_config`], with the
+/// colors index of the last session so that the cycle shows the colors the
+/// next launch would use, without moving it. Prints the config file, the
+/// themes, the collection and the station list
+/// ([`playlist::load_radios`]), a missing station list being no problem.
+/// Then prints each problem with its source.
+///
+/// # Arguments
+///
+/// * `forced` - Themes given by `--style` / `--colors`.
+///
+/// # Returns
+///
+/// The exit status: 0 if no problem was found, 1 otherwise.
 fn check_config(forced: &config::ForcedThemes) -> i32 {
     // The colors the next launch would use: the cycle does not move here
     let (config, report) = config::load_config(state::load_state().colors_index, forced);
@@ -180,7 +275,25 @@ fn check_config(forced: &config::ForcedThemes) -> i32 {
 
 
 /// Write a monochrome theme in shades of `color` and tell how to use it.
-/// Exit status: 0 if written, 1 otherwise.
+///
+/// Why: a color theme to taste, from a single color, without writing it by
+/// hand.
+///
+/// When: from [`main`], for `--make-theme`; its result is the exit status.
+///
+/// How: [`config::make_theme`] writes the file. Prints its path, the
+/// shades, a note when two shades fall on the same of the 256 terminal
+/// colors, and the `color_theme` line that selects it; or the error on
+/// standard error.
+///
+/// # Arguments
+///
+/// * `name` - Theme name: the file is `colors/<name>.toml`.
+/// * `color` - Base color, as `#RRGGBB`.
+///
+/// # Returns
+///
+/// The exit status: 0 if written, 1 otherwise.
 fn make_theme(name: &str, color: &str) -> i32 {
     match config::make_theme(name, color) {
         Ok(made) => {
@@ -200,11 +313,38 @@ fn make_theme(name: &str, color: &str) -> i32 {
 }
 
 
+/// Note that SIGINT or SIGTERM was received.
+///
+/// Why: quitting from the signal handler would leave the terminal in raw
+/// mode and lose the session; the main loop must quit cleanly instead.
+///
+/// When: called by the system on SIGINT (Ctrl-C) or SIGTERM, as installed
+/// by [`main`].
+///
+/// How: only sets [`INTERRUPTED`], which is safe in a signal handler;
+/// [`app::App::run`] does the rest.
+///
+/// # Arguments
+///
+/// * `_` - Signal number, unused: both signals mean the same.
 extern "C" fn handle_signal(_: libc::c_int) {
     INTERRUPTED.store(true, Ordering::SeqCst);
 }
 
 
+/// Run tmms.
+///
+/// Why: entry point of the program.
+///
+/// When: at launch.
+///
+/// How: reads the command line with [`parse_args`] first, so that the
+/// options that print do it to a plain terminal, before ncurses takes it
+/// over; they exit with status 0 or 1, a wrong command line with status 2.
+/// Then installs a panic hook and the signal handlers that restore the
+/// terminal, starts ncurses (whether the terminal has colors decides the
+/// theme: "white" without colors, unless one is forced), loads the
+/// configuration and runs [`app::App`] until the user quits.
 fn main() {
     // Command line first: -h must print to a plain terminal, before ncurses
     // takes it over.
