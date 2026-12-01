@@ -850,14 +850,17 @@ impl Tui {
     /// Compute the width of the header left panel.
     ///
     /// Why: the panel must not move with the repeat mode, the elapsed /
-    /// remaining switch or the position: it only changes with the playlist
-    /// size or a track over 99 minutes.
+    /// remaining switch or the position: it only changes with the size of
+    /// the list that plays or a track over 99 minutes.
     ///
     /// When: by [`draw`](Self::draw), at each frame.
     ///
     /// How: from the widest each of its pieces can get. The remaining time
     /// is the elapsed one with a "-"; a stream, without duration, can be
-    /// listened to past 99 minutes.
+    /// listened to past 99 minutes. The position is sized on the total of
+    /// the list that plays (`total` of [`View::playing`]), as
+    /// [`position_text`](Self::position_text) prints it, whatever the list
+    /// shown; nothing playing, it takes no room.
     ///
     /// # Arguments
     ///
@@ -874,8 +877,7 @@ impl Tui {
         // The remaining time is the elapsed one with a "-"; a stream, without
         // duration, can be listened to past 99 minutes
         let time = 1 + fmt_time(view.duration.max(view.time_pos)).width();
-        let n = view.tracks.len();
-        let position = if n == 0 { 0 } else { format!("{n}/{n}").width() };
+        let position = view.playing.map_or(0, |p| format!("{0}/{0}", p.total).width());
 
         (state + time).max(repeat + position) + HEADER_GAP + 2
     }
