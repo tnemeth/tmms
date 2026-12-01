@@ -3587,7 +3587,6 @@ impl App {
             PlayerEvent::Error(msg) => {
                 self.error(format!("mpv: {msg}"));
             }
-            PlayerEvent::PropertyResponse { .. } => {}
         }
     }
 

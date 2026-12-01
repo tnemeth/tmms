@@ -9,7 +9,6 @@ use std::io::{BufRead, BufReader, Write};
 use std::os::unix::net::UnixStream;
 use std::path::PathBuf;
 use std::process::{Child, Command, Stdio};
-use std::sync::atomic::{AtomicU64, Ordering};
 use std::thread;
 use std::time::Duration;
 
@@ -36,9 +35,6 @@ pub enum PlayerEvent {
     /// The playing file ended. `reason` says why, as mpv says it: "eof",
     /// "stop", "quit", "error", "redirect" or "unknown".
     EndFile { reason: String },
-    /// Answer to a request whose id has no known use: `_request_id` is its
-    /// id, `_data` its value (`null` if none). Ignored.
-    PropertyResponse { _request_id: u64, _data: Value },
     /// The IPC socket is connected: commands now reach mpv.
     Connected,
     /// The IPC socket was closed or failed: commands no longer reach mpv.
@@ -61,10 +57,6 @@ pub struct Player {
     pub receiver: std::sync::mpsc::Receiver<PlayerEvent>,
     /// Path of the IPC socket, from [`socket_path`].
     socket: PathBuf,
-    /// Next id [`next_request_id`](Self::next_request_id) hands out,
-    /// starting at 1.
-    #[allow(dead_code)]
-    next_request_id: AtomicU64,
 }
 
 
@@ -189,7 +181,6 @@ impl Player {
             sender: tx,
             receiver: rx,
             socket: socket_path(),
-            next_request_id: AtomicU64::new(1),
         }
     }
 
@@ -379,26 +370,6 @@ impl Player {
     }
 
 
-    /// Hand out a new request id.
-    ///
-    /// Why: mpv echoes the id of a request in its answer, which tells the
-    /// answers apart.
-    ///
-    /// When: by [`send_command_with_id`](Self::send_command_with_id), which
-    /// is not called today.
-    ///
-    /// How: increments a counter atomically.
-    ///
-    /// # Returns
-    ///
-    /// The id, counting from 1. The fixed ids 100 to 104 of the polls are
-    /// not skipped.
-    #[allow(dead_code)]
-    pub fn next_request_id(&self) -> u64 {
-        self.next_request_id.fetch_add(1, Ordering::SeqCst)
-    }
-
-
     /// Write one command to mpv.
     ///
     /// Why: every control of mpv goes through its JSON IPC protocol.
@@ -424,45 +395,6 @@ impl Player {
 
         json.push('\n');
         stream.write_all(json.as_bytes())
-    }
-
-
-    /// Send a command with a fresh request id.
-    ///
-    /// Why: the id lets the answer be matched with the request.
-    ///
-    /// When: by the `request_*` methods that return an id, none of which is
-    /// called today.
-    ///
-    /// How: takes an id from [`next_request_id`](Self::next_request_id) and
-    /// sends `args` with it through [`send_command`](Self::send_command).
-    ///
-    /// # Arguments
-    ///
-    /// * `args` - The command and its arguments, `["get_property", "pause"]`
-    ///   for instance.
-    ///
-    /// # Returns
-    ///
-    /// The request id the answer will carry.
-    ///
-    /// # Errors
-    ///
-    /// The error of [`send_command`](Self::send_command).
-    #[allow(dead_code)]
-    pub fn send_command_with_id(&self, args: &[Value]) -> std::io::Result<u64> {
-        let id = self.next_request_id();
-        let mut obj = serde_json::json!({
-            "command": args,
-            "request_id": id,
-        });
-
-        // Make sure request_id is included
-        if let Value::Object(ref mut map) = obj {
-            map.insert("request_id".to_string(), Value::Number(id.into()));
-        }
-        self.send_command(&obj)?;
-        Ok(id)
     }
 
 
@@ -575,84 +507,6 @@ impl Player {
         let _ = self.send_command(&serde_json::json!({
             "command": ["seek", seconds, "relative"]
         }));
-    }
-
-
-    /// Ask for the playing position, with a fresh request id.
-    ///
-    /// Why: to match the answer with this request.
-    ///
-    /// When: not called today; [`poll_time_pos`](Self::poll_time_pos) is
-    /// used instead.
-    ///
-    /// How: sends `get_property time-pos` through
-    /// [`send_command_with_id`](Self::send_command_with_id).
-    ///
-    /// # Returns
-    ///
-    /// The request id the answer will carry.
-    ///
-    /// # Errors
-    ///
-    /// The error of [`send_command`](Self::send_command).
-    #[allow(dead_code)]
-    pub fn request_time_pos(&self) -> std::io::Result<u64> {
-        self.send_command_with_id(&[
-            Value::String("get_property".to_string()),
-            Value::String("time-pos".to_string()),
-        ])
-    }
-
-
-    /// Ask for the length of the playing file, with a fresh request id.
-    ///
-    /// Why: to match the answer with this request.
-    ///
-    /// When: not called today; [`poll_time_pos`](Self::poll_time_pos) is
-    /// used instead.
-    ///
-    /// How: sends `get_property duration` through
-    /// [`send_command_with_id`](Self::send_command_with_id).
-    ///
-    /// # Returns
-    ///
-    /// The request id the answer will carry.
-    ///
-    /// # Errors
-    ///
-    /// The error of [`send_command`](Self::send_command).
-    #[allow(dead_code)]
-    pub fn request_duration(&self) -> std::io::Result<u64> {
-        self.send_command_with_id(&[
-            Value::String("get_property".to_string()),
-            Value::String("duration".to_string()),
-        ])
-    }
-
-
-    /// Ask whether mpv is paused, with a fresh request id.
-    ///
-    /// Why: to match the answer with this request.
-    ///
-    /// When: not called today; [`poll_time_pos`](Self::poll_time_pos) is
-    /// used instead.
-    ///
-    /// How: sends `get_property pause` through
-    /// [`send_command_with_id`](Self::send_command_with_id).
-    ///
-    /// # Returns
-    ///
-    /// The request id the answer will carry.
-    ///
-    /// # Errors
-    ///
-    /// The error of [`send_command`](Self::send_command).
-    #[allow(dead_code)]
-    pub fn request_pause_state(&self) -> std::io::Result<u64> {
-        self.send_command_with_id(&[
-            Value::String("get_property".to_string()),
-            Value::String("pause".to_string()),
-        ])
     }
 
 
@@ -808,12 +662,10 @@ impl Drop for Player {
 /// it runs until the socket closes.
 ///
 /// How: reads one JSON message per line. An `end-file` event becomes a
-/// [`PlayerEvent::EndFile`]. A `property-change` event of `time-pos`,
-/// `duration` or `pause` becomes the matching event (no property is
-/// observed today, so none comes). An answer is told by its request id:
-/// 100 to 104 are the polls of position, length, pause, volume and stream
-/// title; any other becomes a [`PlayerEvent::PropertyResponse`]. A read
-/// error or the end of the stream sends [`PlayerEvent::Disconnected`].
+/// [`PlayerEvent::EndFile`]; other events are ignored. An answer is told by
+/// its request id: 100 to 104 are the polls of position, length, pause,
+/// volume and stream title; any other answer is ignored. A read error or
+/// the end of the stream sends [`PlayerEvent::Disconnected`].
 ///
 /// # Arguments
 ///
@@ -836,38 +688,13 @@ fn reader_thread(stream: UnixStream, tx: std::sync::mpsc::Sender<PlayerEvent>) {
         }
         if let Ok(val) = serde_json::from_str::<Value>(&line) {
             if let Some(event) = val.get("event").and_then(|e| e.as_str()) {
-                match event {
-                    "end-file" => {
-                        let reason = val.get("reason")
-                            .and_then(|r| r.as_str())
-                            .unwrap_or("unknown")
-                            .to_string();
+                if event == "end-file" {
+                    let reason = val.get("reason")
+                        .and_then(|r| r.as_str())
+                        .unwrap_or("unknown")
+                        .to_string();
 
-                        let _ = tx.send(PlayerEvent::EndFile { reason });
-                    }
-                    "property-change" => {
-                        if let Some(name) = val.get("name").and_then(|n| n.as_str()) {
-                            match name {
-                                "time-pos" => {
-                                    if let Some(v) = val.get("data").and_then(|d| d.as_f64()) {
-                                        let _ = tx.send(PlayerEvent::TimePos(v));
-                                    }
-                                }
-                                "duration" => {
-                                    if let Some(v) = val.get("data").and_then(|d| d.as_f64()) {
-                                        let _ = tx.send(PlayerEvent::Duration(v));
-                                    }
-                                }
-                                "pause" => {
-                                    if let Some(v) = val.get("data").and_then(|d| d.as_bool()) {
-                                        let _ = tx.send(PlayerEvent::PauseState(v));
-                                    }
-                                }
-                                _ => {}
-                            }
-                        }
-                    }
-                    _ => {}
+                    let _ = tx.send(PlayerEvent::EndFile { reason });
                 }
             } else if let Some(req_id) = val.get("request_id").and_then(|r| r.as_u64()) {
                 let data = val.get("data").cloned().unwrap_or(Value::Null);
@@ -900,9 +727,8 @@ fn reader_thread(stream: UnixStream, tx: std::sync::mpsc::Sender<PlayerEvent>) {
 
                         let _ = tx.send(PlayerEvent::StreamTitle(title));
                     }
-                    _ => {
-                        let _ = tx.send(PlayerEvent::PropertyResponse { _request_id: req_id, _data: data });
-                    }
+                    // Answer to any other command: nothing to take from it
+                    _ => {}
                 }
             }
         }
