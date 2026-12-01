@@ -1,6 +1,16 @@
-/// Key bindings, as shown by `tmms --help` and by the in-app help overlay.
-/// Related keys share a line, so that the list fits a 80x25 terminal; the
-/// lines go by theme: general, playback, cursor, display, list, selection.
+//! The key bindings, listed once for the two places that show them.
+//!
+//! [`KEYS`] feeds both `tmms --help` ([`crate::print_help`]) and the in-app
+//! help overlay ([`crate::tui::Tui::draw_help`]), so that they never differ.
+
+/// Key bindings, as shown by `tmms --help` and by the in-app help overlay:
+/// `(keys, description)` pairs, one per line.
+///
+/// Related keys share a line, so that the list fits a 80x25 terminal: at
+/// most 23 lines (25 rows minus 2 borders), and the widest keys plus the
+/// widest description within 74 columns (80 minus borders and padding).
+/// The lines go by theme: general, playback, cursor, display, list,
+/// selection.
 pub const KEYS: &[(&str, &str)] = &[
     ("q",           "quit, saving the session"),
     ("h, ?",        "show this key list"),
