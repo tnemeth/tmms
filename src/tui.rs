@@ -915,7 +915,7 @@ impl Tui {
     ///
     /// Why: the status line shows what is being typed over the whole width,
     /// or else the message (or search reminder) on the left and the list's
-    /// name, sort order and filters on the right.
+    /// name, sort order, filters and total duration on the right.
     ///
     /// When: by [`draw`](Self::draw), last, at each frame.
     ///
@@ -923,7 +923,8 @@ impl Tui {
     /// while typing, right after the text. Otherwise draws both titles with
     /// [`draw_hline`](Self::draw_hline). A framed title takes its text plus
     /// 4 cells ("┤ " and " ├"); at least one cell of border is kept between
-    /// the two, the message being cut to fit.
+    /// the two. When the message does not fit, the total duration is left
+    /// out first, then the message is cut.
     ///
     /// # Arguments
     ///
@@ -949,12 +950,17 @@ impl Tui {
             mv(y, (b.bot_left.width() + b.title_left.width() + 1 + text.width()) as i32);
             return;
         }
-        let info = self.list_info_text(view);
         // A framed title takes its text plus 4 cells ("┤ " and " ├"); keep
         // at least one cell of border between the two
         let framed = |t: &str| if t.is_empty() { 0 } else { t.width() + 4 };
-        let room = inner.saturating_sub(framed(&info) + 4 + 1);
-        let message = ellipsize(view.command_line, room);
+        let room = |info: &str| inner.saturating_sub(framed(info) + 4 + 1);
+        let mut info = self.list_info_text(view, true);
+
+        // The message matters more than the total duration
+        if view.command_line.width() > room(&info) {
+            info = self.list_info_text(view, false);
+        }
+        let message = ellipsize(view.command_line, room(&info));
         let attr = if view.command_is_error { self.roles.error } else { self.roles.status_line };
         attron(self.roles.border);
         self.draw_hline(y, &b.bot_left, &b.horiz, &b.bot_right,
@@ -1224,24 +1230,29 @@ impl Tui {
 
 
     /// Render the name of the list shown, sort order, genre and year
-    /// filters, if any: "artist · rock · 1970s"
+    /// filters, if any, and total duration: "artist · rock · 1970s · 5:12:33"
     ///
-    /// Why: the bottom border reminds what the list shown is and how it is
-    /// ordered and filtered.
+    /// Why: the bottom border reminds what the list shown is, how it is
+    /// ordered and filtered, and how long it lasts.
     ///
     /// When: by [`draw_bottom_border`](Self::draw_bottom_border), when
     /// nothing is being typed.
     ///
-    /// How: joins the pieces that are set with the separator glyph.
+    /// How: joins the pieces that are set with the separator glyph. The
+    /// duration is that of the visible tracks ([`total_duration`]), left
+    /// out when none is known, as for the stations.
     ///
     /// # Arguments
     ///
     /// * `view` - What the frame shows.
+    /// * `with_duration` - Whether to end with the total duration.
     ///
     /// # Returns
     ///
     /// The joined pieces, empty when none is set.
-    fn list_info_text(&self, view: &View) -> String {
+    fn list_info_text(&self, view: &View, with_duration: bool) -> String {
+        let total = total_duration(view.tracks, view.filtered);
+        let duration = fmt_total(total);
         let mut parts = Vec::new();
 
         if let Some(name) = view.list_name {
@@ -1255,6 +1266,9 @@ impl Tui {
         }
         if let Some(years) = view.year_filter {
             parts.push(years);
+        }
+        if with_duration && total >= 1.0 {
+            parts.push(&duration);
         }
         parts.join(&self.glyphs.separator)
     }
@@ -1896,8 +1910,8 @@ fn ellipsize(s: &str, max_width: usize) -> String {
 ///
 /// Why: times and durations show the same way across the header.
 ///
-/// When: by [`Tui::time_text`], [`Tui::title_cell`] and
-/// [`Tui::left_panel_width`].
+/// When: by [`Tui::time_text`], [`Tui::title_cell`],
+/// [`Tui::left_panel_width`] and [`fmt_total`].
 ///
 /// How: minutes and seconds on two digits at least; past 99 minutes the
 /// minutes take more digits. A negative or NaN time is unknown.
@@ -1915,6 +1929,57 @@ fn fmt_time(secs: f64) -> String {
     }
     let s = secs as u64;
     format!("{:02}:{:02}", s / 60, s % 60)
+}
+
+
+/// Add up the durations of the visible tracks.
+///
+/// Why: the bottom border tells how long the list shown lasts.
+///
+/// When: by [`Tui::list_info_text`].
+///
+/// How: a track of unknown duration counts for nothing: 0, or the negative
+/// one an m3u file may give.
+///
+/// # Arguments
+///
+/// * `tracks` - Tracks of the list shown.
+/// * `filtered` - Indices into `tracks` of the visible ones.
+///
+/// # Returns
+///
+/// The total, in seconds; 0 when no duration is known.
+fn total_duration(tracks: &[Track], filtered: &[usize]) -> f64 {
+    filtered.iter()
+        .filter_map(|&i| tracks.get(i))
+        .map(|t| t.duration_secs.max(0.0))
+        .sum()
+}
+
+
+/// Format the duration of a list as "H:MM:SS", or "MM:SS" under an hour.
+///
+/// Why: a list lasts hours, hard to read in minutes.
+///
+/// When: by [`Tui::list_info_text`].
+///
+/// How: hours take as many digits as needed, without days; under an hour,
+/// hands over to [`fmt_time`].
+///
+/// # Arguments
+///
+/// * `secs` - Duration, in seconds, 0 or more.
+///
+/// # Returns
+///
+/// The duration, the fraction of a second dropped.
+fn fmt_total(secs: f64) -> String {
+    let s = secs as u64;
+
+    if s < 3600 {
+        return fmt_time(secs);
+    }
+    format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
 }
 
 
@@ -2106,4 +2171,43 @@ fn fit_str(s: &str, width: usize) -> String {
 
     fitted.push_str(&" ".repeat(width - used));
     fitted
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+
+    fn track(duration_secs: f64) -> Track {
+        Track {
+            path: "/m/a.mp3".into(),
+            title: String::new(),
+            artist: String::new(),
+            album: String::new(),
+            genre: String::new(),
+            year: None,
+            track_number: None,
+            duration_secs,
+        }
+    }
+
+
+    #[test]
+    fn total_duration_counts_the_visible_tracks() {
+        let tracks = [track(60.5), track(-1.0), track(0.0), track(30.5)];
+
+        assert_eq!(total_duration(&tracks, &[0, 1, 2, 3]), 91.0, "unknown ones left out");
+        assert_eq!(total_duration(&tracks, &[1, 3]), 30.5, "hidden ones left out");
+        assert_eq!(total_duration(&tracks, &[]), 0.0);
+    }
+
+
+    #[test]
+    fn totals_show_hours_when_needed() {
+        assert_eq!(fmt_total(754.9), "12:34");
+        assert_eq!(fmt_total(3599.9), "59:59");
+        assert_eq!(fmt_total(3600.0), "1:00:00");
+        assert_eq!(fmt_total(100.0 * 3600.0 + 62.0), "100:01:02");
+    }
 }

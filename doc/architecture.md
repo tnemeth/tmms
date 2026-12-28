@@ -292,7 +292,7 @@ classDiagram
         -volume_text(View) Option~String~
         -position_text(View) String
         -title_text(View) String
-        -list_info_text(View) String
+        -list_info_text(View, with_duration) String
         -progress_bar(View, width) Vec~Span~
         +draw_help(scroll)
         -draw_picker(title, items, selected)
@@ -586,7 +586,7 @@ flowchart TD
 ├──────────────────────────────────────────────────────────┤
 │>  Artist     Title                                 04:56 │  then the list
 │  +Artist     Title                                 03:12 ┃
-╰┤ Repeat track ├─────────────────────────┤ artist · rock ├╯  last row
+╰┤ Repeat track ├───────────────┤ artist · rock · 5:12:33 ├╯  last row
 ```
 
 - **Header, left panel** (`Tui::draw`, `spread`): playback state and elapsed
@@ -607,7 +607,8 @@ flowchart TD
   *Status line messages*), the sort order and genre filter on the right,
   after the name of the list (`list_name`): `collection` or `radio` for a
   window; for the playlist, the file name of its source when it does not
-  follow the collection, nothing otherwise.
+  follow the collection, nothing otherwise. The total duration of the
+  visible tracks comes last (`total_duration`, `fmt_total`).
 
 The header takes what plays from `View::playing` (`tui::Playing`: the track
 or station, its position, the length of its list), whatever the list shown.
@@ -741,8 +742,10 @@ back onto a visible track after a filter change.
 
 The right end of the bottom border shows the sort order (`artist`, `title`,
 `album`, `genre`, `year` or `shuffled`; nothing for the loaded order, after
-`s o` or after an insertion), then the active genre and years, if any:
-`┤ artist · rock · 1970s ├`. When the visible list is longer than the
+`s o` or after an insertion), then the active genre and years, if any, and
+the total duration of the visible tracks: `┤ artist · rock · 1970s · 5:12:33 ├`.
+Tracks of unknown duration count for nothing; when none is known, as for the
+stations, no total is shown. When the visible list is longer than the
 screen, a `┃` thumb on the right border shows where the view is.
 
 ---
@@ -1042,8 +1045,8 @@ check before issuing a command.
 The status line is the left end of the bottom border: the message, or else the
 search reminder `/ query`; nothing at all otherwise. While typing (search,
 genre, paths), the input takes the whole border, cursor after the text. A
-message too long for the room left by the sort order and genre is cut with
-`…`.
+message too long for the room left by the list info first takes the place of
+the total duration, then is cut with `…`.
 
 `App::info` and `App::error` set the status line message (`StatusMessage`).
 Confirmations and warnings (`Loaded …`, `Path not found: …`) leave on their own
