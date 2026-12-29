@@ -2,35 +2,23 @@
 
 export DEB_BUILD_MAINT_OPTIONS = hardening=+all
 
-# The crates come from vendor/, made by scripts/package.sh: no network here
-export CARGO_HOME = $(CURDIR)/debian/cargo-home
-export CARGO_NET_OFFLINE = true
 # Leave it to dh_strip, which keeps the symbols in the -dbgsym package
 export CARGO_PROFILE_RELEASE_STRIP = false
-export CARGO_PROFILE_RELEASE_DEBUG = 1
 
 %:
-	dh $@ --buildsystem=none
+	dh $@ --buildsystem=cargo
 
-override_dh_auto_configure:
-	@test -d vendor || { echo "Missing vendor/: use scripts/package.sh" >&2; exit 1; }
-	mkdir -p $(CARGO_HOME)
-	printf '%s\n' \
-		'[source.crates-io]' 'replace-with = "vendored"' \
-		'[source.vendored]' 'directory = "$(CURDIR)/vendor"' \
-		> $(CARGO_HOME)/config.toml
+# dh-cargo wants the sum of a crate from crates.io, which tmms is not. It also
+# removes Cargo.lock, to build with the versions of Debian: debian/rules clean
+# puts it back.
+execute_before_dh_auto_configure:
+	printf '{"package":"%s","files":{}}\n' "$$(sha256sum Cargo.toml | cut -d ' ' -f 1)" \
+		> debian/cargo-checksum.json
+	[ -f debian/Cargo.lock.orig ] || cp -p Cargo.lock debian/Cargo.lock.orig
 
-override_dh_auto_build:
-	cargo build --release --locked
-
+# Without these arguments, dh-cargo builds the program but runs no test
 override_dh_auto_test:
-ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
-	cargo test --release --locked
-endif
+	dh_auto_test -- test
 
-override_dh_auto_clean:
-	rm -rf target $(CARGO_HOME)
-
-# cargo checks the sums of the crates, their Cargo.toml.orig included
-override_dh_clean:
-	dh_clean -X.orig
+execute_after_dh_auto_clean:
+	[ ! -f debian/Cargo.lock.orig ] || mv debian/Cargo.lock.orig Cargo.lock

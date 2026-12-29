@@ -1,0 +1,2 @@
+# The Debian package adds its own debian/ to the source archive
+/debian export-ignore

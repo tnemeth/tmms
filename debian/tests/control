@@ -1,0 +1,3 @@
+Tests: terminal
+Depends: @
+Restrictions: allow-stderr

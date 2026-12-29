@@ -1,18 +1,41 @@
 Source: tmms
 Section: sound
-Priority: optional
 Maintainer: Thomas Nemeth <tnemeth@free.fr>
 Build-Depends:
  debhelper-compat (= 13),
- cargo,
+ dh-sequence-cargo,
+ cargo:native,
+ rustc:native (>= 1.91),
+ libstd-rust-dev,
  ffmpeg <!nocheck>,
  libncurses-dev,
- rustc,
-Standards-Version: 4.7.2
-Rules-Requires-Root: no
+ librust-libc-0.2+default-dev,
+ librust-lofty-0.22+default-dev,
+ librust-notify-8-dev,
+ librust-rustfft-6+default-dev,
+ librust-serde-1+default-dev,
+ librust-serde-1+derive-dev,
+ librust-serde-json-1+default-dev,
+ librust-symphonia-0.6+aac-dev,
+ librust-symphonia-0.6+alac-dev,
+ librust-symphonia-0.6+flac-dev,
+ librust-symphonia-0.6+id3v2-dev,
+ librust-symphonia-0.6+isomp4-dev,
+ librust-symphonia-0.6+mkv-dev,
+ librust-symphonia-0.6+mp3-dev,
+ librust-symphonia-0.6+ogg-dev,
+ librust-symphonia-0.6+pcm-dev,
+ librust-symphonia-0.6+vorbis-dev,
+ librust-symphonia-0.6+wav-dev,
+ librust-toml-1+default-dev,
+ librust-unicode-width-0.2+default-dev,
+ librust-walkdir-2+default-dev,
+Standards-Version: 4.7.4
 Homepage: https://github.com/tnemeth/tmms
 Vcs-Browser: https://github.com/tnemeth/tmms
 Vcs-Git: https://github.com/tnemeth/tmms.git
+X-Cargo-Crate: tmms
+X-Cargo-Crate-Version: 4.0.0
 
 Package: tmms
 Architecture: any
@@ -22,6 +45,8 @@ Depends:
  mpv,
 Suggests:
  ffmpeg,
+Built-Using: ${cargo:Built-Using}
+Static-Built-Using: ${cargo:Static-Built-Using}
 Description: terminal music player in the style of xmms
  tmms plays music from a terminal, with an interface drawn by ncurses. It leaves
  the playback to mpv.

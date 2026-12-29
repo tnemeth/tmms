@@ -1,0 +1,27 @@
+#!/bin/sh
+# Opens a folder in a terminal, checks that its track is displayed, stops with q.
+set -eu
+
+export HOME="$AUTOPKGTEST_TMP" LANG=C.UTF-8 TERM=xterm-256color
+unset XDG_CONFIG_HOME
+cd "$AUTOPKGTEST_TMP"
+
+tmms --version
+tmms --check-config
+[ ! -e .config/tmms ] || { echo "FAILED: --check-config wrote to the home folder"; exit 1; }
+echo "OK: works without a configuration"
+
+# Two seconds of silence: 8000 samples of 8 bits per second
+mkdir music
+{
+    printf 'RIFF\244\076\000\000WAVEfmt \020\000\000\000\001\000\001\000'
+    printf '\100\037\000\000\100\037\000\000\001\000\010\000data\200\076\000\000'
+    head -c 16000 /dev/zero | tr '\0' '\200'
+} >"music/Silent Night.wav"
+
+status=0
+{ sleep 2; printf q; sleep 2; } |
+    timeout 20 script -qec "stty rows 30 cols 100; tmms music" screen >/dev/null || status=$?
+[ "$status" -eq 0 ] || { echo "FAILED: tmms stopped with status $status"; tail -c 2000 screen; exit 1; }
+grep -aq "Silent Night" screen || { echo "FAILED: the track is not displayed"; tail -c 2000 screen; exit 1; }
+echo "OK: displays the track, and stops with q"
