@@ -77,6 +77,8 @@ A default configuration is installed if there is none.
 `./deploy.sh` does the same, and also installs the system packages needed. If
 Rust is missing, it offers to install it with rustup.
 
+If Rust is missing or older than 1.91, `make` compiles with Docker instead.
+
 `make uninstall` removes the binary and the manual page.
 
 
@@ -139,6 +141,7 @@ Docker is the only tool needed to test and to create the Debian package:
 |-------------------------|----------------------------------------------------|
 | `scripts/image.sh`      | Build the Docker image, on Debian testing          |
 | `scripts/test.sh`       | Run the tests                                      |
+| `scripts/build.sh`      | Compile for this machine, in `target/release/`     |
 | `scripts/package.sh`    | Create the package in `dist/`, `--full` with tests |
 | `scripts/check.sh`      | Install, start and remove it in a fresh container  |
 | `scripts/full-check.sh` | Do all of this, before a release                   |

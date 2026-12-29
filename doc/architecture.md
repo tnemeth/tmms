@@ -19,10 +19,10 @@ binary works on desktop Linux and on Android/Termux — see
 tmms/
 ├── Cargo.toml          External dependencies
 ├── build.rs            Records the git branch, commit and state for --version
-├── Makefile            Build / install / uninstall / clean (builds, then keeps only the release binary) / mrproper (removes everything generated) targets
+├── Makefile            Build (in Docker when the Rust of the machine is too old) / install / uninstall / clean (builds, then keeps only the release binary) / mrproper (removes everything generated) targets
 ├── debian/             Debian packaging files
 ├── docker/             Image that builds the Debian package
-├── scripts/            Build, test and check the Debian package in containers; screenshots.py makes the README images
+├── scripts/            Build, test and check the Debian package in containers; build.sh compiles for this machine; screenshots.py makes the README images
 ├── files/              Laid out like ~/.config/tmms/, ready to copy there
 │   ├── config.toml     Template of the configuration file, embedded in the binary for --upgrade-config
 │   ├── tmms.1          Manual page, installed by `make install` and deploy.sh
