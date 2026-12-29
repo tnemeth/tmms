@@ -19,7 +19,7 @@ lofty = "0.22"
 libc = "0.2"
 unicode-width = "0.2"
 notify = { version = "8", default-features = false }
-symphonia = { version = "0.5", default-features = false, features = ["mp3", "flac", "ogg", "vorbis", "wav", "pcm", "aac", "isomp4", "alac", "mkv"] }
+symphonia = { version = "0.6", default-features = false, features = ["id3v2", "mp3", "flac", "ogg", "vorbis", "wav", "pcm", "aac", "isomp4", "alac", "mkv"] }
 rustfft = "6"
 
 [profile.release]

@@ -15,13 +15,12 @@ use std::process::{Command, Stdio};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
-use symphonia::core::audio::SampleBuffer;
-use symphonia::core::codecs::{DecoderOptions, CODEC_TYPE_NULL};
+use symphonia::core::codecs::audio::AudioDecoderOptions;
 use symphonia::core::errors::Error as SymphoniaError;
-use symphonia::core::formats::FormatOptions;
+use symphonia::core::formats::probe::Hint;
+use symphonia::core::formats::{FormatOptions, TrackType};
 use symphonia::core::io::MediaSourceStream;
 use symphonia::core::meta::MetadataOptions;
-use symphonia::core::probe::Hint;
 
 
 /// Samples per FFT window: 2048 (~46 ms at 44.1 kHz).
@@ -826,33 +825,35 @@ fn analyze_with_symphonia(
     if let Some(ext) = path.extension().and_then(|e| e.to_str()) {
         hint.with_extension(ext);
     }
-    let probed = symphonia::default::get_probe()
-        .format(&hint, stream, &FormatOptions::default(), &MetadataOptions::default())
+    let mut format = symphonia::default::get_probe()
+        .probe(&hint, stream, FormatOptions::default(), MetadataOptions::default())
         .map_err(|e| unsupported(e.to_string()))?;
-    let mut format = probed.format;
-    let track = format.tracks().iter()
-        .find(|t| t.codec_params.codec != CODEC_TYPE_NULL)
+    let track = format.first_track_known_codec(TrackType::Audio)
         .ok_or_else(|| unsupported("no audio track".into()))?;
     let track_id = track.id;
-    let sample_rate = track.codec_params.sample_rate
+    let params = track.codec_params.as_ref()
+        .and_then(|params| params.audio())
+        .ok_or_else(|| unsupported("no audio track".into()))?;
+    let sample_rate = params.sample_rate
         .ok_or_else(|| unsupported("unknown sample rate".into()))?;
     let mut decoder = symphonia::default::get_codecs()
-        .make(&track.codec_params, &DecoderOptions::default())
+        .make_audio_decoder(params, &AudioDecoderOptions::default())
         .map_err(|e| unsupported(e.to_string()))?;
 
     let mut spectrum = Spectrum::new(sample_rate);
     let mut analyzer = Analyzer::new(&spectrum);
-    let mut samples: Option<SampleBuffer<f32>> = None;
+    let mut samples: Vec<f32> = Vec::new();
     let mut mono = Vec::new();
     while !cancel.load(Ordering::Relaxed) {
         let packet = match format.next_packet() {
-            Ok(packet) => packet,
-            // The end of the stream
+            Ok(Some(packet)) => packet,
+            // The end of the stream, or of a truncated file
+            Ok(None) => break,
             Err(SymphoniaError::IoError(e)) if e.kind() == std::io::ErrorKind::UnexpectedEof => break,
             Err(e) => return Err(Failure::Failed(e.to_string())),
         };
 
-        if packet.track_id() != track_id {
+        if packet.track_id != track_id {
             continue;
         }
         let decoded = match decoder.decode(&packet) {
@@ -861,16 +862,10 @@ fn analyze_with_symphonia(
             Err(SymphoniaError::DecodeError(_)) => continue,
             Err(e) => return Err(Failure::Failed(e.to_string())),
         };
-        let buffer = samples.get_or_insert_with(|| {
-            SampleBuffer::new(decoded.capacity() as u64, *decoded.spec())
-        });
-        if buffer.capacity() < decoded.capacity() * decoded.spec().channels.count() {
-            *buffer = SampleBuffer::new(decoded.capacity() as u64, *decoded.spec());
-        }
-        let channels = decoded.spec().channels.count().max(1);
-        buffer.copy_interleaved_ref(decoded);
+        let channels = decoded.num_planes().max(1);
+        decoded.copy_to_vec_interleaved(&mut samples);
         mono.clear();
-        mono.extend(buffer.samples().chunks(channels)
+        mono.extend(samples.chunks(channels)
             .map(|frame| frame.iter().sum::<f32>() / channels as f32));
         analyzer.push(&mono, &mut spectrum);
         progress(&spectrum);
