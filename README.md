@@ -133,11 +133,12 @@ stream = https://icecast.radiofrance.fr/fip-hifi.aac
 cargo test
 ```
 
-Docker is the only tool needed to create the Debian package:
+Docker is the only tool needed to test and to create the Debian package:
 
 | Command                 | Effect                                             |
 |-------------------------|----------------------------------------------------|
 | `scripts/image.sh`      | Build the Docker image, on Debian testing          |
+| `scripts/test.sh`       | Run the tests                                      |
 | `scripts/package.sh`    | Create the package in `dist/`, `--full` with tests |
 | `scripts/check.sh`      | Install, start and remove it in a fresh container  |
 | `scripts/full-check.sh` | Do all of this, before a release                   |

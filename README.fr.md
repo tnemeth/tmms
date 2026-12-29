@@ -137,11 +137,12 @@ stream = https://icecast.radiofrance.fr/fip-hifi.aac
 cargo test
 ```
 
-Docker suffit pour créer le paquet Debian :
+Docker suffit pour tester et pour créer le paquet Debian :
 
 | Commande                | Effet                                                    |
 |-------------------------|----------------------------------------------------------|
 | `scripts/image.sh`      | Construire l'image Docker, sur Debian testing            |
+| `scripts/test.sh`       | Lancer les tests                                         |
 | `scripts/package.sh`    | Créer le paquet dans `dist/`, avec les tests si `--full` |
 | `scripts/check.sh`      | L'installer, le lancer et le retirer, conteneur neuf     |
 | `scripts/full-check.sh` | Tout faire à la suite, avant une version                 |
