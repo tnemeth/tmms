@@ -615,10 +615,10 @@ pub fn load_radios(path: &Path) -> std::io::Result<Vec<Track>> {
 ///
 /// How: each `[section]` with a `stream` key is a station, titled by its
 /// `station` key or else by its URL. Other keys are ignored: the file
-/// belongs to other applications too, and tmms never writes it. Older
-/// versions of radio wrote it with Python's configparser, which writes `%`
-/// as `%%`. A `[DEFAULT]` section, holding values for the other ones, is no
-/// station. Blank lines and `#` or `;` comments are skipped.
+/// may belong to other applications too, and tmms never writes it. Python's
+/// configparser writes `%` as `%%`: `%%` is read as `%`. A `[DEFAULT]`
+/// section, holding values for the other ones, is no station. Blank lines
+/// and `#` or `;` comments are skipped.
 ///
 /// # Arguments
 ///

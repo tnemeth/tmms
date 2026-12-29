@@ -957,11 +957,10 @@ saved: tmms always starts on the playlist. A `mode` left by an older state
 file still loads, ignored.
 
 The radio stations come from `~/.config/radio/stations.rc` (the `radios`
-setting), a file the radio players radio and radioland share, and radio
-rewrites: tmms reads it, never writes it. A `[DEFAULT]` section is no
-station. When the file is missing while the `~/.config/radios.rc` of tmms 2.0
-is still there, opening the stations and `--check-config` say so and point to
-the `migration-config.sh` script of radio (`config::radios_migration_hint`).
+setting), a file other players can share: tmms reads it, never writes it. A
+`[DEFAULT]` section is no station. When the file is missing while the
+`~/.config/radios.rc` of tmms 2.0 is still there, opening the stations and
+`--check-config` say so and advise to move it (`config::radios_migration_hint`).
 
 ---
 

@@ -781,10 +781,10 @@ pub fn config_path() -> PathBuf {
 }
 
 
-/// Give the path of the station list shared with the radio players radio
-/// and radioland: radio/stations.rc in the config directory.
+/// Give the default path of the station list: radio/stations.rc in the
+/// config directory.
 ///
-/// Why: the same stations are found in all three players.
+/// Why: outside the directory of tmms, other players can share the file.
 ///
 /// When: by the [`Default`] of [`Config`].
 ///
@@ -799,8 +799,8 @@ fn default_radios() -> PathBuf {
 
 
 /// Advise on the station list `radios` when it is missing while the one of
-/// tmms 2.0 and older radio players, radios.rc in the config directory, is
-/// still there: it is to be moved by radio's migration script.
+/// tmms 2.0, radios.rc in the config directory, is still there: it is to be
+/// moved, its format being the same.
 ///
 /// Why: a missing list after an upgrade is a list left behind, not lost.
 ///
@@ -834,14 +834,14 @@ pub fn radios_migration_hint(radios: &Path) -> Option<String> {
 /// # Arguments
 ///
 /// * `radios` - The station list in use.
-/// * `legacy` - The station list of tmms 2.0 and older radio players.
+/// * `legacy` - The station list of tmms 2.0.
 ///
 /// # Returns
 ///
 /// The advice; `None` when `radios` exists or `legacy` does not.
 fn migration_hint(radios: &Path, legacy: &Path) -> Option<String> {
     (!radios.exists() && legacy.exists()).then(|| {
-        format!("{} is still there: run migration-config.sh from radio", legacy.display())
+        format!("{} is still there: move it to that path", legacy.display())
     })
 }
 
@@ -1640,7 +1640,7 @@ mod tests {
         assert_eq!(migration_hint(&radios, &legacy), None, "neither file");
         fs::write(&legacy, "[Radio 0]\n").unwrap();
         let hint = migration_hint(&radios, &legacy).expect("old file only");
-        assert!(hint.contains("migration-config.sh"), "{hint}");
+        assert!(hint.contains("radios.rc is still there: move it"), "{hint}");
         fs::write(&radios, "[Radio 0]\n").unwrap();
         assert_eq!(migration_hint(&radios, &legacy), None, "already migrated");
         fs::remove_dir_all(&dir).unwrap();

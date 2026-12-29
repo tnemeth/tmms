@@ -426,10 +426,7 @@ The station list opened by
 .BR R ,
 by default
 .IR $XDG_CONFIG_HOME/radio/stations.rc ,
-a file shared with the radio players
-.B radio
-and
-.BR radioland .
+a file other players can share.
 .B tmms
 reads it and never writes it: each section with a
 .B stream
@@ -441,9 +438,7 @@ section and the other keys are ignored.
 .B %
 is written as is;
 .BR %% ,
-which older versions of
-.B radio
-wrote, is read as
+as Python's configparser writes it, is read as
 .BR % :
 .RS
 .nf
@@ -455,11 +450,7 @@ stream = https://icecast.rtl.fr/rtl-1-44-128
 .IP
 The
 .I $XDG_CONFIG_HOME/radios.rc
-of tmms 2.0 is moved there by the
-.B migration\-config.sh
-script of
-.BR radio ;
-until then,
+of tmms 2.0 has the same format, and is to be moved there; until then,
 .B R
 and
 .B \-\-check\-config
