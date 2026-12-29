@@ -10,7 +10,7 @@ JOBS=${JOBS:-4}
 BUILD_MEMORY=${BUILD_MEMORY:-4g}
 # "none" cuts the build off from the network
 BUILD_NETWORK=${BUILD_NETWORK:-bridge}
-# As in debian/changelog: 4-1 is the first package of tmms 4
+# As in debian/changelog: 4.0-1 is the first package of tmms 4.0
 VERSION=$(sed -n '1s/^[^(]*(\([^)]*\)).*/\1/p' "$ROOT/debian/changelog")
 
 # Runs a command in the build image as the calling user, so files keep their owner.
