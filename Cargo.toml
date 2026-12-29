@@ -2,6 +2,7 @@
 name = "tmms"
 version = "3.2.1"
 edition = "2021"
+rust-version = "1.91"
 description = "Terminal music player in the style of xmms, driving mpv"
 license = "GPL-3.0-or-later"
 repository = "https://github.com/tnemeth/tmms"
@@ -17,7 +18,7 @@ walkdir = "2"
 lofty = "0.18"
 libc = "0.2"
 unicode-width = "0.2"
-notify = { version = "7", default-features = false }
+notify = { version = "8", default-features = false }
 symphonia = { version = "0.5", default-features = false, features = ["mp3", "flac", "ogg", "vorbis", "wav", "pcm", "aac", "isomp4", "alac", "mkv"] }
 rustfft = "6"
 
