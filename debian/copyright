@@ -134,12 +134,6 @@ Files: vendor/mio/*
 Copyright: 2014 Carl Lerche and other MIO contributors
 License: Expat
 
-Files: vendor/ncurses/*
-Copyright:
- 2016 Jesse 'Jeaye' Wilkerson
- 2013 Free Software Foundation, Inc
-License: Expat
-
 Files: vendor/notify/*
 Copyright:
  Félix Saparelli

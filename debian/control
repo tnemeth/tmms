@@ -7,7 +7,6 @@ Build-Depends:
  cargo,
  ffmpeg <!nocheck>,
  libncurses-dev,
- pkgconf,
  rustc,
 Standards-Version: 4.7.2
 Rules-Requires-Root: no

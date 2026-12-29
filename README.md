@@ -36,14 +36,14 @@ It draws its interface with ncurses and leaves the playback to
 
 - Linux (Debian, Ubuntu…) or Termux.
 - [mpv](https://mpv.io), for the playback.
-- Rust and cargo, `pkg-config`, a C compiler and the wide-character ncurses
-  development files, to build.
+- Rust and cargo, a C compiler and the wide-character ncurses development files,
+  to build.
 - `ffmpeg`, optional: spectrum of the Opus and WMA files.
 
 On Debian and Ubuntu:
 
 ```sh
-sudo apt install mpv pkg-config build-essential libncurses-dev
+sudo apt install mpv build-essential libncurses-dev
 ```
 
 

@@ -6,8 +6,8 @@
 //! help over it. Colors and symbols come from the config, through [`Roles`]
 //! and [`Glyphs`].
 
-use ncurses::*;
 use crate::config::{Config, ColorsConfig, Style, color_to_ncurses};
+use crate::curses::{self, *};
 use crate::keys::KEYS;
 use unicode_width::{UnicodeWidthChar, UnicodeWidthStr};
 use crate::playlist::Track;
@@ -114,10 +114,10 @@ fn role_styles(c: &ColorsConfig) -> [(i16, Style); 15] {
 ///
 /// The ncurses text attributes of `style`, `A_NORMAL` when none is set.
 fn style_attrs(style: &Style) -> attr_t {
-    let mut attrs = A_NORMAL();
+    let mut attrs = A_NORMAL;
 
-    for (on, attr) in [(style.bold, A_BOLD()), (style.dim, A_DIM()),
-                       (style.reverse, A_REVERSE()), (style.underline, A_UNDERLINE())] {
+    for (on, attr) in [(style.bold, A_BOLD), (style.dim, A_DIM),
+                       (style.reverse, A_REVERSE), (style.underline, A_UNDERLINE)] {
         if on {
             attrs |= attr;
         }
@@ -186,7 +186,7 @@ impl Roles {
         let [border, status, now_playing, times, filenames, selected, progress,
              progress_bg, error, mut cursor, status_line, spectrum_low, spectrum_mid,
              spectrum_high, spectrum_peak] =
-            role_styles(c).map(|(pair, style)| COLOR_PAIR(pair) | style_attrs(&style));
+            role_styles(c).map(|(pair, style)| color_pair(pair) | style_attrs(&style));
         let mut cursor_colored = c.cursor.fg.is_some() || c.cursor.bg.is_some();
         let mut cursor_attrs = style_attrs(&c.cursor);
 
@@ -194,9 +194,9 @@ impl Roles {
         // it falls back on reverse video
         if !has_colors() {
             cursor_colored = false;
-            if cursor_attrs == A_NORMAL() {
-                cursor_attrs = A_REVERSE();
-                cursor |= A_REVERSE();
+            if cursor_attrs == A_NORMAL {
+                cursor_attrs = A_REVERSE;
+                cursor |= A_REVERSE;
             }
         }
         Roles {
@@ -396,15 +396,8 @@ impl Glyphs {
 /// cbreak, no echo, the keypad, default colors and a hidden cursor. Key
 /// reads (`get_wch`) wait 500 ms at most.
 pub fn init_ncurses() {
-    // Enable UTF-8 locale support before initscr
-    setlocale(LcCategory::all, "");
-    initscr();
-    cbreak();
-    noecho();
-    keypad(stdscr(), true);
-    start_color();
-    use_default_colors();
-    curs_set(CURSOR_VISIBILITY::CURSOR_INVISIBLE);
+    curses::start();
+    show_cursor(false);
     // First get_wch wait, 500 ms (the main loop then sets it at each turn);
     // more portable than halfdelay on Termux
     timeout(500);
@@ -582,10 +575,7 @@ impl Tui {
     ///
     /// The screen, ready to draw.
     pub fn new(config: &Config) -> Self {
-        let mut rows = 0;
-        let mut cols = 0;
-
-        getmaxyx(stdscr(), &mut rows, &mut cols);
+        let (rows, cols) = screen_size();
         let glyphs = Glyphs::from_config(config);
         // The playhead glyphs (▌, 🬫) only match the 🬋 cell: any other cell
         // goes without playhead
@@ -609,12 +599,7 @@ impl Tui {
     ///
     /// How: reads the size of the standard screen from ncurses.
     pub fn resize(&mut self) {
-        let mut rows = 0;
-        let mut cols = 0;
-
-        getmaxyx(stdscr(), &mut rows, &mut cols);
-        self.rows = rows;
-        self.cols = cols;
+        (self.rows, self.cols) = screen_size();
     }
 
 
@@ -1595,9 +1580,9 @@ impl Tui {
             attroff(self.roles.border);
             let key_cell = truncate_str(&format!(" {key:<key_w$}  "), inner);
             let desc_room = inner.saturating_sub(key_cell.width() + 1);
-            attron(self.roles.times | A_BOLD());
+            attron(self.roles.times | A_BOLD);
             addstr(&key_cell);
-            attroff(self.roles.times | A_BOLD());
+            attroff(self.roles.times | A_BOLD);
             attron(self.roles.filenames);
             addstr(&format!("{} ", fit_str(desc, desc_room)));
             attroff(self.roles.filenames);

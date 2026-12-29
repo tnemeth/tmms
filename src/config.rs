@@ -1479,7 +1479,7 @@ fn toml_error(content: &str, e: &toml::de::Error) -> String {
 /// own.
 pub fn color_to_ncurses(name: Option<&str>) -> i16 {
     let color = name.and_then(parse_color).unwrap_or(-1);
-    let available = ncurses::COLORS().clamp(8, 256) as usize;
+    let available = crate::curses::colors().clamp(8, 256) as usize;
 
     if color >= 0 && color as usize >= available {
         nearest_color(palette_rgb(color as usize), 0..available.min(16)) as i16
@@ -1604,14 +1604,14 @@ pub fn parse_color(name: &str) -> Option<i16> {
     Some(match name.as_str() {
         "default"        => -1,
         // Dark (standard) colors — 0-7
-        "black"          => ncurses::COLOR_BLACK,
-        "red"            => ncurses::COLOR_RED,
-        "green"          => ncurses::COLOR_GREEN,
-        "yellow"         => ncurses::COLOR_YELLOW,
-        "blue"           => ncurses::COLOR_BLUE,
-        "magenta"        => ncurses::COLOR_MAGENTA,
-        "cyan"           => ncurses::COLOR_CYAN,
-        "white"          => ncurses::COLOR_WHITE,
+        "black"          => crate::curses::COLOR_BLACK,
+        "red"            => crate::curses::COLOR_RED,
+        "green"          => crate::curses::COLOR_GREEN,
+        "yellow"         => crate::curses::COLOR_YELLOW,
+        "blue"           => crate::curses::COLOR_BLUE,
+        "magenta"        => crate::curses::COLOR_MAGENTA,
+        "cyan"           => crate::curses::COLOR_CYAN,
+        "white"          => crate::curses::COLOR_WHITE,
         // Light (bright) colors — 8-15
         "light_black"    | "gray"    | "grey"    => 8,
         "light_red"      | "bright_red"          => 9,

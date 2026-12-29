@@ -7,6 +7,7 @@
 
 mod app;
 mod config;
+mod curses;
 mod keys;
 mod player;
 mod playlist;
@@ -440,7 +441,7 @@ fn main() {
 
     // ncurses first: whether the terminal has colors decides the theme
     crate::tui::init_ncurses();
-    if !ncurses::has_colors() && forced.colors.is_none() {
+    if !curses::has_colors() && forced.colors.is_none() {
         forced.colors = Some("white".to_string());
     }
     let (config, config_report) = config::load_config(state::load_state().colors_index, &forced);

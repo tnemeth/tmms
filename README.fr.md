@@ -39,14 +39,14 @@ L'interface, l'aide et la page de manuel sont en anglais.
 
 - Linux (Debian, Ubuntu…) ou Termux.
 - [mpv](https://mpv.io), pour la lecture.
-- Pour compiler : Rust et cargo, `pkg-config`, un compilateur C et les fichiers de
-  développement de ncurses (caractères larges).
+- Pour compiler : Rust et cargo, un compilateur C et les fichiers de développement de
+  ncurses (caractères larges).
 - `ffmpeg`, facultatif : spectre des fichiers Opus et WMA.
 
 Sous Debian et Ubuntu :
 
 ```sh
-sudo apt install mpv pkg-config build-essential libncurses-dev
+sudo apt install mpv build-essential libncurses-dev
 ```
 
 

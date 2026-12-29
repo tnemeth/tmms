@@ -11,7 +11,6 @@ RUN apt-get update \
         ffmpeg \
         libncurses-dev \
         lintian \
-        pkgconf \
         rustc \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src

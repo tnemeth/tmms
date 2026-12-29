@@ -10,12 +10,12 @@
 //! Each list is a [`ListState`]. The free functions at the end are the
 //! parts that need no [`App`], kept apart to be tested.
 
-use ncurses::*;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 use crate::config::{self, Config};
+use crate::curses::*;
 use crate::player::{Player, PlayerEvent};
 use crate::playlist::{self, SortKey, Track};
 use crate::spectrum::{bars_from_bands, Analysis, AnalysisState, SpectrumBars};
@@ -2957,7 +2957,7 @@ impl App {
         self.command_prompt = prompt.to_string();
         self.command_buffer = initial.to_string();
         self.command_action = action;
-        curs_set(ncurses::CURSOR_VISIBILITY::CURSOR_VISIBLE);
+        show_cursor(true);
         timeout(-1);
     }
 
@@ -2977,7 +2977,7 @@ impl App {
         self.command_prompt = String::new();
         self.command_buffer = String::new();
         self.command_action = CommandAction::None;
-        curs_set(ncurses::CURSOR_VISIBILITY::CURSOR_INVISIBLE);
+        show_cursor(false);
         timeout(500);
     }
 
@@ -3403,7 +3403,7 @@ impl App {
             // Any key press acknowledges an error; a terminal resize, also
             // reported as a key, does not
             if self.status.as_ref().is_some_and(|s| s.error)
-                && !matches!(key, WchResult::KeyCode(KEY_RESIZE))
+                && !matches!(key, Key::Code(KEY_RESIZE))
             {
                 self.status = None;
             }
@@ -3411,7 +3411,7 @@ impl App {
             // A terminal resize applies whatever the mode: the modes below
             // would each have to handle it, and the search and command input
             // did not
-            if matches!(key, WchResult::KeyCode(KEY_RESIZE)) {
+            if matches!(key, Key::Code(KEY_RESIZE)) {
                 self.handle_resize();
                 continue;
             }
@@ -3424,9 +3424,9 @@ impl App {
             // Elsewhere keys are matched as i32 codes. Characters from 256 on
             // bind nothing, and would collide with the KEY_* codes.
             let ch = match key {
-                WchResult::KeyCode(code) => code,
-                WchResult::Char(c) if c < 256 => c as i32,
-                WchResult::Char(_) => continue,
+                Key::Code(code) => code,
+                Key::Char(c) if c < 256 => c as i32,
+                Key::Char(_) => continue,
             };
 
             if self.help_open {
@@ -3726,7 +3726,7 @@ impl App {
     fn handle_resize(&mut self) {
         crate::tui::reinit_ncurses(&self.config);
         if self.command_mode {
-            curs_set(ncurses::CURSOR_VISIBILITY::CURSOR_VISIBLE);
+            show_cursor(true);
             timeout(-1);
         }
         self.tui.resize();
@@ -3919,10 +3919,10 @@ impl App {
     ///
     /// * `key` - The key, as decoded by `get_wch`: a whole character or an
     ///   ncurses key code.
-    fn handle_command_input(&mut self, key: WchResult) {
+    fn handle_command_input(&mut self, key: Key) {
         match key {
             // Escape: cancel
-            WchResult::Char(27) => {
+            Key::Char(27) => {
                 if self.list.search_mode {
                     self.list.search_mode = false;
                     self.list.search_query = String::new();
@@ -3930,7 +3930,7 @@ impl App {
                 self.exit_command_mode();
             }
             // Enter on the genre list: filter by the highlighted genre
-            WchResult::KeyCode(KEY_ENTER) | WchResult::Char(10 | 13)
+            Key::Code(KEY_ENTER) | Key::Char(10 | 13)
                 if self.command_action == CommandAction::GenreFilter
                     && !self.genre_choices().is_empty() =>
             {
@@ -3943,7 +3943,7 @@ impl App {
                 self.reset_to_first_visible();
             }
             // Moving in the genre list
-            WchResult::KeyCode(code @ (KEY_UP | KEY_DOWN | KEY_PPAGE | KEY_NPAGE))
+            Key::Code(code @ (KEY_UP | KEY_DOWN | KEY_PPAGE | KEY_NPAGE))
                 if self.command_action == CommandAction::GenreFilter =>
             {
                 let last = self.genre_choices().len().saturating_sub(1);
@@ -3958,19 +3958,19 @@ impl App {
                 .min(last);
             }
             // Enter: execute
-            WchResult::KeyCode(KEY_ENTER) | WchResult::Char(10 | 13) => {
+            Key::Code(KEY_ENTER) | Key::Char(10 | 13) => {
                 if self.command_action == CommandAction::Search {
                     self.list.search_mode = true;
                 }
                 self.process_command();
             }
             // Backspace
-            WchResult::KeyCode(KEY_BACKSPACE) | WchResult::Char(127 | 8) => {
+            Key::Code(KEY_BACKSPACE) | Key::Char(127 | 8) => {
                 self.command_buffer.pop();
                 self.genre_pick = 0;
             }
             // Regular character
-            WchResult::Char(c) if c >= 32 => {
+            Key::Char(c) if c >= 32 => {
                 if let Some(ch) = char::from_u32(c) {
                     self.command_buffer.push(ch);
                     self.genre_pick = 0;

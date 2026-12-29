@@ -27,7 +27,7 @@ jobs:
       - name: Install system dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y --no-install-recommends ffmpeg libncurses-dev pkg-config
+          sudo apt-get install -y --no-install-recommends ffmpeg libncurses-dev
 
       - name: Install Rust
         run: |

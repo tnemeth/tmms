@@ -38,14 +38,13 @@ install_deps() {
         termux)
             # ncurses in Termux already includes wide-char support
             # Rust is available directly via apt on Termux
-            apt install -y ncurses mpv rust pkg-config
+            apt install -y ncurses mpv rust
             ;;
         debian)
             $SUDO apt-get update -qq
             $SUDO apt-get install -y \
                 libncursesw5-dev \
                 mpv \
-                pkg-config \
                 build-essential \
                 curl
             ;;
@@ -78,12 +77,6 @@ install_rust() {
 build() {
     echo "→ Building tmms (release)..."
     cd "$SCRIPT_DIR"
-
-    # On Termux, pkg-config may expose 'ncurses' rather than 'ncursesw'.
-    # Force the ncurses crate to link the right library.
-    if [ "$ENV" = "termux" ]; then
-        export NCURSES_RS_RUSTC_LINK_LIB="ncursesw"
-    fi
 
     cargo build --release
     echo "  Built: $SCRIPT_DIR/target/release/$BINARY_NAME"
