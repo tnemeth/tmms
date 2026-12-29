@@ -4,6 +4,9 @@ on:
   push:
     branches: [master]
   pull_request:
+  schedule:
+    # Every Monday: Debian testing changes even when tmms does not
+    - cron: "17 4 * * 1"
   workflow_dispatch:
 
 permissions:
@@ -16,7 +19,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
 
       # ffmpeg: some spectrum tests make their audio files with it
       - name: Install system dependencies
@@ -38,3 +43,28 @@ jobs:
       # Warnings are shown without failing the job
       - name: Clippy
         run: cargo clippy --all-targets --locked
+
+  # Does what scripts/full-check.sh does
+  package:
+    name: Debian package
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build the image
+        run: scripts/image.sh
+      - name: Create the package and run all the tests
+        run: scripts/package.sh --full
+      - name: Install, start and remove the package
+        run: scripts/check.sh
+
+      - name: Keep the package
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tmms-debian-testing-amd64
+          path: dist/tmms_*.deb
+          if-no-files-found: error
+          retention-days: 14
