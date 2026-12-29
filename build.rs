@@ -95,10 +95,10 @@ fn main() {
     }
 
     // Run again when the commit, the index or a tracked file changes (under
-    // doc/, only architecture.md is tracked)
+    // doc/, only architecture.md and screenshots/ are tracked)
     for path in [".git/HEAD", ".git/index", ".git/refs", "src", "files", "doc/architecture.md",
-                 "Cargo.toml", "Cargo.lock", "Makefile", "deploy.sh", "build.rs", "debian", "docker",
-                 "scripts", ".github", ".gitignore", "LICENSE", "README.md", "README.fr.md"] {
+                 "doc/screenshots", "Cargo.toml", "Cargo.lock", "Makefile", "deploy.sh", "build.rs",
+                 "debian", "docker", "scripts", ".github", ".gitignore", "LICENSE", "README.md", "README.fr.md"] {
         if Path::new(path).exists() {
             println!("cargo:rerun-if-changed={path}");
         }

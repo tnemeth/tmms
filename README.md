@@ -7,18 +7,13 @@
 It draws its interface with ncurses and leaves the playback to
 [mpv](https://mpv.io). It runs on Linux and on Android, in Termux.
 
-```
-╭───────────┬──────────────────────────────────────────────╮
-│ ▶   01:23 │ Artist - Title (04:56)                       │
-│ ⟳1   7/89 │ ▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬ ♪  70% │
-├───────────┴──────────────────────────────────────────────┤
-│      ▂▂ ▄▄▅      ▔                                       │
-│ ▃▃▅▆▇█████▇▅▄▃▂  ▆▃▂                                     │
-├──────────────────────────────────────────────────────────┤
-│>  Artist     Title                                 04:56 │
-│  +Artist     Title                                 03:12 ┃
-╰┤ Repeat track ├───────────────┤ artist · rock · 5:12:33 ├╯
-```
+![The playlist, with the spectrum analyzer](doc/screenshots/playlist.png)
+
+<p>
+  <a href="doc/screenshots/collection.png"><img src="doc/screenshots/collection.png" width="32%" alt="The collection"></a>
+  <a href="doc/screenshots/stations.png"><img src="doc/screenshots/stations.png" width="32%" alt="The radio stations"></a>
+  <a href="doc/screenshots/amber.png"><img src="doc/screenshots/amber.png" width="32%" alt="The amber color theme"></a>
+</p>
 
 
 ## Features
@@ -142,6 +137,9 @@ Docker is the only tool needed to create the Debian package:
 | `scripts/package.sh`    | Create the package in `dist/`, `--full` with tests |
 | `scripts/check.sh`      | Install, start and remove it in a fresh container  |
 | `scripts/full-check.sh` | Do all of this, before a release                   |
+
+`scripts/screenshots.py` makes the images of this page again, with invented tracks.
+It needs tmux, mpv, ffmpeg and Python with numpy and Pillow.
 
 The code is described in [doc/architecture.md](doc/architecture.md).
 

@@ -8,18 +8,13 @@
 Il dessine son interface avec ncurses et confie la lecture à
 [mpv](https://mpv.io). Il fonctionne sous Linux et sous Android, dans Termux.
 
-```
-╭───────────┬──────────────────────────────────────────────╮
-│ ▶   01:23 │ Artiste - Titre (04:56)                      │
-│ ⟳1   7/89 │ ▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬▬ ♪  70% │
-├───────────┴──────────────────────────────────────────────┤
-│      ▂▂ ▄▄▅      ▔                                       │
-│ ▃▃▅▆▇█████▇▅▄▃▂  ▆▃▂                                     │
-├──────────────────────────────────────────────────────────┤
-│>  Artiste    Titre                                 04:56 │
-│  +Artiste    Titre                                 03:12 ┃
-╰┤ Repeat track ├───────────────┤ artist · rock · 5:12:33 ├╯
-```
+![La liste de lecture, avec l'analyseur de spectre](doc/screenshots/playlist.png)
+
+<p>
+  <a href="doc/screenshots/collection.png"><img src="doc/screenshots/collection.png" width="32%" alt="La collection"></a>
+  <a href="doc/screenshots/stations.png"><img src="doc/screenshots/stations.png" width="32%" alt="Les stations de radio"></a>
+  <a href="doc/screenshots/amber.png"><img src="doc/screenshots/amber.png" width="32%" alt="Le thème de couleurs amber"></a>
+</p>
 
 L'interface, l'aide et la page de manuel sont en anglais.
 
@@ -146,6 +141,9 @@ Docker suffit pour créer le paquet Debian :
 | `scripts/package.sh`    | Créer le paquet dans `dist/`, avec les tests si `--full` |
 | `scripts/check.sh`      | L'installer, le lancer et le retirer, conteneur neuf     |
 | `scripts/full-check.sh` | Tout faire à la suite, avant une version                 |
+
+`scripts/screenshots.py` refait les images de cette page, avec des morceaux inventés.
+Il lui faut tmux, mpv, ffmpeg et Python avec numpy et Pillow.
 
 Le code est décrit dans [doc/architecture.md](doc/architecture.md), en anglais.
 
