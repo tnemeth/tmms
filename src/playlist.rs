@@ -120,7 +120,9 @@ impl Track {
 /// What the tags gave; all empty when the file cannot be read (a stream,
 /// a missing file, an unknown format).
 fn read_metadata(path: &Path) -> TrackMeta {
-    use lofty::{Accessor, AudioFile, ItemKey, TaggedFileExt, read_from_path};
+    use lofty::file::{AudioFile, TaggedFileExt};
+    use lofty::read_from_path;
+    use lofty::tag::{Accessor, ItemKey};
 
     match read_from_path(path) {
         Ok(tagged_file) => {
@@ -1201,5 +1203,27 @@ stream =
 
         assert_eq!(stations.len(), 1, "a station needs a stream, in a section");
         assert_eq!(stations[0].title, "http://host/live", "untitled: the URL");
+    }
+
+
+    /// lofty 0.18 rounded the length of a frame to the millisecond: MP3 files
+    /// at 44.1 kHz came out 0.5 % too short, 1 to 2 seconds for a song.
+    #[test]
+    fn mp3_durations_are_exact() {
+        let path = std::env::temp_dir().join(format!("tmms-duration-{}.mp3", std::process::id()));
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-nostdin", "-loglevel", "error", "-y", "-f", "lavfi",
+                   "-i", "sine=frequency=440:duration=120:sample_rate=44100", "-c:a", "libmp3lame"])
+            .arg(&path)
+            .status()
+            .is_ok_and(|s| s.success());
+
+        if !made {
+            eprintln!("ffmpeg or its MP3 encoder not found: skipped");
+            return;
+        }
+        let duration = read_metadata(&path).duration_secs;
+        let _ = std::fs::remove_file(&path);
+        assert!((duration - 120.0).abs() < 0.2, "{duration} s instead of 120");
     }
 }
