@@ -53,6 +53,23 @@ sudo apt install mpv pkg-config build-essential libncurses-dev
 
 ## Installation
 
+
+### Debian testing
+
+Télécharger le fichier `.deb` depuis la
+[page des versions](https://github.com/tnemeth/tmms/releases), puis lancer dans son
+dossier :
+
+```sh
+sudo apt install ./tmms_*.deb
+```
+
+Le paquet est destiné à Debian testing ou unstable, sur un PC 64 bits (`amd64`). Il
+installe mpv, et un exemple de configuration dans `/usr/share/doc/tmms/examples/`.
+
+
+### Depuis les sources
+
 ```sh
 git clone https://github.com/tnemeth/tmms.git
 cd tmms
@@ -120,6 +137,15 @@ stream = https://icecast.radiofrance.fr/fip-hifi.aac
 ```sh
 cargo test
 ```
+
+Docker suffit pour créer le paquet Debian :
+
+| Commande                | Effet                                                    |
+|-------------------------|----------------------------------------------------------|
+| `scripts/image.sh`      | Construire l'image Docker, sur Debian testing            |
+| `scripts/package.sh`    | Créer le paquet dans `dist/`, avec les tests si `--full` |
+| `scripts/check.sh`      | L'installer, le lancer et le retirer, conteneur neuf     |
+| `scripts/full-check.sh` | Tout faire à la suite, avant une version                 |
 
 Le code est décrit dans [doc/architecture.md](doc/architecture.md), en anglais.
 
