@@ -1,0 +1,34 @@
+Source: tmms
+Section: sound
+Priority: optional
+Maintainer: Thomas Nemeth <tnemeth@free.fr>
+Build-Depends:
+ debhelper-compat (= 13),
+ cargo,
+ ffmpeg <!nocheck>,
+ libncurses-dev,
+ pkgconf,
+ rustc,
+Standards-Version: 4.7.2
+Rules-Requires-Root: no
+Homepage: https://github.com/tnemeth/tmms
+Vcs-Browser: https://github.com/tnemeth/tmms
+Vcs-Git: https://github.com/tnemeth/tmms.git
+
+Package: tmms
+Architecture: any
+Depends:
+ ${misc:Depends},
+ ${shlibs:Depends},
+ mpv,
+Suggests:
+ ffmpeg,
+Description: terminal music player in the style of xmms
+ tmms plays music from a terminal, with an interface drawn by ncurses. It leaves
+ the playback to mpv.
+ .
+ It plays directories, m3u playlists and internet radio stations. A collection
+ can be browsed to build the playlist. It also has search, filters by genre and
+ year, a spectrum analyzer and themes, and restores the last session.
+ .
+ With ffmpeg, the spectrum analyzer also works with Opus and WMA files.

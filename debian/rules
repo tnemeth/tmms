@@ -1,0 +1,36 @@
+#!/usr/bin/make -f
+
+export DEB_BUILD_MAINT_OPTIONS = hardening=+all
+
+# The crates come from vendor/, made by scripts/package.sh: no network here
+export CARGO_HOME = $(CURDIR)/debian/cargo-home
+export CARGO_NET_OFFLINE = true
+# Leave it to dh_strip, which keeps the symbols in the -dbgsym package
+export CARGO_PROFILE_RELEASE_STRIP = false
+export CARGO_PROFILE_RELEASE_DEBUG = 1
+
+%:
+	dh $@ --buildsystem=none
+
+override_dh_auto_configure:
+	@test -d vendor || { echo "Missing vendor/: use scripts/package.sh" >&2; exit 1; }
+	mkdir -p $(CARGO_HOME)
+	printf '%s\n' \
+		'[source.crates-io]' 'replace-with = "vendored"' \
+		'[source.vendored]' 'directory = "$(CURDIR)/vendor"' \
+		> $(CARGO_HOME)/config.toml
+
+override_dh_auto_build:
+	cargo build --release --locked
+
+override_dh_auto_test:
+ifeq (,$(filter nocheck,$(DEB_BUILD_OPTIONS)))
+	cargo test --release --locked
+endif
+
+override_dh_auto_clean:
+	rm -rf target $(CARGO_HOME)
+
+# cargo checks the sums of the crates, their Cargo.toml.orig included
+override_dh_clean:
+	dh_clean -X.orig

@@ -20,6 +20,9 @@ tmms/
 ├── Cargo.toml          External dependencies
 ├── build.rs            Records the git branch, commit and state for --version
 ├── Makefile            Build / install / uninstall / clean (builds, then keeps only the release binary) / mrproper (removes everything generated) targets
+├── debian/             Debian packaging files
+├── docker/             Image that builds the Debian package
+├── scripts/            Build, test and check the Debian package in containers
 ├── files/              Laid out like ~/.config/tmms/, ready to copy there
 │   ├── config.toml     Template of the configuration file, embedded in the binary for --upgrade-config
 │   ├── tmms.1          Manual page, installed by `make install` and deploy.sh
@@ -710,7 +713,7 @@ tmms [OPTIONS] [PATH]
 |---|---|
 | `PATH` | Directory to scan, `.m3u` playlist or single audio file. Without it, the playlist of the last session is restored, or else, if there is none (or it no longer exists), the `collection` set in `config.toml` is loaded (`library` before 3.0, still read and reported) |
 | `-h`, `--help` | Print usage and the keymap on stdout, exit 0 |
-| `-v`, `--version` | Print `tmms 1.0 (branch, commit, clean\|dirty)`: the version on two digits (`Cargo.toml` keeps a three-part one), then the git branch, short commit and state of the tracked files when built, recorded by `build.rs` (`unknown` without git), exit 0 |
+| `-v`, `--version` | Print `tmms 1.0 (branch, commit, clean\|dirty)`: the version on two digits (`Cargo.toml` keeps a three-part one), then the git branch, short commit and state of the tracked files when built, recorded by `build.rs` (`unknown` without git, unless given in `TMMS_GIT_BRANCH`, `TMMS_GIT_COMMIT` and `TMMS_GIT_STATE`, as `scripts/package.sh` does), exit 0 |
 | `--make-theme NAME #RRGGBB` | Write `colors/NAME.toml` in the config directory, a monochrome color theme laid out like the built-in ones, in shades of the given color: half mixed with white, the color, 80 % and 45 % of it (`config::make_theme`). Never overwrites a file; warns when two shades fall on the same of the 256 colors. Exit 0 if written, 1 otherwise |
 | `--style NAME`, `--colors NAME` | Apply that theme after `config.toml`, in place of its `style_theme` / `color_theme` (`config::ForcedThemes`); a forced color theme keeps the cycle position of `state.json`. Without `--colors`, a terminal without colors (`has_colors()`) gets the built-in `white` theme this way. Also taken into account by `--check-config` |
 | `--upgrade-config` | Bring `config.toml` up to date with the template of this version, keeping its values (`upgrade::upgrade_files`; see the module `upgrade`). Prints the backup, the themes written and each alert, then checks the result as `--check-config` does. A file already up to date is left alone. Exit 0 if no problem, 1 otherwise |

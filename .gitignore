@@ -1,3 +1,5 @@
 /target
 /doc/*
 !/doc/architecture.md
+/dist/
+/.cache/
