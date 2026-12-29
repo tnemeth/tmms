@@ -207,14 +207,17 @@ fn short_version() -> String {
 /// When: from [`main`], for `-v` or `--version`.
 ///
 /// How: [`short_version`], then the `TMMS_GIT_BRANCH`, `TMMS_GIT_COMMIT`
-/// and `TMMS_GIT_STATE` variables that build.rs set at compile time.
+/// and `TMMS_GIT_STATE` variables that build.rs set at compile time. Without
+/// a commit, as in a build from a source archive, [`short_version`] alone.
 ///
 /// # Returns
 ///
 /// The full version line.
 fn version() -> String {
-    format!("{} ({}, {}, {})", short_version(),
-            env!("TMMS_GIT_BRANCH"), env!("TMMS_GIT_COMMIT"), env!("TMMS_GIT_STATE"))
+    match (env!("TMMS_GIT_BRANCH"), env!("TMMS_GIT_COMMIT"), env!("TMMS_GIT_STATE")) {
+        (_, "", _) => short_version(),
+        (branch, commit, state) => format!("{} ({branch}, {commit}, {state})", short_version()),
+    }
 }
 
 

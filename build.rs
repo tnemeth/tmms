@@ -1,6 +1,6 @@
 //! Records the git branch, commit and working tree state of the sources for
-//! `tmms --version`; "unknown" when git or the repository is not there (a
-//! source archive, say).
+//! `tmms --version`; empty when git or the repository is not there (a source
+//! archive, say).
 //!
 //! A build outside the repository, such as the Debian package, can give them
 //! in the environment variables of the same names as below.
@@ -72,21 +72,21 @@ fn given(name: &str) -> Option<String> {
 /// How: takes each value from the environment when it is [`given`]; or else
 /// asks [`git`] for the branch ("detached" on a detached HEAD), the short
 /// commit and whether tracked files have changes ("clean" or "dirty"), each
-/// "unknown" when git fails. Prints them as `cargo:rustc-env` lines, each
+/// empty when git fails. Prints them as `cargo:rustc-env` lines, each
 /// with a `cargo:rerun-if-env-changed` line, then a `cargo:rerun-if-changed`
 /// line for each existing path among the git metadata and the sources.
 fn main() {
     let branch = match git(&["rev-parse", "--abbrev-ref", "HEAD"]) {
         Some(b) if b == "HEAD" => "detached".to_string(),
         Some(b) => b,
-        None => "unknown".to_string(),
+        None => String::new(),
     };
-    let commit = git(&["rev-parse", "--short", "HEAD"]).unwrap_or_else(|| "unknown".to_string());
+    let commit = git(&["rev-parse", "--short", "HEAD"]).unwrap_or_default();
     // Changes to tracked files only: an untracked note does not count
     let state = match git(&["status", "--porcelain", "--untracked-files=no"]) {
         Some(changes) if changes.is_empty() => "clean".to_string(),
         Some(_) => "dirty".to_string(),
-        None => "unknown".to_string(),
+        None => String::new(),
     };
 
     for (name, found) in [("TMMS_GIT_BRANCH", branch), ("TMMS_GIT_COMMIT", commit), ("TMMS_GIT_STATE", state)] {
@@ -98,7 +98,8 @@ fn main() {
     // doc/, only architecture.md and screenshots/ are tracked)
     for path in [".git/HEAD", ".git/index", ".git/refs", "src", "files", "doc/architecture.md",
                  "doc/screenshots", "Cargo.toml", "Cargo.lock", "Makefile", "deploy.sh", "build.rs",
-                 "debian", "docker", "scripts", ".github", ".gitignore", "LICENSE", "README.md", "README.fr.md"] {
+                 "debian", "docker", "scripts", ".github", ".gitattributes", ".gitignore",
+                 "LICENSE", "README.md", "README.fr.md"] {
         if Path::new(path).exists() {
             println!("cargo:rerun-if-changed={path}");
         }
