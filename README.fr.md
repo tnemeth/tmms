@@ -1,5 +1,9 @@
 # tmms
 
+[![CI](https://github.com/tnemeth/tmms/actions/workflows/ci.yml/badge.svg?branch=master)](https://github.com/tnemeth/tmms/actions/workflows/ci.yml)
+[![Release](https://img.shields.io/github/v/release/tnemeth/tmms?label=release)](https://github.com/tnemeth/tmms/releases)
+[![License: GPL-3.0-or-later](https://img.shields.io/badge/license-GPL--3.0--or--later-blue)](LICENSE)
+
 *[English version](README.md)*
 
 **tmms** est un lecteur de musique pour terminal, dans l'esprit de xmms. Il est
