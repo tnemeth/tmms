@@ -77,6 +77,7 @@ classDiagram
         +ListState collection
         +Vec~Track~ stations
         +Option~Track~ radio
+        +Option~PathBuf~ last_track
         +Option~PathBuf~ last_station
         +Option~Reconnect~ reconnect
         +Option~String~ stream_title
@@ -411,6 +412,7 @@ classDiagram
         +Option~f64~ volume
         +Option~String~ radio_station
         +Option~String~ current_track
+        +Option~String~ last_track
         +Option~Vec~String~~ selected_tracks
         +Option~SortKey~ sort
         +bool shuffled
@@ -942,7 +944,7 @@ and themes are read from there, laid out like `files/` in the sources:
 | `config.toml` | TOML | Style and color themes, collection, radios, spectrum, message timeout; read, written only by `--upgrade-config` (the old file kept as `config.toml.bak`). `[colors]` and `[glyphs]` still apply there but are reported |
 | `styles/<name>.toml` | TOML | Style theme: border style, progress bar, `[glyphs]`; read, never written |
 | `colors/<name>.toml` | TOML | Color theme: `[colors]` only; read, written only by `--make-theme` |
-| `state.json` | JSON | Last playlist path, its tracks in the order shown, its sort key or whether it was shuffled, playing and selected tracks, playback position, repeat mode, position in the color theme cycle, volume (set again in mpv at startup), station played last, files of the collection |
+| `state.json` | JSON | Last playlist path, its tracks in the order shown, its sort key or whether it was shuffled, playing and selected tracks, track played last, playback position, repeat mode, position in the color theme cycle, volume (set again in mpv at startup), station played last, files of the collection |
 
 State is saved on every clean exit (`q`, SIGINT, SIGTERM) and on panic via the
 panic hook.
@@ -966,7 +968,9 @@ replaced by the collection, which only stands in when there is no session.
 The playlist fields describe the playlist even when the session ended with
 a window open or a station playing (`App::playlist`). The playback position
 is saved only when the playlist has a playing track; a station is not
-resumed, only remembered as the one played last. The list shown is not
+resumed, only remembered as the one played last. Without a playing track,
+after a station or a track tried in the collection, the cursor comes back on
+the playlist's track played last (`last_track`). The list shown is not
 saved: tmms always starts on the playlist. A `mode` left by an older state
 file still loads, ignored.
 

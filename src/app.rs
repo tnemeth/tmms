@@ -299,6 +299,9 @@ pub struct App {
     pub radio: Option<Track>,
     /// The track of the collection played to try it, outside the playlist
     pub preview: Option<Track>,
+    /// Track of the playlist played last, where the cursor lands at the
+    /// next launch, even if a station or a track tried played since
+    pub last_track: Option<PathBuf>,
     /// Station played last, where the cursor lands in the stations
     pub last_station: Option<PathBuf>,
     /// The playing station's stream dropped and is being played again
@@ -1027,6 +1030,7 @@ impl App {
             stations: Vec::new(),
             radio: None,
             preview: None,
+            last_track: None,
             last_station: None,
             reconnect: None,
             stream_title: None,
@@ -1119,7 +1123,7 @@ impl App {
     /// Put the playlist of the last session back in the order it showed.
     ///
     /// Why: the user finds the playlist as they left it: its order, its
-    /// playing and selected tracks, the cursor on the playing one.
+    /// playing and selected tracks, the cursor on the one played last.
     ///
     /// When: by [`new`](Self::new), at startup, when the playlist loaded is
     /// the session's, or when the session's playlist had no source.
@@ -1129,7 +1133,8 @@ impl App {
     /// only give the sort, applied again. Then finds its playing and
     /// selected tracks, which go by path
     /// ([`restore_tracks`](Self::restore_tracks)), and centers the cursor
-    /// on the playing one.
+    /// on the playing one, or else on the one played last
+    /// ([`startup_cursor`]).
     ///
     /// # Arguments
     ///
@@ -1150,7 +1155,10 @@ impl App {
             self.list.sort_order = SortOrder::By(key);
         }
         self.restore_tracks(saved);
-        if let Some(idx) = self.list.current_index {
+        self.last_track = saved.last_track.as_ref().or(saved.current_track.as_ref())
+            .map(PathBuf::from);
+        if let Some(idx) = startup_cursor(&self.list.tracks, self.list.current_index,
+                                          self.last_track.as_deref()) {
             // On screen, centered like `j` does: no filter is on yet, so the
             // track's position in the list is `idx`
             self.list.cursor = idx;
@@ -1973,8 +1981,9 @@ impl App {
     /// ([`handle_search_input`](Self::handle_search_input)).
     ///
     /// How: lifts mpv's pause and loads the file. Forgets any station and
-    /// attempts at reconnecting, sets the playing track, and starts its
-    /// analysis. The cursor moves with it when it followed the previous
+    /// attempts at reconnecting, sets the playing track, kept in
+    /// [`last_track`](Self::last_track) too, and starts its analysis. The
+    /// cursor moves with it when it followed the previous
     /// one ([`cursor_follows_playing`](Self::cursor_follows_playing)),
     /// the playlist being shown and the track visible.
     ///
@@ -2005,6 +2014,7 @@ impl App {
         self.set_time_pos(0.0);
         self.paused = false;
         self.analyze(&path);
+        self.last_track = Some(path);
     }
 
 
@@ -3330,8 +3340,8 @@ impl App {
     ///
     /// How: writes a [`state::State`] with [`state::save_state`]: the
     /// playlist's source, its tracks in order, the playing and selected
-    /// ones by index and by path, the position (0 when no track plays),
-    /// the sort, the repeat mode, the colors, the volume, the last station
+    /// ones by index and by path, the one played last, the position (0 when
+    /// no track plays), the sort, the repeat mode, the colors, the volume, the last station
     /// and the files of the collection.
     fn save_state(&self) {
         let list = self.playlist();
@@ -3345,6 +3355,7 @@ impl App {
             current_index: list.current_index,
             time_position: Some(time_position),
             current_track: list.current_index.as_ref().and_then(path_of),
+            last_track: self.last_track.as_ref().map(|p| p.to_string_lossy().into_owned()),
             selected_tracks: Some(selected_indices.iter().filter_map(path_of).collect()),
             selected_indices,
             repeat: self.repeat,
@@ -4233,6 +4244,30 @@ fn saved_tracks(tracks: &[Track], saved: &state::State) -> (Option<usize>, HashS
 }
 
 
+/// Find the track the cursor lands on at startup.
+///
+/// Why: a station or a track of the collection stops the playlist's track;
+/// the user still finds their place in the playlist at the next launch.
+///
+/// When: by [`App::resume_session`], at startup.
+///
+/// How: the playing track, or else the first one at the path `last`.
+///
+/// # Arguments
+///
+/// * `tracks` - The reloaded playlist.
+/// * `current` - Index in `tracks` of the playing track, if any.
+/// * `last` - Path of the playlist's track played last, if known.
+///
+/// # Returns
+///
+/// Its index in `tracks`; `None` when nothing was played, or when the track
+/// left the playlist.
+fn startup_cursor(tracks: &[Track], current: Option<usize>, last: Option<&Path>) -> Option<usize> {
+    current.or_else(|| tracks.iter().position(|t| Some(t.path.as_path()) == last))
+}
+
+
 /// Rebuild the playlist of the last session, in the order it showed.
 ///
 /// Why: a sorted, shuffled or hand-made playlist comes back as it was,
@@ -4695,6 +4730,18 @@ mod tests {
 
 
     #[test]
+    fn the_cursor_comes_back_on_the_track_played_last() {
+        let tracks = [track("/m/a.flac"), track("/m/b.flac"), track("/m/c.flac")];
+        let last = Some(Path::new("/m/c.flac"));
+
+        assert_eq!(startup_cursor(&tracks, Some(1), last), Some(1), "the playing track first");
+        assert_eq!(startup_cursor(&tracks, None, last), Some(2), "the collection played since");
+        assert_eq!(startup_cursor(&tracks, None, Some(Path::new("/m/gone.flac"))), None);
+        assert_eq!(startup_cursor(&tracks, None, None), None);
+    }
+
+
+    #[test]
     fn older_state_files_give_positions() {
         let tracks = [track("/m/a.flac"), track("/m/b.flac")];
         let saved = state::State {
@@ -5127,6 +5174,7 @@ mod tests {
         let saved: state::State = serde_json::from_str(json).unwrap();
 
         assert_eq!(saved.current_track, None);
+        assert_eq!(saved.last_track, None);
         assert_eq!(saved.selected_tracks, None);
         assert_eq!(saved.radio_station, None, "no radio before 2.0");
         assert_eq!(saved.sort, None, "no sort in older state files");

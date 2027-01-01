@@ -74,6 +74,10 @@ pub struct State {
     /// playlist was sorted or shuffled, or its source changed.
     #[serde(default)]
     pub current_track: Option<String>,
+    /// Path of the playlist's track played last, playing or not: the cursor
+    /// comes back on it; `None` in state files written before.
+    #[serde(default)]
+    pub last_track: Option<String>,
     /// Paths of the selected tracks; `None` in state files written before.
     #[serde(default)]
     pub selected_tracks: Option<Vec<String>>,
