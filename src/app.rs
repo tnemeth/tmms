@@ -44,8 +44,9 @@ pub struct ListState {
     pub selected: HashSet<usize>,
     /// How [`tracks`](Self::tracks) is ordered, named in the bottom border.
     pub sort_order: SortOrder,
-    /// The search applies: from `/` until Escape, or until a track is
-    /// played from the results of the playlist.
+    /// The search applies: from Enter at the `/` prompt until Escape, `q`
+    /// or another `/`, or until a track is played with Enter from the
+    /// results of the playlist.
     pub search_mode: bool,
     /// Text the track names must contain while
     /// [`search_mode`](Self::search_mode) is on, whatever the case; empty:
@@ -1858,7 +1859,7 @@ impl App {
     /// When: on Enter or `p` in the playlist, on `n` and `b`, and at the
     /// end of a track ([`advance_track`](Self::advance_track)); also from
     /// the search results
-    /// ([`handle_normal_key_in_search`](Self::handle_normal_key_in_search)).
+    /// ([`handle_search_input`](Self::handle_search_input)).
     ///
     /// How: lifts mpv's pause and loads the file. Forgets any station and
     /// attempts at reconnecting, sets the playing track, and starts its
@@ -2534,7 +2535,8 @@ impl App {
     /// Why: an empty result is reported, and has no track to act on.
     ///
     /// When: by [`process_command`](Self::process_command) after a genre or
-    /// year filter.
+    /// year filter, and by
+    /// [`handle_search_input`](Self::handle_search_input).
     ///
     /// How: the length of [`filtered_indices`](Self::filtered_indices).
     ///
@@ -2636,7 +2638,7 @@ impl App {
     ///
     /// Why: to find what plays in a long list.
     ///
-    /// When: on `j`, from [`run`](Self::run) and from the search results;
+    /// When: on `j`, from [`run`](Self::run);
     /// on `J` turning auto-jump on; by
     /// [`place_cursor_after_reorder`](Self::place_cursor_after_reorder).
     ///
@@ -2663,7 +2665,8 @@ impl App {
     ///
     /// Why: a track reached from afar is best seen among its neighbors.
     ///
-    /// When: by [`jump_to_playing`](Self::jump_to_playing).
+    /// When: by [`jump_to_playing`](Self::jump_to_playing) and
+    /// [`end_search`](Self::end_search).
     ///
     /// How: puts the cursor's row at half the height of the view, as far
     /// as the ends of the list allow ([`clamp_scroll`](Self::clamp_scroll)).
@@ -2672,6 +2675,25 @@ impl App {
 
         self.list.scroll_offset = self.cursor_filtered_pos().saturating_sub(half);
         self.clamp_scroll();
+    }
+
+
+    /// End the search: the whole list is back, the cursor on the same
+    /// track.
+    ///
+    /// Why: the track found is then seen among its neighbors; the scroll
+    /// of the results means nothing in the whole list.
+    ///
+    /// When: by [`handle_search_input`](Self::handle_search_input), and by
+    /// [`run`](Self::run) on `/`, before another search.
+    ///
+    /// How: forgets the search and centers the cursor
+    /// ([`center_cursor`](Self::center_cursor)). The genre and year
+    /// filters stay on.
+    fn end_search(&mut self) {
+        self.list.search_mode = false;
+        self.list.search_query.clear();
+        self.center_cursor();
     }
 
 
@@ -2791,7 +2813,7 @@ impl App {
     ///
     /// When: by [`process_command`](Self::process_command) after a search
     /// or filter, by [`handle_command_input`](Self::handle_command_input)
-    /// after a genre picked, on Escape out of the search, and by
+    /// after a genre picked, and by
     /// [`place_cursor_after_reorder`](Self::place_cursor_after_reorder).
     ///
     /// How: moves the cursor to the first visible track, if any, and
@@ -2810,8 +2832,7 @@ impl App {
     /// Why: the cursor moves through what is shown, skipping the tracks
     /// the search and the filters hide.
     ///
-    /// When: on the up arrow, from [`run`](Self::run) and from the search
-    /// results.
+    /// When: on the up arrow, from [`run`](Self::run).
     ///
     /// How: steps back one place in
     /// [`filtered_indices`](Self::filtered_indices), staying on the first
@@ -2834,8 +2855,8 @@ impl App {
     /// Why: the cursor moves through what is shown, skipping the tracks
     /// the search and the filters hide.
     ///
-    /// When: on the down arrow, from [`run`](Self::run) and from the
-    /// search results; after Space toggled a track's selection.
+    /// When: on the down arrow, from [`run`](Self::run); after Space
+    /// toggled a track's selection.
     ///
     /// How: steps forward one place in
     /// [`filtered_indices`](Self::filtered_indices), staying on the last
@@ -2857,8 +2878,7 @@ impl App {
     ///
     /// Why: to go through a long list quickly.
     ///
-    /// When: on Page Up, from [`run`](Self::run) and from the search
-    /// results.
+    /// When: on Page Up, from [`run`](Self::run).
     ///
     /// How: steps back a page in
     /// [`filtered_indices`](Self::filtered_indices), stopping at the first
@@ -2880,8 +2900,7 @@ impl App {
     ///
     /// Why: to go through a long list quickly.
     ///
-    /// When: on Page Down, from [`run`](Self::run) and from the search
-    /// results.
+    /// When: on Page Down, from [`run`](Self::run).
     ///
     /// How: steps forward a page in
     /// [`filtered_indices`](Self::filtered_indices), stopping at the last
@@ -2903,7 +2922,7 @@ impl App {
     ///
     /// Why: to go to the top of the list at once.
     ///
-    /// When: on Home, from [`run`](Self::run) and from the search results.
+    /// When: on Home, from [`run`](Self::run).
     ///
     /// How: the first of [`filtered_indices`](Self::filtered_indices),
     /// then scrolls; nothing when none is visible.
@@ -2920,7 +2939,7 @@ impl App {
     ///
     /// Why: to go to the bottom of the list at once.
     ///
-    /// When: on End, from [`run`](Self::run) and from the search results.
+    /// When: on End, from [`run`](Self::run).
     ///
     /// How: the last of [`filtered_indices`](Self::filtered_indices),
     /// then scrolls; nothing when none is visible.
@@ -3155,7 +3174,11 @@ impl App {
             }
             CommandAction::Search => {
                 self.list.search_query = input;
+                self.list.search_mode = true;
                 self.reset_to_first_visible();
+                if self.visible_track_count() == 0 {
+                    self.info("No track found");
+                }
             }
             CommandAction::GenreFilter => {
                 self.list.genre_filter = input;
@@ -3465,9 +3488,9 @@ impl App {
                 continue;
             }
 
-            // q quits from the search results too: the match below does it
-            if self.list.search_mode && ch != 'q' as i32 {
-                self.handle_search_input(ch);
+            // The keys the search results do not take act as in the whole
+            // list
+            if self.list.search_mode && self.handle_search_input(ch) {
                 continue;
             }
 
@@ -3490,10 +3513,11 @@ impl App {
                     self.help_open = true;
                     self.help_scroll = 0;
                 }
-                // /: search
+                // /: search, in place of the search on, if any
                 x if x == '/' as i32 => {
-                    self.list.search_mode = true;
-                    self.list.search_query = String::new();
+                    if self.list.search_mode {
+                        self.end_search();
+                    }
                     self.enter_command_mode("Search: ", CommandAction::Search);
                 }
                 // p: in the stations, as Enter but the window stays open; in
@@ -3708,9 +3732,9 @@ impl App {
     ///
     /// Why: Enter does the obvious thing in each list.
     ///
-    /// When: on Enter, from [`run`](Self::run), and from the search
-    /// results outside the playlist
-    /// ([`handle_normal_key_in_search`](Self::handle_normal_key_in_search)).
+    /// When: on Enter, from [`run`](Self::run), but in the search results
+    /// of the playlist
+    /// ([`handle_search_input`](Self::handle_search_input)).
     ///
     /// How: depending on the list shown:
     /// - in the playlist, play the track at the cursor, or pause or play it
@@ -3929,7 +3953,7 @@ impl App {
     /// When: by [`run`](Self::run), for each key while
     /// [`command_mode`](Self::command_mode) is set.
     ///
-    /// How: Escape cancels (and ends a search). At the genre prompt, Enter
+    /// How: Escape cancels. At the genre prompt, Enter
     /// picks the highlighted genre, matched whole, and the arrows and
     /// pages move in the list ([`genre_choices`](Self::genre_choices)).
     /// Otherwise Enter runs the command
@@ -3943,13 +3967,7 @@ impl App {
     fn handle_command_input(&mut self, key: Key) {
         match key {
             // Escape: cancel
-            Key::Char(27) => {
-                if self.list.search_mode {
-                    self.list.search_mode = false;
-                    self.list.search_query = String::new();
-                }
-                self.exit_command_mode();
-            }
+            Key::Char(27) => self.exit_command_mode(),
             // Enter on the genre list: filter by the highlighted genre
             Key::Code(KEY_ENTER) | Key::Char(10 | 13)
                 if self.command_action == CommandAction::GenreFilter
@@ -3979,12 +3997,7 @@ impl App {
                 .min(last);
             }
             // Enter: execute
-            Key::Code(KEY_ENTER) | Key::Char(10 | 13) => {
-                if self.command_action == CommandAction::Search {
-                    self.list.search_mode = true;
-                }
-                self.process_command();
-            }
+            Key::Code(KEY_ENTER) | Key::Char(10 | 13) => self.process_command(),
             // Backspace
             Key::Code(KEY_BACKSPACE) | Key::Char(127 | 8) => {
                 self.command_buffer.pop();
@@ -4002,79 +4015,48 @@ impl App {
     }
 
 
-    /// Take a key while the search results are shown.
+    /// Take a key while the search results are shown, if it means something
+    /// else there than in the whole list.
     ///
-    /// Why: the results are browsed until Escape ends the search.
+    /// Why: the results are played, selected and added as the list is;
+    /// only leaving them is theirs.
     ///
-    /// When: by [`run`](Self::run), for each key but `q` while
-    /// `search_mode` is on and the command line is closed.
+    /// When: by [`run`](Self::run), for each key while `search_mode` is on
+    /// and the command line is closed, before its main dispatch.
     ///
-    /// How: Escape ends the search and puts the cursor on a visible track;
-    /// other keys go to
-    /// [`handle_normal_key_in_search`](Self::handle_normal_key_in_search).
-    ///
-    /// # Arguments
-    ///
-    /// * `ch` - The key, as an ncurses key code.
-    fn handle_search_input(&mut self, ch: i32) {
-        match ch {
-            27 => {
-                // Escape: exit search. The genre filter, if any, stays on, so
-                // the cursor must land on a track that is still visible.
-                self.list.search_mode = false;
-                self.list.search_query = String::new();
-                self.reset_to_first_visible();
-            }
-            _ => {
-                // Delegate normal keys in search-filtered view to normal nav
-                self.handle_normal_key_in_search(ch);
-            }
-        }
-    }
-
-
-    /// Take a key other than Escape in the search results.
-    ///
-    /// Why: the results are moved through and played as the list is; other
-    /// keys are ignored there.
-    ///
-    /// When: by [`handle_search_input`](Self::handle_search_input).
-    ///
-    /// How: the arrows, the pages, Home, End and `j` move the cursor.
+    /// How: Escape and `q` end the search ([`end_search`](Self::end_search)).
     /// Enter in the playlist plays the cursor track and ends the search;
-    /// elsewhere it does what [`enter`](Self::enter) does, the search
-    /// going on.
+    /// in the collection it is left to [`enter`](Self::enter), the search
+    /// going on, to try or add more. Without results, the keys acting on
+    /// the cursor track are refused: that track is hidden.
     ///
     /// # Arguments
     ///
     /// * `ch` - The key, as an ncurses key code.
-    fn handle_normal_key_in_search(&mut self, ch: i32) {
-        match ch {
-            KEY_UP => self.move_cursor_up(),
-            KEY_DOWN => self.move_cursor_down(),
-            KEY_PPAGE => self.move_cursor_page_up(),
-            KEY_NPAGE => self.move_cursor_page_down(),
-            KEY_HOME => self.move_cursor_home(),
-            KEY_END => self.move_cursor_end(),
-            x if x == 'j' as i32 => self.jump_to_playing(),
-            // The search ends once a track plays from the playlist; it goes
-            // on in the collection, to add more
-            KEY_ENTER | 10 | 13 => {
-                if self.list.tracks.is_empty() {
-                    return;
-                }
-                if self.shown == Shown::Playlist {
-                    let idx = self.list.cursor.min(self.list.tracks.len() - 1);
+    ///
+    /// # Returns
+    ///
+    /// `true` when the key was taken; `false` when it acts as in the whole
+    /// list.
+    fn handle_search_input(&mut self, ch: i32) -> bool {
+        let is = |c: char| ch == c as i32;
+        let enter = matches!(ch, KEY_ENTER | 10 | 13);
+        // p only pauses in the playlist while something plays
+        let p_plays = self.shown != Shown::Playlist || self.playing_track().is_none();
 
-                    self.play_track(idx);
-                    self.list.search_mode = false;
-                    self.list.search_query = String::new();
-                } else {
-                    self.enter();
-                }
-            }
-            _ => {}
+        if ch == 27 || is('q') {
+            self.end_search();
+        } else if self.visible_track_count() == 0
+            && (enter || ch == KEY_DC || is(' ') || is('a') || is('A') || (is('p') && p_plays))
+        {
+            self.info("No track found");
+        } else if enter && self.shown == Shown::Playlist {
+            self.play_track(self.list.cursor);
+            self.end_search();
+        } else {
+            return false;
         }
+        true
     }
 }
 

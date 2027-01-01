@@ -26,7 +26,7 @@ pub const KEYS: &[(&str, &str)] = &[
     ("j, J",        "jump to the playing track; J: keep the cursor on it"),
     ("G, Y, m",     "show / hide the genre / year column; m: elapsed / remaining"),
     ("v",           "show / hide the spectrum analyzer"),
-    ("/",           "search titles (ESC restores the full list)"),
+    ("/",           "search titles; Esc, q: back to the list"),
     ("g, y",        "filter by genre (pick or type part of one) / year (1975, 70s)"),
     ("s",           "sort by artist, title, album, genre, year or as loaded"),
     ("r",           "shuffle the playlist"),

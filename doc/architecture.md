@@ -144,6 +144,7 @@ classDiagram
         -clamp_scroll()
         -jump_to_playing()
         -center_cursor()
+        -end_search()
         -cursor_follows_playing() bool
         -sync_with_source()
         -sync_collection()
@@ -160,7 +161,7 @@ classDiagram
         -handle_player_event(PlayerEvent, bool)
         -handle_help_input(i32)
         -handle_command_input(i32)
-        -handle_search_input(i32)
+        -handle_search_input(i32) bool
     }
 
     class ListState {
@@ -543,11 +544,12 @@ flowchart TD
     Err -- no --> Mode{Mode?}
     Mode -- help --> HelpInput[handle_help_input\nscroll / close]
     Mode -- command --> CmdInput[handle_command_input\nbuffer chars / Enter / ESC]
-    Mode -- search --> SearchInput[handle_search_input\nnav keys / ESC]
+    Mode -- search --> SearchInput[handle_search_input\nEnter / ESC / q]
     Mode -- normal --> NormalKey[match key\nsee keymap below]
     HelpInput --> Start
     CmdInput --> Start
-    SearchInput --> Start
+    SearchInput -- key taken --> Start
+    SearchInput -- any other key --> NormalKey
     NormalKey --> Start
 ```
 
@@ -663,6 +665,9 @@ empty, reported once as `No spectrum: …`.
 | Key | Mode | Action |
 |---|---|---|
 | `q` | normal | Save state, quit mpv, exit |
+| `q` / `ESC` | search | End the search (`end_search`): the whole list is back, the cursor on the same track, centered |
+| `Enter` | search | In the playlist, play the cursor track and end the search; elsewhere, as in normal mode, the search going on |
+| any other key | search | As in normal mode, on the results |
 | `h` / `?` | normal | Show the key help overlay; playback goes on |
 | `↑` `↓` `PgUp` `PgDn` | help | Scroll the key list |
 | `h` / `?` / `q` / `ESC` | help | Close the key help |
@@ -670,10 +675,10 @@ empty, reported once as `No spectrum: …`.
 | `p` | normal | In the stations, as `Enter` but the window stays open (`pick_station`); in the collection, as `Enter` (`pick_preview`); elsewhere play/pause toggle, or, if nothing plays, play the cursor track of the playlist |
 | `n` | normal | Next track of the playlist; while a station plays, next station, round the list (`step_station`) |
 | `b` | normal | Previous track of the playlist; while a station plays, previous station, round the list |
-| `↑` / `↓` | normal / search | Move cursor up / down |
-| `PgUp` / `PgDn` | normal / search | Move cursor one page up / down |
+| `↑` / `↓` | normal | Move cursor up / down |
+| `PgUp` / `PgDn` | normal | Move cursor one page up / down |
 | `←` / `→` | normal | Rewind / fast-forward 5 s |
-| `j` | normal / search | Move the cursor to the playing track, centered in the list; a message if nothing plays or the track is filtered out |
+| `j` | normal | Move the cursor to the playing track, centered in the list; a message if nothing plays or the track is filtered out |
 | `J` | normal | Toggle auto-jump: while the cursor is on the playing track, it follows it to the next track and through sorting and shuffling (`auto_jump` key, off by default) |
 | `m` | normal | Toggle elapsed / remaining time in the top border (shares the help line of `G` and `Y`) |
 | `v` | normal | Show / hide the spectrum analyzer |
@@ -681,10 +686,10 @@ empty, reported once as `No spectrum: …`.
 | `Y` | normal | Show / hide the year column of the playlist (4 cells, left out when it would take more than a quarter of the room) |
 | `+` / `-` | normal | Volume up / down by 2 %, shown after the progress bar and kept across sessions |
 | `l` | normal | Cycle repeat mode: off → track (`⟳1`) → playlist (`⟳`) |
-| `/` | normal | Enter search (filter playlist in place) |
+| `/` | normal | Prompt: search (filter the list in place), in place of the search on |
 | `g` | normal | Filter by genre: a list of the playlist's genres (with track counts) opens above the input; typing narrows it, `↑` `↓` `PgUp` `PgDn` move, `Enter` picks the highlighted genre (or "(all genres)" to lift the filter), or applies the typed text when nothing matches. Combines with `/` |
 | `y` | normal | Prompt: filter by year — a year (`1975`), a range (`1970-1979`, either way round) or a decade (`197x`, `1970s`, `70s`; `00s`–`20s` are in the 2000s); empty lifts the filter, anything else is an error. Combines with `/` and `g` |
-| `ESC` | search / command | Cancel, restore full list |
+| `ESC` | command | Cancel the prompt |
 | `ESC` | normal | Close the window, back to the playlist (`show(Shown::Playlist)`); a search is cancelled first |
 | `L` | normal | Prompt: load playlist or directory |
 | `S` | normal | Prompt: save playlist as .m3u, starting with the path of the m3u file it was loaded from (`default_save_name`); another existing file asks `Overwrite name? (y/n)` first (`needs_overwrite_confirmation`, `App::overwrite`): `y` saves, any other key cancels |
@@ -734,7 +739,7 @@ Three independent filters narrow the playlist, and they compose:
 
 | Filter | Set by | Matches on |
 |---|---|---|
-| Search | `/` then a query, `ESC` clears | `display_name()`, case-insensitive substring |
+| Search | `/` then a query, `ESC` or `q` clears | `display_name()`, case-insensitive substring |
 | Genre | `g`, then a genre picked in the list ("(all genres)" clears), or typed text matching none | `Track::genre`, case-insensitive: the whole genre when picked (`genre_exact`), a substring when typed |
 | Year | `y`, then a year, range or decade (`parse_year_filter`); empty clears | `Track::year` within `YearFilter::from..=to`; tracks without a year are hidden |
 
