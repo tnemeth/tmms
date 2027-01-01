@@ -345,6 +345,8 @@ pub struct App {
     pub command_buffer: String,
     /// What Enter does with the typed text.
     pub command_action: CommandAction,
+    /// Searches made since tmms started, recalled at the search prompt.
+    pub search_history: SearchHistory,
     /// Message of the status line; `None`: nothing to show.
     pub status: Option<StatusMessage>,
     /// The key help is shown over the list (`h` or `?`).
@@ -872,6 +874,114 @@ pub enum CommandAction {
 }
 
 
+/// Searches remembered at most, the oldest being forgotten first.
+const SEARCH_HISTORY_MAX: usize = 100;
+
+
+/// The searches made since tmms started, browsed with the up and down
+/// arrows at the search prompt.
+#[derive(Default)]
+pub struct SearchHistory {
+    /// The texts searched, the latest last, each one once.
+    queries: Vec<String>,
+    /// Index in [`queries`](Self::queries) of the search recalled; their
+    /// number when none is, the prompt holding the listener's own text.
+    pos: usize,
+    /// Text typed before the first search was recalled.
+    draft: String,
+}
+
+
+impl SearchHistory {
+    /// Remember a search, as the latest one.
+    ///
+    /// Why: it can then be made again without typing it.
+    ///
+    /// When: by [`App::process_command`], on Enter at the search prompt.
+    ///
+    /// How: a text searched before moves to the end rather than appear
+    /// twice. Beyond [`SEARCH_HISTORY_MAX`], the oldest is forgotten.
+    ///
+    /// # Arguments
+    ///
+    /// * `query` - The text searched, not empty.
+    fn add(&mut self, query: &str) {
+        self.queries.retain(|q| q != query);
+        self.queries.push(query.to_string());
+        if self.queries.len() > SEARCH_HISTORY_MAX {
+            self.queries.remove(0);
+        }
+        self.rewind();
+    }
+
+
+    /// Go back after the latest search.
+    ///
+    /// Why: each prompt starts browsing from the latest search.
+    ///
+    /// When: by [`App::run`], as `/` opens the prompt, and by
+    /// [`add`](Self::add).
+    ///
+    /// How: recalls no search, and forgets the text set aside.
+    fn rewind(&mut self) {
+        self.pos = self.queries.len();
+        self.draft.clear();
+    }
+
+
+    /// Recall the search before the one shown.
+    ///
+    /// Why: to make an earlier search again, or edit it.
+    ///
+    /// When: by [`App::handle_command_input`], on the up arrow at the
+    /// search prompt.
+    ///
+    /// How: moves one search back. From the listener's own text, sets it
+    /// aside first, for [`newer`](Self::newer) to give it back.
+    ///
+    /// # Arguments
+    ///
+    /// * `typed` - The text at the prompt.
+    ///
+    /// # Returns
+    ///
+    /// The text to put at the prompt; `None` on the oldest search, or when
+    /// there is none.
+    fn older(&mut self, typed: &str) -> Option<String> {
+        if self.pos == 0 {
+            return None;
+        }
+        if self.pos == self.queries.len() {
+            self.draft = typed.to_string();
+        }
+        self.pos -= 1;
+        Some(self.queries[self.pos].clone())
+    }
+
+
+    /// Recall the search after the one shown.
+    ///
+    /// Why: to come back from an earlier search gone past.
+    ///
+    /// When: by [`App::handle_command_input`], on the down arrow at the
+    /// search prompt.
+    ///
+    /// How: moves one search forward; after the latest comes the text set
+    /// aside by [`older`](Self::older).
+    ///
+    /// # Returns
+    ///
+    /// The text to put at the prompt; `None` when no search is recalled.
+    fn newer(&mut self) -> Option<String> {
+        if self.pos == self.queries.len() {
+            return None;
+        }
+        self.pos += 1;
+        Some(self.queries.get(self.pos).unwrap_or(&self.draft).clone())
+    }
+}
+
+
 impl App {
     /// Create the application, its playlist loaded and mpv ready.
     ///
@@ -938,6 +1048,7 @@ impl App {
             command_prompt: String::new(),
             command_buffer: String::new(),
             command_action: CommandAction::None,
+            search_history: SearchHistory::default(),
             status: None,
             help_open: false,
             help_scroll: 0,
@@ -3098,7 +3209,8 @@ impl App {
     /// saves the list or the selection as m3u (after asking, when the file
     /// exists and is not the one the playlist came from), inserts tracks at the
     /// cursor (the playing and selected tracks following, the sort
-    /// order broken), searches, or filters by genre or year. An empty
+    /// order broken), searches, the text being remembered
+    /// ([`SearchHistory`]), or filters by genre or year. An empty
     /// genre or year lifts that filter; other empty prompts cancel.
     /// Missing paths and bad years are reported.
     fn process_command(&mut self) {
@@ -3173,6 +3285,7 @@ impl App {
                 }
             }
             CommandAction::Search => {
+                self.search_history.add(&input);
                 self.list.search_query = input;
                 self.list.search_mode = true;
                 self.reset_to_first_visible();
@@ -3518,6 +3631,7 @@ impl App {
                     if self.list.search_mode {
                         self.end_search();
                     }
+                    self.search_history.rewind();
                     self.enter_command_mode("Search: ", CommandAction::Search);
                 }
                 // p: in the stations, as Enter but the window stays open; in
@@ -3948,7 +4062,8 @@ impl App {
     /// Take a key typed at the command line.
     ///
     /// Why: the command line is a small line editor, with a genre list to
-    /// pick from at the genre prompt.
+    /// pick from at the genre prompt, and the earlier searches at the
+    /// search prompt.
     ///
     /// When: by [`run`](Self::run), for each key while
     /// [`command_mode`](Self::command_mode) is set.
@@ -3956,6 +4071,8 @@ impl App {
     /// How: Escape cancels. At the genre prompt, Enter
     /// picks the highlighted genre, matched whole, and the arrows and
     /// pages move in the list ([`genre_choices`](Self::genre_choices)).
+    /// At the search prompt, the up and down arrows recall the earlier
+    /// searches ([`SearchHistory`]).
     /// Otherwise Enter runs the command
     /// ([`process_command`](Self::process_command)), Backspace deletes the
     /// last character, and printable characters are added.
@@ -3995,6 +4112,20 @@ impl App {
                     _ => self.genre_pick + page,
                 }
                 .min(last);
+            }
+            // Recalling the earlier searches
+            Key::Code(code @ (KEY_UP | KEY_DOWN))
+                if self.command_action == CommandAction::Search =>
+            {
+                let recalled = if code == KEY_UP {
+                    self.search_history.older(&self.command_buffer)
+                } else {
+                    self.search_history.newer()
+                };
+
+                if let Some(query) = recalled {
+                    self.command_buffer = query;
+                }
             }
             // Enter: execute
             Key::Code(KEY_ENTER) | Key::Char(10 | 13) => self.process_command(),
@@ -4790,6 +4921,39 @@ mod tests {
         for key in ['s', ' ', 'C', 'S', 'W', 'c', 'R', 'p', 'n', 'l', '/', 'g', 'y'] {
             assert!(!not_for_the_collection(key as i32), "{key}");
         }
+    }
+
+
+    #[test]
+    fn earlier_searches_are_recalled() {
+        let mut history = SearchHistory::default();
+
+        assert_eq!(history.older("typed"), None, "no search yet");
+        assert_eq!(history.newer(), None);
+        for query in ["abba", "blur", "cure", "abba"] {
+            history.add(query);
+        }
+        assert_eq!(history.newer(), None, "nothing after the latest");
+        assert_eq!(history.older("typed").as_deref(), Some("abba"));
+        assert_eq!(history.older("abba").as_deref(), Some("cure"));
+        assert_eq!(history.older("cure").as_deref(), Some("blur"), "abba appears once");
+        assert_eq!(history.older("blur"), None, "the oldest");
+        assert_eq!(history.newer().as_deref(), Some("cure"));
+        assert_eq!(history.newer().as_deref(), Some("abba"));
+        assert_eq!(history.newer().as_deref(), Some("typed"), "the text set aside");
+        assert_eq!(history.newer(), None);
+    }
+
+
+    #[test]
+    fn the_oldest_searches_are_forgotten() {
+        let mut history = SearchHistory::default();
+
+        for i in 0..=SEARCH_HISTORY_MAX {
+            history.add(&i.to_string());
+        }
+        assert_eq!(history.queries.len(), SEARCH_HISTORY_MAX);
+        assert_eq!(history.queries[0], "1");
     }
 
 

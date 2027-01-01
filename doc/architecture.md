@@ -94,6 +94,7 @@ classDiagram
         +String command_prompt
         +String command_buffer
         +CommandAction command_action
+        +SearchHistory search_history
         +Option~StatusMessage~ status
         +bool help_open
         +usize help_scroll
@@ -687,6 +688,7 @@ empty, reported once as `No spectrum: …`.
 | `+` / `-` | normal | Volume up / down by 2 %, shown after the progress bar and kept across sessions |
 | `l` | normal | Cycle repeat mode: off → track (`⟳1`) → playlist (`⟳`) |
 | `/` | normal | Prompt: search (filter the list in place), in place of the search on |
+| `↑` / `↓` | search prompt | Recall the earlier / later searches made since tmms started, then the text typed (`SearchHistory`, 100 at most, not saved) |
 | `g` | normal | Filter by genre: a list of the playlist's genres (with track counts) opens above the input; typing narrows it, `↑` `↓` `PgUp` `PgDn` move, `Enter` picks the highlighted genre (or "(all genres)" to lift the filter), or applies the typed text when nothing matches. Combines with `/` |
 | `y` | normal | Prompt: filter by year — a year (`1975`), a range (`1970-1979`, either way round) or a decade (`197x`, `1970s`, `70s`; `00s`–`20s` are in the 2000s); empty lifts the filter, anything else is an error. Combines with `/` and `g` |
 | `ESC` | command | Cancel the prompt |
