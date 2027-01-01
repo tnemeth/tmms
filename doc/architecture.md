@@ -143,6 +143,7 @@ classDiagram
         -move_cursor_page_down()
         -clamp_scroll()
         -jump_to_playing()
+        -center_cursor()
         -cursor_follows_playing() bool
         -sync_with_source()
         -sync_collection()
@@ -743,7 +744,8 @@ derives from it — `visible_track_count()`, `cursor_filtered_pos()`, cursor
 movement, and `Tui::draw`, which receives the computed slice instead of
 re-filtering on its own. Cursor positions stay playlist indices, never
 positions in the filtered view; `reset_to_first_visible()` moves the cursor
-back onto a visible track after a filter change.
+back onto a visible track after a filter change, and `clamp_scroll()` does when
+the cursor's track gets hidden or removed.
 
 The right end of the bottom border shows the sort order (`artist`, `title`,
 `album`, `genre`, `year` or `shuffled`; nothing for the loaded order, after

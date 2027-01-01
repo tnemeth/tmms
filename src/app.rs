@@ -2531,12 +2531,10 @@ impl App {
 
     /// Count the tracks left visible by the search and the filters.
     ///
-    /// Why: scrolling stops at the last visible track, and an empty result
-    /// is reported.
+    /// Why: an empty result is reported, and has no track to act on.
     ///
-    /// When: by [`clamp_scroll`](Self::clamp_scroll), and by
-    /// [`process_command`](Self::process_command) after a genre or year
-    /// filter.
+    /// When: by [`process_command`](Self::process_command) after a genre or
+    /// year filter.
     ///
     /// How: the length of [`filtered_indices`](Self::filtered_indices).
     ///
@@ -2552,24 +2550,30 @@ impl App {
     /// is left empty below the last track.
     ///
     /// Why: any move of the cursor, change of the list or of the screen
-    /// size may leave the cursor outside the view.
+    /// size may leave the cursor outside the view, or on a track the
+    /// search or the filters hide, which Del or `a` would then act on.
     ///
     /// When: after nearly every change of the cursor, the list shown, the
     /// tracks or the terminal size.
     ///
-    /// How: works on positions in the filtered view: brings
+    /// How: moves the cursor off a hidden track, to the next visible one,
+    /// or else the last. Then works on positions in the filtered view: brings
     /// [`scroll_offset`](ListState::scroll_offset) up to the cursor, or
     /// down so that the cursor is on the last row, then back so that the
     /// view is full when it can be. An empty view scrolls to 0.
     fn clamp_scroll(&mut self) {
         let h = self.playlist_height();
-        let visible = self.visible_track_count();
+        let indices = self.filtered_indices();
+        let visible = indices.len();
 
         if visible == 0 {
             self.list.scroll_offset = 0;
             return;
         }
-        let cursor_pos = self.cursor_filtered_pos();
+        // In playlist order: the first one not before the cursor
+        let cursor_pos = indices.partition_point(|&i| i < self.list.cursor).min(visible - 1);
+
+        self.list.cursor = indices[cursor_pos];
         if cursor_pos < self.list.scroll_offset {
             self.list.scroll_offset = cursor_pos;
         } else if cursor_pos >= self.list.scroll_offset + h {
@@ -2613,15 +2617,14 @@ impl App {
     ///
     /// How: the cursor back on the playing track if it follows it (see
     /// [`cursor_follows_playing`](Self::cursor_follows_playing)), else on
-    /// the first track.
+    /// the first visible track.
     ///
     /// # Arguments
     ///
     /// * `follow` - Whether the cursor followed the playing track before
     ///   the reordering.
     fn place_cursor_after_reorder(&mut self, follow: bool) {
-        self.list.cursor = 0;
-        self.list.scroll_offset = 0;
+        self.reset_to_first_visible();
         if follow {
             self.jump_to_playing();
         }
@@ -2646,13 +2649,28 @@ impl App {
             self.info("Nothing playing");
             return;
         };
-        let Some(pos) = self.filtered_indices().iter().position(|&i| i == idx) else {
+        if !self.filtered_indices().contains(&idx) {
             self.info("Playing track hidden by the filter");
             return;
-        };
+        }
 
         self.list.cursor = idx;
-        self.list.scroll_offset = pos.saturating_sub(self.playlist_height() / 2);
+        self.center_cursor();
+    }
+
+
+    /// Scroll the list view to center the cursor.
+    ///
+    /// Why: a track reached from afar is best seen among its neighbors.
+    ///
+    /// When: by [`jump_to_playing`](Self::jump_to_playing).
+    ///
+    /// How: puts the cursor's row at half the height of the view, as far
+    /// as the ends of the list allow ([`clamp_scroll`](Self::clamp_scroll)).
+    fn center_cursor(&mut self) {
+        let half = self.playlist_height() / 2;
+
+        self.list.scroll_offset = self.cursor_filtered_pos().saturating_sub(half);
         self.clamp_scroll();
     }
 
@@ -2662,7 +2680,7 @@ impl App {
     /// Why: the cursor is an index in the tracks, while scrolling counts
     /// visible rows.
     ///
-    /// When: by [`clamp_scroll`](Self::clamp_scroll).
+    /// When: by [`center_cursor`](Self::center_cursor).
     ///
     /// How: looks the cursor up in
     /// [`filtered_indices`](Self::filtered_indices).
@@ -2773,7 +2791,8 @@ impl App {
     ///
     /// When: by [`process_command`](Self::process_command) after a search
     /// or filter, by [`handle_command_input`](Self::handle_command_input)
-    /// after a genre picked, and on Escape out of the search.
+    /// after a genre picked, on Escape out of the search, and by
+    /// [`place_cursor_after_reorder`](Self::place_cursor_after_reorder).
     ///
     /// How: moves the cursor to the first visible track, if any, and
     /// scrolls to the top.
@@ -3087,6 +3106,7 @@ impl App {
 
                 if path.exists() {
                     self.load_playlist_from(&path);
+                    self.reset_to_first_visible();
                     self.info(format!("Loaded {}", file_name(&path)));
                 } else {
                     self.info(format!("Path not found: {}", input));
@@ -3126,6 +3146,7 @@ impl App {
                     self.list.selected = self.list.selected.iter().map(|&i| shift(i)).collect();
                     // Inserted tracks break any sort order
                     self.list.sort_order = SortOrder::None;
+                    self.clamp_scroll();
                     self.info(format!(
                         "Inserted {} track{}", count, if count == 1 { "" } else { "s" }));
                 } else {
