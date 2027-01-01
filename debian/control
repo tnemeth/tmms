@@ -35,7 +35,7 @@ Homepage: https://github.com/tnemeth/tmms
 Vcs-Browser: https://github.com/tnemeth/tmms
 Vcs-Git: https://github.com/tnemeth/tmms.git
 X-Cargo-Crate: tmms
-X-Cargo-Crate-Version: 4.0.0
+X-Cargo-Crate-Version: 4.1.0
 
 Package: tmms
 Architecture: any

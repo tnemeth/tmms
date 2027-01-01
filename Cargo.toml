@@ -1,6 +1,6 @@
 [package]
 name = "tmms"
-version = "4.0.0"
+version = "4.1.0"
 edition = "2021"
 rust-version = "1.91"
 description = "Terminal music player in the style of xmms, driving mpv"
