@@ -1613,7 +1613,8 @@ pub fn parse_color(name: &str) -> Option<i16> {
         "cyan"           => crate::curses::COLOR_CYAN,
         "white"          => crate::curses::COLOR_WHITE,
         // Light (bright) colors — 8-15
-        "light_black"    | "gray"    | "grey"    => 8,
+        "light_black"    | "bright_black"
+        | "gray"         | "grey"                => 8,
         "light_red"      | "bright_red"          => 9,
         "light_green"    | "bright_green"        => 10,
         "light_yellow"   | "bright_yellow"       => 11,
@@ -1629,6 +1630,17 @@ pub fn parse_color(name: &str) -> Option<i16> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+
+    #[test]
+    fn every_basic_color_has_a_light_and_a_bright_name() {
+        let names = ["black", "red", "green", "yellow", "blue", "magenta", "cyan", "white"];
+
+        for (number, name) in (8..).zip(names) {
+            assert_eq!(parse_color(&format!("light_{name}")), Some(number));
+            assert_eq!(parse_color(&format!("bright_{name}")), Some(number));
+        }
+    }
 
 
     #[test]
