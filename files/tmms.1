@@ -368,16 +368,16 @@ Files stored in the collection, removed from it or retagged are merged
 into the collection and into the playlist, reported as
 .BR "Collection updated" .
 .PP
-New files join the playlist only when it follows the collection: when it
-was loaded from the collection itself, or emptied with
-.B C
-and filled from it. They go at the end, sorted among themselves as the
+New files join the playlist only when it was loaded from the collection
+itself. They go at the end, sorted among themselves as the
 playlist is sorted, unless it lists them already; the tracks already there
 do not move. Files stored while tmms was not running join it the same way
 at the next launch. A playlist loaded from a
 .B .m3u
 file, another directory or a single file keeps to its own source; the
-bottom border shows its name.
+bottom border shows its name. A playlist emptied with
+.B C
+then filled by hand only holds the tracks added to it.
 .SH CONFIGURATION
 The configuration is read from
 .IR $XDG_CONFIG_HOME/tmms/config.toml .

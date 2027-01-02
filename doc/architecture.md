@@ -906,12 +906,13 @@ removes the selected tracks, or else the cursor track
 disk; the playing track removed stops. The source keeps its known files,
 so a removed track does not come back as a new file.
 
-**Following the collection.** A playlist follows the collection when its
-source is the collection, or when it has none (emptied with `C`, then
-filled with `a`): the pure `follows_collection`, wrapped by
+**Following the collection.** A playlist follows the collection only when
+its source is the collection: the pure `follows_collection`, wrapped by
 `App::playlist_follows_collection`. Only such a playlist takes the new
 files of the collection. A playlist loaded from a file or another directory
 keeps to its own source, and the bottom border names it after that source.
+A playlist without source (emptied with `C`, then filled with `a`) only
+holds the tracks picked.
 
 **Its changes.** `App::sync_collection` merges the changes of the
 collection, once they settle, whatever the list shown:

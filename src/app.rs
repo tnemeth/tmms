@@ -2400,8 +2400,9 @@ impl App {
     /// Tell whether the playlist takes the new tracks of the collection:
     /// see [`follows_collection`].
     ///
-    /// Why: only the playlist made from the collection follows it; one of
-    /// its own file or directory keeps to it.
+    /// Why: only the playlist loaded from the collection follows it; one of
+    /// its own file or directory keeps to it, one filled by hand to the
+    /// tracks picked.
     ///
     /// When: by [`sync_collection`](Self::sync_collection),
     /// [`add_new_from_collection`](Self::add_new_from_collection) and
@@ -2412,8 +2413,7 @@ impl App {
     ///
     /// # Returns
     ///
-    /// `true` when the playlist was loaded from the collection, or has no
-    /// source.
+    /// `true` when the playlist was loaded from the collection.
     fn playlist_follows_collection(&self) -> bool {
         follows_collection(
             self.playlist().source.as_ref().map(|s| s.path.as_path()),
@@ -4515,9 +4515,9 @@ fn tracks_to_add(list: &ListState) -> Vec<Track> {
 ///
 /// When: by [`App::playlist_follows_collection`].
 ///
-/// How: when loaded from it, or from nothing (emptied, then filled from
-/// the collection). A playlist loaded from a file or another directory
-/// keeps to its own source.
+/// How: only when loaded from it. A playlist loaded from a file or another
+/// directory keeps to its own source; one without source (emptied, then
+/// filled by hand) only holds the tracks picked.
 ///
 /// # Arguments
 ///
@@ -4526,9 +4526,9 @@ fn tracks_to_add(list: &ListState) -> Vec<Track> {
 ///
 /// # Returns
 ///
-/// `true` when the playlist has no source, or the collection's.
+/// `true` when the playlist has the collection's source.
 fn follows_collection(source: Option<&Path>, collection: Option<&Path>) -> bool {
-    source.is_none() || source == collection
+    source.is_some() && source == collection
 }
 
 
@@ -4886,7 +4886,8 @@ mod tests {
         let music = Some(Path::new("/m"));
 
         assert!(follows_collection(Some(Path::new("/m")), music), "loaded from it");
-        assert!(follows_collection(None, music), "emptied, then filled from it");
+        assert!(!follows_collection(None, music), "emptied, then filled by hand");
+        assert!(!follows_collection(None, None), "neither source nor collection");
         assert!(!follows_collection(Some(Path::new("/m/list.m3u")), music), "a file");
         assert!(!follows_collection(Some(Path::new("/m/Jazz")), music), "another directory");
         assert!(!follows_collection(Some(Path::new("/m")), None), "no collection");
