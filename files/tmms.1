@@ -388,9 +388,10 @@ or
 .B [glyphs]
 table still applies there, but is reported: it belongs in a theme, and
 .B \-\-upgrade\-config
-moves it. The file shipped with
-.B tmms
-describes every setting; the main ones are:
+moves it. The
+.B config.toml
+settings are below; those of the themes are in
+.BR THEMES .
 .TP
 .BI style_theme " = name"
 The shapes: border style, progress bar and symbols, from
@@ -403,7 +404,9 @@ The colors, from
 .I $XDG_CONFIG_HOME/tmms/colors/name.toml
 or one of the built-in monochrome
 .BR amber ", " green ", " cyan ", " blue ", " violet " and " white .
-With a list, the next theme is used at each launch.
+With a list, the next theme is used at each launch. See
+.B THEMES
+for the content of both kinds.
 .TP
 .BI collection " = path"
 Where the music is stored, loaded when there is no session to resume, and
@@ -411,6 +414,12 @@ shown by
 .BR c ;
 see
 .BR COLLECTION .
+A directory, an
+.B .m3u
+playlist or a single file, which must exist; a leading
+.B ~
+stands for the home directory, here and in
+.BR radios .
 By default, the music directory of the desktop
 .RB ( XDG_MUSIC_DIR
 in
@@ -460,10 +469,20 @@ and
 point to it.
 .TP
 .BI spectrum " = true\fR|\fPfalse"
-Show the spectrum analyzer at startup; also
-.BR spectrum_height ", " spectrum_bar_width ", " spectrum_fps
-and
-.BR spectrum_offset .
+Show the spectrum analyzer at startup (the
+.B v
+key toggles it).
+Default false.
+.TP
+.BI spectrum_height " = rows"
+Height of the analyzer, from 1 to 16 rows (default 4).
+.TP
+.BI spectrum_bar_width " = 1\fR|\fP2"
+Width of its bars: 1 for bars side by side (the default), 2 for bars of two
+columns with a gap between them.
+.TP
+.BI spectrum_fps " = n"
+Frames per second while it moves, from 1 to 60 (default 25).
 .TP
 .BI spectrum_offset " = ms"
 Shift of the analyzer against the sound, in milliseconds, from \-5000 to
@@ -473,12 +492,15 @@ sound, a negative one after it.
 .BI watch_playlist " = true\fR|\fPfalse"
 Follow the changes of the loaded directory or playlist. The collection is
 watched either way.
+Default true.
 .TP
 .BI auto_jump " = true\fR|\fPfalse"
 While the cursor is on the playing track, it follows it to the next one and
 through sorting and shuffling; moving it elsewhere stops this, and
 .B j
-brings it back.
+brings it back. The
+.B J
+key toggles it.
 Default false.
 .TP
 .BI show_year " = true\fR|\fPfalse"
@@ -497,6 +519,11 @@ Default false.
 Sound mpv decodes ahead, from 0.05 to 10 (default: 1 on Termux, where a
 shorter one lets the sound break up; mpv's own elsewhere).
 A longer one delays the volume keys.
+.TP
+.BI message_timeout " = seconds"
+Time before a confirmation or a warning leaves the status line (default 4);
+0 keeps it until another one replaces it. Errors stay until the next key
+press.
 .PP
 Settings apply in this order: defaults, style theme, color theme,
 .IR config.toml ,
@@ -507,8 +534,175 @@ and
 (or
 .B white
 on a terminal without colors).
-Colors are names, \fBcolor0\fP to \fBcolor255\fP, or \fB#RRGGBB\fP (the
-nearest of the terminal's 256 colors).
+.SH THEMES
+A theme is a file named
+.IR name.toml ,
+the name made of letters, digits, \- and _. A theme of the user replaces the
+built-in one of the same name. A theme may set only some of the settings of
+its kind; the others keep their defaults.
+.SS Style themes
+In
+.IR $XDG_CONFIG_HOME/tmms/styles .
+.TP
+.BI border_style " = name"
+Borders:
+.BR \(dqdouble\(dq " (the default), " \(dqsingle\(dq ", " \(dqrounded\(dq
+or
+.BR \(dqascii\(dq .
+.TP
+.BI progress_char " = character"
+Cell of the progress bar, one character, one column wide
+(default \[u25AC], U+25AC).
+.TP
+.BI progress_playhead " = true\fR|\fPfalse"
+Mark the position on the progress bar with a full-height playhead (default
+true). It shows only when
+.B progress_char
+is U+1FB0B, the only cell its shape matches.
+.PP
+The
+.B [glyphs]
+table holds the symbols, each a string:
+.TP
+.BR play ", " pause ", " stop
+Playback state.
+.TP
+.BR repeat_track ", " repeat_list
+Repeat mode, after the state.
+.TP
+.B volume
+Before the volume.
+.TP
+.B separator
+Between the pieces of information of a border.
+.TP
+.BR playing ", " selected
+Marks of the playing track and of the selected ones in the list.
+.TP
+.B scroll_thumb
+Mark of the visible part of a long list, on the right border; one character,
+one column wide.
+.TP
+.B arrows
+Up and down arrow keys, at the bottom of the key list.
+.TP
+.B spectrum
+Cells of the analyzer's bars, from the lowest level to a full cell; any
+number of characters, each one column wide.
+.TP
+.B spectrum_peak
+Mark of a recent peak above a bar; one character, one column wide.
+.PP
+For instance:
+.PP
+.RS
+.nf
+border_style = "rounded"
+progress_char = "="
+
+[glyphs]
+play = ">"
+spectrum = ".:|#"
+.fi
+.RE
+.SS Color themes
+In
+.IR $XDG_CONFIG_HOME/tmms/colors .
+They hold the
+.B [colors]
+table only, one setting for each part of the screen:
+.TP
+.B border
+Borders of the windows.
+.TP
+.B status
+Playback state and repeat mode.
+.TP
+.B now_playing
+Title of the playing track.
+.TP
+.B times
+Times, positions and volume.
+.TP
+.BR progress ", " progress_bg
+Played and remaining parts of the progress bar; without a color of their
+own, they take those of
+.B times
+and
+.BR border .
+.TP
+.B filenames
+Rows of the list.
+.TP
+.B selected
+Selected tracks.
+.TP
+.B cursor
+Row at the cursor.
+.TP
+.B status_line
+Messages and input in the bottom border.
+.TP
+.B error
+Error messages.
+.TP
+.BR spectrum_low ", " spectrum_mid ", " spectrum_high
+Bars of the analyzer: lowest quarter of its height, second quarter, upper
+half.
+.TP
+.B spectrum_peak
+Peaks above the bars.
+.PP
+The value is a color, which changes the text color only, or a table, which
+sets the whole style: the colors
+.B fg
+(text) and
+.B bg
+(background), and the attributes
+.BR bold ", " dim ", " reverse " and " underline ,
+.B true
+or
+.BR false ;
+what it leaves out is unset.
+.PP
+.RS
+.nf
+[colors]
+border = "light_blue"
+cursor = { fg = "black", bg = "#FFB000", bold = true }
+.fi
+.RE
+.PP
+A color is one of:
+.IP \(bu 2
+.B default
+(the terminal's own),
+.BR black ", " red ", " green ", " yellow ", " blue ", " magenta ", " cyan
+or
+.BR white ;
+.IP \(bu 2
+one of these eight names after
+.B light_
+or
+.BR bright_ ,
+such as
+.BR light_red ;
+but
+.BR light_black ,
+.B gray
+or
+.B grey
+for the light black, without
+.BR bright_black ;
+.IP \(bu 2
+.BR color0 " to " color255 ,
+a number of the terminal's palette;
+.IP \(bu 2
+.BR #RRGGBB ,
+shown as the nearest of the 256 colors.
+.PP
+On a terminal with fewer colors, each one falls back on the nearest basic
+color.
 .SH FILES
 .B $XDG_CONFIG_HOME
 is
